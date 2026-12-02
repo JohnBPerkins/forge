@@ -15,6 +15,11 @@ export interface SandboxSpec {
   memoryGb: number;
   /** Environment for every command run in the sandbox. Never a GitHub token. */
   env: Record<string, string>;
+  /**
+   * What the sandbox is for. "agent" includes the agent tool (Claude Code);
+   * "plain" (the default) is a bare shell, as used for Forge's own checks.
+   */
+  kind?: "agent" | "plain";
 }
 
 export interface OutputLine {
