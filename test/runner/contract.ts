@@ -86,7 +86,7 @@ export function runnerContract(label: string, make: () => ContractSetup, timeout
       const sp = spec(s);
       const box = await s.runner.start(sp);
       expect(await s.runner.list()).toContain(sp.name);
-      const h = box.exec(["sleep", "60"]);
+      const h = box.exec(["sh", "-c", "sleep 60; echo never"]); // a child of the shell holds the pipes too
       const started = Date.now();
       await s.runner.stop(sp.name);
       expect(await h.exited).not.toBe(0);
