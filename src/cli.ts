@@ -1,0 +1,71 @@
+#!/usr/bin/env bun
+import pkg from "../package.json" with { type: "json" };
+
+export interface Io {
+  out: (line: string) => void;
+  err: (line: string) => void;
+}
+
+const HELP = `forge ${pkg.version}
+
+Usage: forge <command> [options]
+
+Commands:
+  init                 set up ~/.forge (config, control repo, state)   [task 1]
+  ticket add|list|show manage tickets                                  [task 4]
+  run-once             work the oldest queued ticket                   [task 11]
+  up                   run the loop until stopped                      [task 11]
+  usage                spend and tokens, overall, per project, per day [task 10]
+  log <ticket-id>      show the audit log for a ticket                 [task 12]
+  install|uninstall    manage the systemd service                      [task 14]
+  status               show running tickets and recent events          [task 14]
+  version              print the version
+  help                 show this message
+
+Tasks refer to docs/phase-1.md.`;
+
+/** Commands that exist in the plan but aren't built yet, with their task number. */
+const PLANNED: Record<string, number> = {
+  init: 1,
+  ticket: 4,
+  "run-once": 11,
+  up: 11,
+  usage: 10,
+  log: 12,
+  install: 14,
+  uninstall: 14,
+  status: 14,
+};
+
+const defaultIo: Io = {
+  out: (line) => console.log(line),
+  err: (line) => console.error(line),
+};
+
+/** Run the CLI and return the process exit code. */
+export async function main(argv: string[], io: Io = defaultIo): Promise<number> {
+  const [command, ..._rest] = argv;
+
+  if (command === undefined || command === "help" || command === "--help" || command === "-h") {
+    io.out(HELP);
+    return 0;
+  }
+
+  if (command === "version" || command === "--version" || command === "-v") {
+    io.out(pkg.version);
+    return 0;
+  }
+
+  const task = PLANNED[command];
+  if (task !== undefined) {
+    io.err(`forge ${command}: not built yet (docs/phase-1.md, task ${task})`);
+    return 2;
+  }
+
+  io.err(`forge: unknown command "${command}". Run "forge help".`);
+  return 1;
+}
+
+if (import.meta.main) {
+  process.exit(await main(process.argv.slice(2)));
+}

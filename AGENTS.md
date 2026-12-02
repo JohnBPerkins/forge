@@ -1,0 +1,54 @@
+# Forge
+
+Forge turns tickets into sandboxed coding-agent runs and opens a pull request when the work passes its checks. This repo is the Forge app itself: one Bun binary with a CLI (and, later, an embedded web app).
+
+The full design lives in the plan doc ("Forge: plan for the new agent system"). The work for the current phase is in `docs/phase-1.md`. Read both before starting a task.
+
+## Rules that are never broken
+
+These protect the machine Forge runs on. A change that weakens any of them is rejected, even if every test passes.
+
+1. **Sandboxes never hold GitHub write credentials.** Only the Forge process pushes and opens PRs, after its own checks. No token goes into a sandbox's environment, files or mounts.
+2. **The control folder is never visible to a sandbox.** Nothing under `~/.forge/` is mounted, copied or passed into a sandbox.
+3. **Forge only pushes to `agent/*` branches.** Never the default branch, never a branch an agent named.
+4. **Checks run outside the sandbox.** Acceptance tests, the project check command and the secret scan run in Forge's process against the agent's commits, never trusting what the agent reported.
+5. **Agents can't change CI.** A run whose commits touch `.github/workflows/` fails its checks.
+6. **Security tests are not deleted or skipped** to make a change pass. If one needs to change, say so plainly in the PR description.
+
+## Tech
+
+- Bun 1.4 or later, TypeScript in strict mode. Use Bun's built-ins first: `bun:sqlite`, `Bun.YAML`, `Bun.spawn`, `bun test`.
+- No new dependencies without a one-line reason in the PR description.
+- Anything that talks to the outside world sits behind an interface with a fake for tests: the sandbox runner, the agent adapter, git remotes and GitHub.
+
+## Commands
+
+```bash
+bun install          # install dev dependencies
+bun test             # unit and contract tests (fast, no network, no sandboxes)
+bun run typecheck    # tsc --noEmit
+bun run build        # compile ./dist/forge
+bun run forge -- help
+FORGE_INTEGRATION=1 bun test test/integration   # real Docker Sandboxes, on validator only
+```
+
+## Layout
+
+```
+src/cli.ts          entry point and command dispatch
+src/core/           config, manifests, result.json, state (SQLite)
+src/runner/         sandbox runners (Docker Sandboxes, fake)
+src/agents/         agent adapters (Claude Code, fake)
+src/checks/         acceptance tests, project checks, secret scan, CI-file guard
+src/git/            cloning, committing, pushing, opening PRs
+test/               mirrors src/; integration tests live in test/integration/
+docs/               phase specs and notes
+```
+
+## How to work on a task
+
+1. Pick the next unchecked task in `docs/phase-1.md`. Do one task per branch and PR.
+2. Write the tests first or alongside the code. A task is done only when its "Done when" line is true and `bun test` and `bun run typecheck` pass.
+3. Keep modules small and the interfaces stable; later phases build on them.
+4. Tick the task's box in `docs/phase-1.md` in the same PR, with one line on anything that changed from the spec.
+5. If the spec is wrong or unclear, stop and say so in the PR instead of guessing.

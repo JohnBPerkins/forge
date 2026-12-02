@@ -1,0 +1,15 @@
+{
+  "name": "forge",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "forge": "bun run src/cli.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "bun build --compile --trim ./src/cli.ts --outfile dist/forge"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5"
+  }
+}

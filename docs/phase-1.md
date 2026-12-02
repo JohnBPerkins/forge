@@ -1,0 +1,110 @@
+# Phase 1: the smallest useful slice
+
+**Goal:** a real ticket for one project goes in through the CLI, an agent works it inside a Docker Sandbox on validator, Forge checks the result itself, and a pull request appears for review on GitHub.
+
+**Done when:** a real ticket for the personal site ships as a PR you review, with no manual steps between `forge ticket add` and the PR.
+
+## Scope
+
+In: validator in local mode, one project, the CLI, Docker Sandboxes, local manifests, budgets, a single "implement" stage, `result.json`, checks run by Forge, a basic secret scan, Forge pushing and opening the PR, a systemd service.
+
+Out (later phases): the web app, the GitHub App, planner and reviewer stages, epics and agent-proposed tickets, MCP, the model-key relay, the Mac.
+
+The basic secret scan moved into Phase 1 from Phase 2: Forge pushes from day one, so it scans from day one.
+
+## How a ticket flows in Phase 1
+
+1. `forge ticket add` stores the ticket in SQLite as `queued`.
+2. The loop claims it, clones the project's repos into a fresh run folder on the host, and creates `agent/<ticket-id>` in each.
+3. A Docker Sandbox starts with only that run folder mounted.
+4. Claude Code runs the implement prompt inside it, commits its work and writes `.forge/result.json`.
+5. The sandbox is destroyed. Forge reads `result.json`, then runs the checks on the host: CI-file guard, secret scan, project check command, ticket acceptance command.
+6. If everything passes, Forge pushes the branch and opens a PR. Otherwise the ticket goes to `needs_you` with the reason.
+
+## Files Forge owns
+
+```
+~/.forge/
+  config.yaml          per-machine settings
+  control/             git repo: manifests and prompts (never mounted into a sandbox)
+    projects/<name>.yaml
+    prompts/implement.md
+  state.db             SQLite: tickets, runs, events, budgets
+  runs/<run-id>/       working copies for one run (deleted after a successful push)
+  secrets/github-token file mode 600, read only by Forge
+```
+
+## Tasks
+
+Each task is one PR. "Done when" is the bar for ticking the box.
+
+- [ ] **0. Scaffold** *(provided)*
+  CLI entry point, `result.json` parser, test setup, CI.
+  *Done when:* `bun test` and `bun run typecheck` pass on a fresh clone.
+
+- [ ] **1. Config and `forge init`**
+  Load `~/.forge/config.yaml` (`control`, `token_source`, `sandboxes`). `forge init` creates `~/.forge/`, initializes `control/` as a git repo with one example manifest and `prompts/implement.md`, and commits them. Running it again changes nothing. Honour `FORGE_HOME` so tests use a temp folder.
+  *Done when:* tests cover first run, second run, and a malformed config with a clear error.
+
+- [ ] **2. Manifest schema and validation**
+  Parse `control/projects/*.yaml` with `Bun.YAML`. Fields for Phase 1: `project`, `repos[]` (`name`, `url`, `check`), `agents.implementer`, `limits` (`spend_per_run_usd`, `minutes_per_run`), `concurrency.max_agents`, `permissions.push` (must match `agent/*`), `egress[]`. Unknown fields are an error, not ignored.
+  *Done when:* every field has a passing and a failing test, and errors name the file, field and problem.
+
+- [ ] **3. State store**
+  `bun:sqlite` with numbered migrations recorded in a `migrations` table and run on start. Tables: `tickets`, `runs`, `events` (audit log), `spend`, `limits`. Ticket states: `queued`, `running`, `needs_you`, `done`, `failed`. Back up `state.db` before running a new migration.
+  *Done when:* migrations are idempotent, a backup is written before each new migration, and state transitions outside the allowed list throw.
+
+- [ ] **4. Ticket commands**
+  `forge ticket add <project> "<title>" [--body-file f] [--accept "<command>"]`, `forge ticket list [--state s]`, `forge ticket show <id>`. `--accept` is the ticket's acceptance command, run by Forge after the agent finishes.
+  *Done when:* a CLI round trip (add, list, show) passes in tests against a temp `FORGE_HOME`.
+
+- [ ] **5. Sandbox runner**
+  First, read the Docker Sandboxes docs and try `sbx` on validator by hand; record the exact commands for create, run a command, set network policy, set CPU and memory limits, and destroy in `docs/sbx-notes.md`. Then define `Runner` (`start`, `exec` with streamed output, `stop`) with two implementations: `SbxRunner` and `FakeRunner` (runs commands in a temp folder, for tests). Only the run folder is mounted. Network policy comes from the manifest's `egress`. Each sandbox gets a CPU and memory cap.
+  *Done when:* contract tests pass against `FakeRunner`, and an integration test (`FORGE_INTEGRATION=1`) starts a real sandbox, runs `echo`, proves `~/.forge` is not visible inside, proves a host off the allowlist is unreachable, and destroys it.
+
+- [ ] **6. Workspace and git (host side)**
+  Clone each repo of the project into `runs/<run-id>/<repo>`, create `agent/<ticket-id>`, and set the remote to a URL with no credentials, so nothing inside the sandbox can push. After the run, read the new commits on that branch.
+  *Done when:* tests against a local bare repo show the branch, the credential-free remote, and the list of new commits.
+
+- [ ] **7. Claude Code adapter**
+  Define `AgentAdapter` (`run(prompt, workspace, env) → events stream + exit`) with `ClaudeCodeAdapter` and `FakeAgent` (applies a scripted edit, commits, writes `result.json`). The Claude Code adapter builds the prompt from `prompts/implement.md`, the ticket and the manifest; runs `claude -p` with streaming JSON output inside the sandbox; and installs a managed settings file the agent can't edit that keeps writes inside the workspace and turns off self-update. Model access for Phase 1: use Docker Sandboxes' own secret handling if it can provide the Anthropic key; otherwise pass it as an environment variable and note it in `docs/sbx-notes.md` as a Phase 2 fix. The GitHub token is never passed.
+  *Done when:* the full flow passes with `FakeAgent` in tests, and once by hand with real Claude Code on a toy repo.
+
+- [ ] **8. Checks**
+  Run on the host after the sandbox is gone, in this order, stopping at the first failure: (a) CI-file guard: fail if any commit touches `.github/workflows/`; (b) secret scan of the new commits (gitleaks is fine; pin its version); (c) the repo's `check` command; (d) the ticket's acceptance command. Each result is stored as an event.
+  *Done when:* each check has a test that passes and one that fails, including a planted fake AWS key that blocks the run.
+
+- [ ] **9. Push and pull request**
+  Only after all checks pass: push `agent/<ticket-id>` using the token from `~/.forge/secrets/github-token`, refuse any branch that doesn't match `agent/*`, then open a PR through the GitHub REST API with the title, the summary from `result.json`, the checks that ran, and the spend. Keep this behind a `GitHubClient` interface with a fake.
+  *Done when:* tests show a push to a local bare remote, a refused push to `main`, and a PR request sent to the fake client with the expected body.
+
+- [ ] **10. Usage, budgets and time limits**
+  Read usage from Claude Code's streaming output and store one row per model call in `spend`, tagged with project, ticket, run, stage and model: input, output, cache-write and cache-read tokens; the cost Claude Code reports; the API-equivalent cost from a pricing table in `src/core/pricing.ts` (with the date it was last checked); and every `rate_limit_event` message. On a subscription those events carry `rate_limit_info.unifiedWindows` with `five_hour` and `seven_day` utilization (0 to 1) and `resetsAt`; store each reading with its time in a `limits` table, since it covers the whole account and the app's gauges will read the latest one. On an API key the windows are absent; store the status fields only. Confirm the exact field names against real `claude -p --output-format stream-json --verbose` output on validator before coding the parser, and keep a captured sample as a test fixture. Stop the sandbox when `spend_per_run_usd` or `minutes_per_run` is reached; a stopped run goes to `needs_you` with the reason. Add `forge usage [--project p] [--since date]`: totals overall, per project and per day. This table is what the app's Usage screen reads later, so record everything now even where the CLI doesn't show it yet.
+  *Done when:* tests with `FakeAgent` emitting scripted usage prove both limits stop the run, every usage row carries its project, ticket, stage and model, and `forge usage` totals match the rows.
+
+- [ ] **11. The loop**
+  `forge run-once` works the oldest queued ticket. `forge up` loops: claim, run, check, push, repeat; honours the machine's `sandboxes` limit and each project's `max_agents`. On `SIGTERM` it stops claiming work and waits for running tickets, up to 30 minutes. On start it finds runs left `running` by a crash, stops their sandboxes and marks them `failed` with the reason.
+  *Done when:* tests cover concurrency limits, a clean stop mid-run, and recovery from a simulated crash.
+
+- [ ] **12. Audit log**
+  Every action writes an event: ticket claimed, sandbox started and stopped, each check, push, PR, spend. `forge log <ticket-id>` prints them in order.
+  *Done when:* the end-to-end test's log shows every step of a successful run and of a failed one.
+
+- [ ] **13. Security test suite**
+  Collect the Phase 1 rules into `test/security/` so they run on every PR: no GitHub token in the sandbox's environment or files, `~/.forge` not visible, remote has no credentials, workflow changes blocked, planted secret blocks the push, push to a non-`agent/*` branch refused. Tests needing a real sandbox run under `FORGE_INTEGRATION=1`.
+  *Done when:* each rule in AGENTS.md has at least one test, and breaking any one rule makes a test fail.
+
+- [ ] **14. systemd service**
+  `forge install` writes and enables a systemd unit that runs `forge up` as a dedicated user; `forge uninstall` removes it. `forge status` shows running tickets and the last few events.
+  *Done when:* install, status and uninstall work on validator, and the unit restarts Forge after a crash.
+
+- [ ] **15. First real ticket**
+  Write the personal site's manifest, set the token and limits, add a small real ticket, run `forge up`.
+  *Done when:* the PR is on GitHub, its checks section is filled in, and you've reviewed it.
+
+## Decisions made for Phase 1
+
+- Bun and TypeScript, compiled to one binary.
+- Runs on validator in local mode; the Mac is supported later but not needed now.
+- One stage only (implement). Planner and reviewer stages arrive with epics in Phase 3.
+- A fine-grained PAT in a file readable only by Forge; the GitHub App comes in Phase 4.
