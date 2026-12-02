@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import pkg from "../package.json" with { type: "json" };
 import { init } from "./commands/init";
+import { ticket } from "./commands/ticket";
 import type { Env } from "./core/paths";
 
 export interface Io {
@@ -14,7 +15,7 @@ Usage: forge <command> [options]
 
 Commands:
   init                 set up ~/.forge (config, control repo)
-  ticket add|list|show manage tickets                                  [task 4]
+  ticket add|list|show manage tickets
   run-once             work the oldest queued ticket                   [task 11]
   up                   run the loop until stopped                      [task 11]
   usage                spend and tokens, overall, per project, per day [task 10]
@@ -28,7 +29,6 @@ Tasks refer to docs/phase-1.md.`;
 
 /** Commands that exist in the plan but aren't built yet, with their task number. */
 const PLANNED: Record<string, number> = {
-  ticket: 4,
   "run-once": 11,
   up: 11,
   usage: 10,
@@ -45,7 +45,7 @@ const defaultIo: Io = {
 
 /** Run the CLI and return the process exit code. */
 export async function main(argv: string[], io: Io = defaultIo, env: Env = process.env): Promise<number> {
-  const [command, ..._rest] = argv;
+  const [command, ...rest] = argv;
 
   if (command === undefined || command === "help" || command === "--help" || command === "-h") {
     io.out(HELP);
@@ -58,6 +58,7 @@ export async function main(argv: string[], io: Io = defaultIo, env: Env = proces
   }
 
   if (command === "init") return init(io, env);
+  if (command === "ticket") return ticket(rest, io, env);
 
   const task = PLANNED[command];
   if (task !== undefined) {
