@@ -1,0 +1,87 @@
+/**
+ * Numbered schema migrations for state.db. Append only: never edit or reorder
+ * a migration once it has shipped; add a new one instead.
+ */
+
+export interface Migration {
+  id: number;
+  name: string;
+  sql: string;
+}
+
+export const MIGRATIONS: Migration[] = [
+  {
+    id: 1,
+    name: "tickets, runs, events, spend, limits",
+    sql: `
+      CREATE TABLE tickets (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        project    TEXT NOT NULL,
+        title      TEXT NOT NULL,
+        body       TEXT NOT NULL DEFAULT '',
+        accept     TEXT,
+        state      TEXT NOT NULL CHECK (state IN ('queued', 'running', 'needs_you', 'done', 'failed')),
+        reason     TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX tickets_state ON tickets (state, id);
+
+      CREATE TABLE runs (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        ticket_id  INTEGER NOT NULL REFERENCES tickets (id),
+        stage      TEXT NOT NULL,
+        state      TEXT NOT NULL CHECK (state IN ('running', 'succeeded', 'failed', 'stopped')),
+        reason     TEXT,
+        started_at TEXT NOT NULL,
+        ended_at   TEXT
+      );
+      CREATE INDEX runs_ticket ON runs (ticket_id);
+      CREATE INDEX runs_state ON runs (state);
+
+      -- The audit log: one row per action, never updated or deleted.
+      CREATE TABLE events (
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        at        TEXT NOT NULL,
+        ticket_id INTEGER REFERENCES tickets (id),
+        run_id    INTEGER REFERENCES runs (id),
+        kind      TEXT NOT NULL,
+        data      TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE INDEX events_ticket ON events (ticket_id, id);
+
+      -- One row per model call, as reported in the agent's streamed output.
+      CREATE TABLE spend (
+        id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+        at                 TEXT NOT NULL,
+        project            TEXT NOT NULL,
+        ticket_id          INTEGER NOT NULL REFERENCES tickets (id),
+        run_id             INTEGER NOT NULL REFERENCES runs (id),
+        stage              TEXT NOT NULL,
+        model              TEXT NOT NULL,
+        input_tokens       INTEGER NOT NULL DEFAULT 0,
+        output_tokens      INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_read_tokens  INTEGER NOT NULL DEFAULT 0,
+        cost_usd           REAL,
+        api_cost_usd       REAL
+      );
+      CREATE INDEX spend_project_at ON spend (project, at);
+      CREATE INDEX spend_run ON spend (run_id);
+
+      -- Rate-limit readings. On a subscription they cover the whole account.
+      CREATE TABLE limits (
+        id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+        at                    TEXT NOT NULL,
+        run_id                INTEGER REFERENCES runs (id),
+        status                TEXT,
+        five_hour_utilization REAL,
+        five_hour_resets_at   TEXT,
+        seven_day_utilization REAL,
+        seven_day_resets_at   TEXT,
+        raw                   TEXT NOT NULL
+      );
+      CREATE INDEX limits_at ON limits (at);
+    `,
+  },
+];
