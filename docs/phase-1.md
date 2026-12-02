@@ -61,9 +61,10 @@ Each task is one PR. "Done when" is the bar for ticking the box.
   *Done when:* migrations are idempotent, a backup is written before each new migration, and state transitions outside the allowed list throw.
   *Changed:* allowed transitions are queued→running, running→done/needs_you/failed, and needs_you/failed→queued (a person requeues). The backup is `state.db.bak-<last applied id>`, written with `VACUUM INTO`. Migrations live in one append-only list in `src/core/migrations.ts`.
 
-- [ ] **4. Ticket commands**
+- [x] **4. Ticket commands**
   `forge ticket add <project> "<title>" [--body-file f] [--accept "<command>"]`, `forge ticket list [--state s]`, `forge ticket show <id>`. `--accept` is the ticket's acceptance command, run by Forge after the agent finishes.
   *Done when:* a CLI round trip (add, list, show) passes in tests against a temp `FORGE_HOME`.
+  *Changed:* `add` refuses a project with no valid manifest; options are parsed with `node:util` `parseArgs` (built in, no dependency).
 
 - [ ] **5. Sandbox runner**
   First, read the Docker Sandboxes docs and try `sbx` on validator by hand; record the exact commands for create, run a command, set network policy, set CPU and memory limits, and destroy in `docs/sbx-notes.md`. Then define `Runner` (`start`, `exec` with streamed output, `stop`) with two implementations: `SbxRunner` and `FakeRunner` (runs commands in a temp folder, for tests). Only the run folder is mounted. Network policy comes from the manifest's `egress`. Each sandbox gets a CPU and memory cap.
