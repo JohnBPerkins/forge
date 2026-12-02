@@ -2,47 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { git, tokenEnv } from "../../src/git/git";
-import { collectCommits, prepareWorkspace, WorkspaceError, type Workspace } from "../../src/git/workspace";
-import type { RepoSpec } from "../../src/core/manifest";
-import { tempDir } from "../helpers";
-
-/** A bare repo at `<root>/origin/<name>.git` with one commit on main. */
-async function origin(root: string, name: string): Promise<string> {
-  const seed = join(root, "seed", name);
-  mkdirSync(seed, { recursive: true });
-  await git(seed, ["init", "--quiet", "-b", "main"]);
-  writeFileSync(join(seed, "README.md"), `# ${name}\n`);
-  await git(seed, ["add", "README.md"]);
-  await git(seed, ["commit", "--quiet", "-m", "initial"]);
-  const bare = join(root, "origin", `${name}.git`);
-  mkdirSync(join(root, "origin"), { recursive: true });
-  await git(root, ["clone", "--quiet", "--bare", seed, bare]);
-  return bare;
-}
-
-async function setup(names = ["site"]) {
-  const root = tempDir();
-  const home = join(root, ".forge");
-  const runsDir = join(root, ".forge-runs");
-  const repos: RepoSpec[] = [];
-  for (const n of names) {
-    const bare = await origin(root, n);
-    repos.push({ name: `you/${n}`, dir: n, url: `file://${bare}`, check: "true" });
-  }
-  const ws = await prepareWorkspace({ home, runsDir, runId: 7, ticketId: 42, repos });
-  return { root, home, runsDir, ws };
-}
-
-/** What an agent does inside the sandbox: edit, commit. */
-async function agentCommits(ws: Workspace, dir: string, files: Record<string, string>): Promise<void> {
-  const repo = ws.repos.find((r) => r.dir === dir)!;
-  for (const [name, text] of Object.entries(files)) {
-    mkdirSync(join(repo.workspace, name, ".."), { recursive: true });
-    writeFileSync(join(repo.workspace, name), text);
-    await git(repo.workspace, ["add", name]);
-    await git(repo.workspace, ["commit", "--quiet", "-m", `add ${name}`]);
-  }
-}
+import { collectCommits, WorkspaceError } from "../../src/git/workspace";
+import { agentCommits, makeWorkspace as setup } from "../fixtures";
 
 describe("prepareWorkspace", () => {
   test("clones each repo into the run folder on agent/<ticket-id>", async () => {
