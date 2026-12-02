@@ -1,0 +1,206 @@
+/**
+ * Project manifests: `control/projects/<name>.yaml`. A manifest is policy,
+ * so anything unknown or out of range is an error, never ignored.
+ */
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { paths } from "./paths";
+
+export interface RepoSpec {
+  /** `owner/repo` on GitHub. */
+  name: string;
+  /** Clone URL: https:// (or file:// for local repos). Never holds credentials. */
+  url: string;
+  /** Command that must pass before Forge pushes, run from the repo's root. */
+  check: string;
+  /** Folder name inside a run: the last segment of `name`. */
+  dir: string;
+}
+
+export interface Manifest {
+  project: string;
+  repos: RepoSpec[];
+  agents: { implementer: { tool: "claude-code"; model: string } };
+  limits: { spend_per_run_usd: number; minutes_per_run: number };
+  concurrency: { max_agents: number };
+  permissions: { push: "agent/*" };
+  egress: string[];
+}
+
+export class ManifestError extends Error {
+  constructor(
+    readonly file: string,
+    readonly problems: string[],
+  ) {
+    super(problems.map((p) => `${file}: ${p}`).join("\n"));
+    this.name = "ManifestError";
+  }
+}
+
+const PROJECT_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
+const HOST = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const AGENT = /^claude-code\/([A-Za-z0-9._-]+)$/;
+
+type Obj = Record<string, unknown>;
+
+function isRecord(v: unknown): v is Obj {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Collects problems as `<field>: <problem>`. */
+class Checker {
+  readonly problems: string[] = [];
+
+  fail(field: string, problem: string): undefined {
+    this.problems.push(`${field}: ${problem}`);
+    return undefined;
+  }
+
+  /** Returns the value at `field` as an object with only `allowed` keys, or undefined after recording why not. */
+  object(v: unknown, field: string, allowed: readonly string[]): Obj | undefined {
+    if (v === undefined) return this.fail(field, "is required");
+    if (!isRecord(v)) return this.fail(field, "must be a mapping");
+    for (const key of Object.keys(v)) {
+      if (!allowed.includes(key)) this.fail(`${field}.${key}`, "unknown field");
+    }
+    return v;
+  }
+
+  string(v: unknown, field: string): string | undefined {
+    if (v === undefined) return this.fail(field, "is required");
+    if (typeof v !== "string" || v.trim() === "") return this.fail(field, "must be a non-empty string");
+    return v.trim();
+  }
+
+  positive(v: unknown, field: string, integer: boolean): number | undefined {
+    if (v === undefined) return this.fail(field, "is required");
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || (integer && !Number.isInteger(v))) {
+      return this.fail(field, `must be a positive ${integer ? "whole number" : "number"}`);
+    }
+    return v;
+  }
+}
+
+const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress"] as const;
+
+/** Validate a manifest's text. `file` names it in errors and must be `<project>.yaml`. */
+export function parseManifest(text: string, file: string): Manifest {
+  let data: unknown;
+  try {
+    data = Bun.YAML.parse(text);
+  } catch (e) {
+    throw new ManifestError(file, [`not valid YAML: ${(e as Error).message}`]);
+  }
+  const c = new Checker();
+  const top = c.object(data, "(top level)", TOP_KEYS);
+  if (top === undefined) throw new ManifestError(file, c.problems);
+
+  const project = c.string(top.project, "project");
+  if (project !== undefined) {
+    if (!PROJECT_NAME.test(project)) {
+      c.fail("project", "must be lowercase letters, digits and dashes");
+    } else if (basename(file) !== `${project}.yaml`) {
+      c.fail("project", `must match the file name (${project}.yaml)`);
+    }
+  }
+
+  const repos: RepoSpec[] = [];
+  if (top.repos === undefined) c.fail("repos", "is required");
+  else if (!Array.isArray(top.repos) || top.repos.length === 0) c.fail("repos", "must be a non-empty list");
+  else {
+    const dirs = new Set<string>();
+    top.repos.forEach((raw, i) => {
+      const f = `repos[${i}]`;
+      const r = c.object(raw, f, ["name", "url", "check"]);
+      if (r === undefined) return;
+      const name = c.string(r.name, `${f}.name`);
+      const url = c.string(r.url, `${f}.url`);
+      const check = c.string(r.check, `${f}.check`);
+      let dir: string | undefined;
+      if (name !== undefined) {
+        if (!REPO_NAME.test(name)) c.fail(`${f}.name`, `must be "owner/repo"`);
+        else {
+          dir = name.split("/")[1] as string;
+          if (dirs.has(dir)) c.fail(`${f}.name`, `repo folder "${dir}" is already used by another repo`);
+          dirs.add(dir);
+        }
+      }
+      if (url !== undefined) checkUrl(c, url, `${f}.url`);
+      if (name !== undefined && url !== undefined && check !== undefined && dir !== undefined) {
+        repos.push({ name, url, check, dir });
+      }
+    });
+  }
+
+  let implementer: Manifest["agents"]["implementer"] | undefined;
+  const agents = c.object(top.agents, "agents", ["implementer"]);
+  if (agents !== undefined) {
+    const spec = c.string(agents.implementer, "agents.implementer");
+    if (spec !== undefined) {
+      const m = AGENT.exec(spec);
+      if (m === null) c.fail("agents.implementer", `must be "claude-code/<model>" (other tools are not in Phase 1)`);
+      else implementer = { tool: "claude-code", model: m[1] as string };
+    }
+  }
+
+  const limits = c.object(top.limits, "limits", ["spend_per_run_usd", "minutes_per_run"]);
+  const spend = limits && c.positive(limits.spend_per_run_usd, "limits.spend_per_run_usd", false);
+  const minutes = limits && c.positive(limits.minutes_per_run, "limits.minutes_per_run", false);
+
+  const concurrency = c.object(top.concurrency, "concurrency", ["max_agents"]);
+  const maxAgents = concurrency && c.positive(concurrency.max_agents, "concurrency.max_agents", true);
+
+  const permissions = c.object(top.permissions, "permissions", ["push"]);
+  if (permissions !== undefined && permissions.push !== "agent/*") {
+    c.fail("permissions.push", `must be "agent/*"; Forge only pushes to agent/* branches`);
+  }
+
+  const egress: string[] = [];
+  if (top.egress === undefined) c.fail("egress", "is required (use [] for no network)");
+  else if (!Array.isArray(top.egress)) c.fail("egress", "must be a list of host names");
+  else {
+    top.egress.forEach((h, i) => {
+      if (typeof h !== "string" || !HOST.test(h)) c.fail(`egress[${i}]`, `must be a host name such as github.com`);
+      else egress.push(h);
+    });
+  }
+
+  if (c.problems.length > 0) throw new ManifestError(file, c.problems);
+  return {
+    project: project as string,
+    repos,
+    agents: { implementer: implementer as Manifest["agents"]["implementer"] },
+    limits: { spend_per_run_usd: spend as number, minutes_per_run: minutes as number },
+    concurrency: { max_agents: maxAgents as number },
+    permissions: { push: "agent/*" },
+    egress,
+  };
+}
+
+function checkUrl(c: Checker, url: string, field: string): void {
+  const u = URL.parse(url);
+  if (u === null || (u.protocol !== "https:" && u.protocol !== "file:")) {
+    return c.fail(field, "must be an https:// or file:// URL");
+  }
+  if (u.username !== "" || u.password !== "") c.fail(field, "must not contain credentials");
+}
+
+/** Load one project's manifest from the control repo. */
+export function loadManifest(home: string, project: string): Manifest {
+  const file = join(paths(home).projects, `${project}.yaml`);
+  if (!PROJECT_NAME.test(project) || !existsSync(file)) {
+    throw new ManifestError(file, [`no manifest for project "${project}"`]);
+  }
+  return parseManifest(readFileSync(file, "utf8"), file);
+}
+
+/** Load every manifest in the control repo. Throws on the first invalid one. */
+export function loadManifests(home: string): Manifest[] {
+  const dir = paths(home).projects;
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => f.endsWith(".yaml"))
+    .sort()
+    .map((f) => parseManifest(readFileSync(join(dir, f), "utf8"), join(dir, f)));
+}
