@@ -51,9 +51,10 @@ Each task is one PR. "Done when" is the bar for ticking the box.
   *Done when:* tests cover first run, second run, and a malformed config with a clear error.
   *Changed:* config also has `runs_dir` (default `~/.forge-runs`, must not overlap `~/.forge`). Phase 1 accepts only `control: local` and `token_source: file`.
 
-- [ ] **2. Manifest schema and validation**
+- [x] **2. Manifest schema and validation**
   Parse `control/projects/*.yaml` with `Bun.YAML`. Fields for Phase 1: `project`, `repos[]` (`name`, `url`, `check`), `agents.implementer`, `limits` (`spend_per_run_usd`, `minutes_per_run`), `concurrency.max_agents`, `permissions.push` (must match `agent/*`), `egress[]`. Unknown fields are an error, not ignored.
   *Done when:* every field has a passing and a failing test, and errors name the file, field and problem.
+  *Changed:* `project` must match the file name; `repos[].url` must be https:// or file:// with no credentials; `agents.implementer` must be `claude-code/<model>`; every field is required (`egress: []` means no network); each repo's run folder is the last segment of its `name`, unique per project.
 
 - [ ] **3. State store**
   `bun:sqlite` with numbered migrations recorded in a `migrations` table and run on start. Tables: `tickets`, `runs`, `events` (audit log), `spend`, `limits`. Ticket states: `queued`, `running`, `needs_you`, `done`, `failed`. Back up `state.db` before running a new migration.
