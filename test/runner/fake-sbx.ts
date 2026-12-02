@@ -1,0 +1,73 @@
+#!/usr/bin/env bun
+/**
+ * A stand-in for the `sbx` CLI, for SbxRunner's unit tests. It records every
+ * call in $FAKE_SBX_STATE/calls.jsonl and keeps sandboxes in sandboxes.json.
+ * `exec` runs the command on the host in the -w folder with only the -e env.
+ * Set FAKE_SBX_LOGGED_OUT=1 to make `ls` fail as if not signed in, and
+ * FAKE_SBX_FAIL_POLICY=1 to make `policy` fail.
+ */
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const state = process.env.FAKE_SBX_STATE as string;
+const file = join(state, "sandboxes.json");
+const load = (): Record<string, { mount: string }> => (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {});
+const save = (s: Record<string, { mount: string }>) => writeFileSync(file, JSON.stringify(s));
+
+const args = process.argv.slice(2).filter((a) => a !== "--no-input");
+appendFileSync(join(state, "calls.jsonl"), `${JSON.stringify(args)}\n`);
+const [cmd, ...rest] = args;
+
+function fail(msg: string, code = 1): never {
+  console.error(msg);
+  process.exit(code);
+}
+
+switch (cmd) {
+  case "version":
+    console.log("sbx fake");
+    break;
+  case "ls":
+    if (process.env.FAKE_SBX_LOGGED_OUT === "1") fail("not logged in: run sbx login");
+    console.log(JSON.stringify(Object.keys(load()).map((name) => ({ name }))));
+    break;
+  case "create": {
+    const name = rest[rest.indexOf("--name") + 1] as string;
+    const s = load();
+    if (s[name] !== undefined) fail(`sandbox ${name} already exists`);
+    s[name] = { mount: rest.at(-1) as string };
+    save(s);
+    break;
+  }
+  case "policy":
+    if (process.env.FAKE_SBX_FAIL_POLICY === "1") fail("policy: invalid host");
+    break;
+  case "rm": {
+    const name = rest.at(-1) as string;
+    const s = load();
+    if (s[name] === undefined) fail(`no sandbox ${name}`);
+    delete s[name];
+    save(s);
+    break;
+  }
+  case "exec": {
+    const env: Record<string, string> = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
+    let cwd = "";
+    let i = 0;
+    for (; i < rest.length; i++) {
+      const a = rest[i] as string;
+      if (a === "-w") cwd = rest[++i] as string;
+      else if (a === "-e") {
+        const [k, ...v] = (rest[++i] as string).split("=");
+        env[k as string] = v.join("=");
+      } else break;
+    }
+    const name = rest[i] as string;
+    if (load()[name] === undefined) fail(`no sandbox ${name}`, 125);
+    const argv = rest.slice(i + 2); // skip the name and "--"
+    const p = Bun.spawnSync(argv, { cwd, env, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
+    process.exit(p.exitCode ?? 1);
+  }
+  default:
+    fail(`fake sbx: unknown command ${cmd}`);
+}
