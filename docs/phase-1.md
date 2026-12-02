@@ -78,6 +78,13 @@ Each task is one PR. "Done when" is the bar for ticking the box.
 - [ ] **7. Claude Code adapter**
   Define `AgentAdapter` (`run(prompt, workspace, env) → events stream + exit`) with `ClaudeCodeAdapter` and `FakeAgent` (applies a scripted edit, commits, writes `result.json`). The Claude Code adapter builds the prompt from `prompts/implement.md`, the ticket and the manifest; runs `claude -p` with streaming JSON output inside the sandbox; and installs a managed settings file the agent can't edit that keeps writes inside the workspace and turns off self-update. Model access for Phase 1: use Docker Sandboxes' own secret handling if it can provide the Anthropic key; otherwise pass it as an environment variable and note it in `docs/sbx-notes.md` as a Phase 2 fix. The GitHub token is never passed.
   *Done when:* the full flow passes with `FakeAgent` in tests, and once by hand with real Claude Code on a toy repo.
+  *Changed:*
+  - `run({sandbox, promptFile, model})`: the env belongs to the sandbox, and it's empty.
+  - The model key comes from `sbx secret`, never an env var.
+  - Managed settings go to `/etc/claude-code/` through a root `sbx exec`. Shell commands are allowed, because the VM contains them.
+  - The flow (`src/core/flow.ts`) also runs the checks and the push from tasks 8–9, and `minutes_per_run`. The spend limit stays in task 10.
+  - After a successful push the run folder is deleted. A run that needs you keeps it for inspection.
+  - The run by hand is `test/integration/claude.test.ts`.
 
 - [x] **8. Checks**
   Run on the host after the sandbox is gone, in this order, stopping at the first failure: (a) CI-file guard: fail if any commit touches `.github/workflows/`; (b) secret scan of the new commits (gitleaks is fine; pin its version); (c) the repo's `check` command; (d) the ticket's acceptance command. Each result is stored as an event.

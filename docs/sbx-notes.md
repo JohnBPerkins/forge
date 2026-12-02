@@ -44,7 +44,19 @@ sbx secret set anthropic     # the key stays on the host; sbx's proxy adds it to
 ## Claude Code in the `claude` kit
 
 - Image `docker/sandbox-templates:claude-code`. It doesn't read the host's `~/.claude`.
-- **To confirm:** how to pin its version, and how to turn off self-update (task 7). The docs don't cover either. Pinning probably means a saved template (`sbx template save`) with a versioned tag.
+- Before the agent starts, `ClaudeCodeAdapter` writes `/etc/claude-code/managed-settings.json` with `sbx exec -u root`, root-owned and mode 644. The file:
+  - accepts file edits inside the run folder (`acceptEdits`); an edit anywhere else would need a prompt, and in `-p` mode nobody answers, so it's refused;
+  - allows shell commands;
+  - turns off bypass mode;
+  - sets `DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
+- Shell commands can write anywhere inside the VM. The VM is what contains them, not Claude Code.
+- The run: `claude -p "<.forge/prompt.md>" --output-format stream-json --verbose --model <model> --permission-mode acceptEdits --allowedTools Bash --no-session-persistence`, from the run folder. The prompt is read from its file inside the sandbox, so it isn't on the host's command line.
+- **To confirm** (`test/integration/claude.test.ts`):
+  - that `-u root` works;
+  - whether the agent's user can `sudo`; if it can, the settings file is advice, not a lock;
+  - the Claude Code version in the kit.
+- **To confirm:** how to pin the version. Probably a saved template (`sbx template save`) with a versioned tag.
+- **To confirm:** whether sbx's proxy also adds the Anthropic key in `shell` sandboxes (the check sandboxes) when their egress includes `api.anthropic.com`. If it does, code the agent wrote could spend on the key during checks, though it still can't read the key.
 
 ## Environment variables
 
@@ -57,4 +69,6 @@ On validator, as the `forge` user, in a checkout of this repo:
 ```bash
 bun install
 FORGE_INTEGRATION=1 bun test test/integration
+# also run Claude Code on a toy ticket (a few cents of model use):
+FORGE_INTEGRATION=1 FORGE_CLAUDE=1 bun test test/integration
 ```
