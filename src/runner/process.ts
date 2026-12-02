@@ -2,6 +2,11 @@
 import type { Subprocess } from "bun";
 import type { ExecHandle, OutputLine } from "./runner";
 
+/**
+ * `proc` must be spawned with `detached: true` so it leads its own process
+ * group: kill() then takes down everything it started, not just the shell,
+ * which would otherwise leave children holding the output pipes open.
+ */
 export function execHandle(proc: Subprocess<"ignore", "pipe", "pipe">): ExecHandle {
   const queue: OutputLine[] = [];
   let wake: (() => void) | undefined;
@@ -45,6 +50,12 @@ export function execHandle(proc: Subprocess<"ignore", "pipe", "pipe">): ExecHand
   return {
     lines: lines(),
     exited: pumped.then(() => proc.exited),
-    kill: () => proc.kill("SIGKILL"),
+    kill: () => {
+      try {
+        process.kill(-proc.pid, "SIGKILL");
+      } catch {
+        proc.kill("SIGKILL"); // the group is already gone
+      }
+    },
   };
 }

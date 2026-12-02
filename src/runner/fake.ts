@@ -43,7 +43,7 @@ export class FakeRunner implements Runner {
         const cwd = resolve(spec.mount, opts.cwd ?? ".");
         const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: spec.mount, ...spec.env, ...opts.env };
         this.execs.push({ sandbox: spec.name, argv, env, cwd });
-        const proc = Bun.spawn(argv, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+        const proc = Bun.spawn(argv, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
         const h = execHandle(proc);
         handles.add(h);
         void h.exited.then(() => handles.delete(h));
