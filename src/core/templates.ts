@@ -1,0 +1,62 @@
+/** Files `forge init` writes. They are only starting points; nothing overwrites an existing file. */
+
+export const CONFIG_YAML = `# Forge per-machine settings.
+control: local        # manifests live in ./control (a local git repo, never pushed)
+token_source: file    # GitHub token in ./secrets/github-token (mode 600)
+sandboxes: 3          # sandboxes this machine may run at once
+# runs_dir: ~/.forge-runs   # run working copies; must be outside this folder
+`;
+
+export const EXAMPLE_MANIFEST = `# Example project. Copy this file to projects/<name>.yaml and edit it.
+project: example
+repos:
+  - name: you/example-site
+    url: https://github.com/you/example-site.git
+    check: bun test
+agents:
+  implementer: claude-code/sonnet
+limits:
+  spend_per_run_usd: 4
+  minutes_per_run: 30
+concurrency:
+  max_agents: 1
+permissions:
+  push: "agent/*"
+egress: [api.anthropic.com, github.com, registry.npmjs.org]
+`;
+
+export const IMPLEMENT_PROMPT = `# Implement a ticket
+
+You are working one ticket inside a sandbox. Every repository of the project is
+checked out under the current folder, each on a branch Forge created for you.
+
+Rules:
+
+- Work only inside this folder.
+- Commit your work on the branch you are on, in small commits with clear messages.
+  Do not push, and do not create or switch branches: Forge pushes for you.
+- Do not change anything under \`.github/workflows/\`. A run that does fails its checks.
+- Never add credentials, keys or tokens to any file.
+- Do not delete or skip tests to make a change pass.
+
+Forge checks your commits itself once you finish: it scans them for secrets, runs
+each repository's check command and the ticket's acceptance command. Run those
+checks yourself before you stop.
+
+When you are done, write \`.forge/result.json\` in this folder (it is not committed):
+
+\`\`\`json
+{
+  "version": 1,
+  "outcome": "success",
+  "summary": "What you changed and why, in a few sentences, for the pull request.",
+  "proposed_tickets": [],
+  "notes": "Anything the reviewer should know, such as what you could not finish."
+}
+\`\`\`
+
+\`outcome\` is \`success\`, \`failed\` (you could not do it) or \`needs_input\` (you need a
+decision from a person; say what in \`notes\`).
+
+The ticket follows.
+`;
