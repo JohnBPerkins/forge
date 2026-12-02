@@ -56,9 +56,10 @@ Each task is one PR. "Done when" is the bar for ticking the box.
   *Done when:* every field has a passing and a failing test, and errors name the file, field and problem.
   *Changed:* `project` must match the file name; `repos[].url` must be https:// or file:// with no credentials; `agents.implementer` must be `claude-code/<model>`; every field is required (`egress: []` means no network); each repo's run folder is the last segment of its `name`, unique per project.
 
-- [ ] **3. State store**
+- [x] **3. State store**
   `bun:sqlite` with numbered migrations recorded in a `migrations` table and run on start. Tables: `tickets`, `runs`, `events` (audit log), `spend`, `limits`. Ticket states: `queued`, `running`, `needs_you`, `done`, `failed`. Back up `state.db` before running a new migration.
   *Done when:* migrations are idempotent, a backup is written before each new migration, and state transitions outside the allowed list throw.
+  *Changed:* allowed transitions are queued→running, running→done/needs_you/failed, and needs_you/failed→queued (a person requeues). The backup is `state.db.bak-<last applied id>`, written with `VACUUM INTO`. Migrations live in one append-only list in `src/core/migrations.ts`.
 
 - [ ] **4. Ticket commands**
   `forge ticket add <project> "<title>" [--body-file f] [--accept "<command>"]`, `forge ticket list [--state s]`, `forge ticket show <id>`. `--accept` is the ticket's acceptance command, run by Forge after the agent finishes.
