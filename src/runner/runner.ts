@@ -39,6 +39,8 @@ export interface ExecOptions {
   /** Working folder, relative to the mount. Defaults to the mount itself. */
   cwd?: string;
   env?: Record<string, string>;
+  /** Run as root instead of the sandbox's own user, for setup the agent mustn't be able to undo. */
+  root?: boolean;
 }
 
 export interface Sandbox {

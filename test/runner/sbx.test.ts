@@ -49,6 +49,8 @@ describe("SbxRunner commands", () => {
     const box = await new SbxRunner([], bin).start({ name: "forge-run-4", mount, egress: [], cpus: 1, memoryGb: 1, env: { STAGE: "implement" } });
     await box.exec(["true"], { cwd: "repo", env: { X: "1" } }).exited.catch(() => {});
     expect(calls().at(-1)).toEqual(["exec", "-w", join(mount, "repo"), "-e", "STAGE=implement", "-e", "X=1", "forge-run-4", "--", "true"]);
+    await box.exec(["id"], { root: true }).exited.catch(() => {});
+    expect(calls().at(-1)).toEqual(["exec", "-w", mount, "-u", "root", "-e", "STAGE=implement", "forge-run-4", "--", "id"]);
   });
 
   test("stop removes with --force, and stopping a missing sandbox is fine", async () => {

@@ -13,6 +13,8 @@ export interface FakeExec {
   argv: string[];
   env: Record<string, string>;
   cwd: string;
+  /** Asked to run as root. The fake runs everything as the test's own user. */
+  root: boolean;
 }
 
 export class FakeRunner implements Runner {
@@ -42,7 +44,7 @@ export class FakeRunner implements Runner {
         if (this.live.get(spec.name) !== handles) throw new Error(`sandbox ${spec.name} is stopped`);
         const cwd = resolve(spec.mount, opts.cwd ?? ".");
         const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: spec.mount, ...spec.env, ...opts.env };
-        this.execs.push({ sandbox: spec.name, argv, env, cwd });
+        this.execs.push({ sandbox: spec.name, argv, env, cwd, root: opts.root === true });
         const proc = Bun.spawn(argv, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
         const h = execHandle(proc);
         handles.add(h);

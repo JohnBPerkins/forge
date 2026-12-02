@@ -109,6 +109,7 @@ export class SbxRunner implements Runner {
         if (this.live.get(spec.name) !== handles) throw new SbxError(`sandbox ${spec.name} is stopped`);
         const env = { ...spec.env, ...opts.env };
         const args = [this.sbx, "--no-input", "exec", "-w", resolve(spec.mount, opts.cwd ?? ".")];
+        if (opts.root === true) args.push("-u", "root");
         for (const [k, v] of Object.entries(env)) args.push("-e", `${k}=${v}`);
         args.push(spec.name, "--", ...argv);
         const proc = Bun.spawn(args, { stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });

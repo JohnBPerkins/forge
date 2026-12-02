@@ -57,6 +57,7 @@ switch (cmd) {
     for (; i < rest.length; i++) {
       const a = rest[i] as string;
       if (a === "-w") cwd = rest[++i] as string;
+      else if (a === "-u") i++; // the fake runs everything as the test's user
       else if (a === "-e") {
         const [k, ...v] = (rest[++i] as string).split("=");
         env[k as string] = v.join("=");
