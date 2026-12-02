@@ -25,7 +25,8 @@ export class FakeAgent implements AgentAdapter {
     const result = this.s.result === undefined ? "" : typeof this.s.result === "string" ? this.s.result : JSON.stringify(this.s.result);
     const sh = [
       "set -e",
-      this.s.script ?? "",
+      // A subshell, so a `cd` in the script doesn't move where result.json goes.
+      `(\n${this.s.script ?? "true"}\n)`,
       'if [ -n "$1" ]; then mkdir -p .forge && printf "%s" "$1" > .forge/result.json; fi',
       `exit ${this.s.exitCode ?? 0}`,
     ].join("\n");
