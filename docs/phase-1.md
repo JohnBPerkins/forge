@@ -79,9 +79,10 @@ Each task is one PR. "Done when" is the bar for ticking the box.
   Define `AgentAdapter` (`run(prompt, workspace, env) → events stream + exit`) with `ClaudeCodeAdapter` and `FakeAgent` (applies a scripted edit, commits, writes `result.json`). The Claude Code adapter builds the prompt from `prompts/implement.md`, the ticket and the manifest; runs `claude -p` with streaming JSON output inside the sandbox; and installs a managed settings file the agent can't edit that keeps writes inside the workspace and turns off self-update. Model access for Phase 1: use Docker Sandboxes' own secret handling if it can provide the Anthropic key; otherwise pass it as an environment variable and note it in `docs/sbx-notes.md` as a Phase 2 fix. The GitHub token is never passed.
   *Done when:* the full flow passes with `FakeAgent` in tests, and once by hand with real Claude Code on a toy repo.
 
-- [ ] **8. Checks**
+- [x] **8. Checks**
   Run on the host after the sandbox is gone, in this order, stopping at the first failure: (a) CI-file guard: fail if any commit touches `.github/workflows/`; (b) secret scan of the new commits (gitleaks is fine; pin its version); (c) the repo's `check` command; (d) the ticket's acceptance command. Each result is stored as an event.
   *Done when:* each check has a test that passes and one that fails, including a planted fake AWS key that blocks the run.
+  *Changed:* (c) and (d) run code the agent wrote, so they don't run on the host. Forge checks out the agent's commits from its trusted copies into `<run>-check/`, starts a fresh sandbox (`forge-check-<run-id>`, no agent, empty env, the manifest's egress), runs each command itself and reads the exit code. Only repos with commits run their `check`. The guard and the scan read the trusted copies. gitleaks is pinned to 8.30.1 and ignores `gitleaks:allow`, repo config and ignore files, and `GITLEAKS_*` variables.
 
 - [ ] **9. Push and pull request**
   Only after all checks pass: push `agent/<ticket-id>` using the token from `~/.forge/secrets/github-token`, refuse any branch that doesn't match `agent/*`, then open a PR through the GitHub REST API with the title, the summary from `result.json`, the checks that ran, and the spend. Keep this behind a `GitHubClient` interface with a fake.
