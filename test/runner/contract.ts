@@ -20,8 +20,8 @@ async function collect(h: ExecHandle): Promise<{ lines: OutputLine[]; code: numb
   return { lines, code: await h.exited };
 }
 
-export function runnerContract(label: string, make: () => ContractSetup, timeoutMs = 5000): void {
-  describe(`${label} runner contract`, () => {
+export function runnerContract(label: string, make: () => ContractSetup, timeoutMs = 5000, skip = false): void {
+  describe.skipIf(skip)(`${label} runner contract`, () => {
     const cleanup: (() => Promise<void>)[] = [];
     afterEach(async () => {
       for (const c of cleanup.splice(0)) await c();
