@@ -17,6 +17,8 @@ export interface Paths {
   prompts: string;
   state: string;
   secrets: string;
+  /** Forge's trusted copies of each run's repos; never mounted. */
+  repos: string;
 }
 
 export function paths(home: string): Paths {
@@ -29,6 +31,7 @@ export function paths(home: string): Paths {
     prompts: join(control, "prompts"),
     state: join(home, "state.db"),
     secrets: join(home, "secrets"),
+    repos: join(home, "repos"),
   };
 }
 
