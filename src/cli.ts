@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 import pkg from "../package.json" with { type: "json" };
+import { init } from "./commands/init";
+import type { Env } from "./core/paths";
 
 export interface Io {
   out: (line: string) => void;
@@ -11,7 +13,7 @@ const HELP = `forge ${pkg.version}
 Usage: forge <command> [options]
 
 Commands:
-  init                 set up ~/.forge (config, control repo, state)   [task 1]
+  init                 set up ~/.forge (config, control repo)
   ticket add|list|show manage tickets                                  [task 4]
   run-once             work the oldest queued ticket                   [task 11]
   up                   run the loop until stopped                      [task 11]
@@ -26,7 +28,6 @@ Tasks refer to docs/phase-1.md.`;
 
 /** Commands that exist in the plan but aren't built yet, with their task number. */
 const PLANNED: Record<string, number> = {
-  init: 1,
   ticket: 4,
   "run-once": 11,
   up: 11,
@@ -43,7 +44,7 @@ const defaultIo: Io = {
 };
 
 /** Run the CLI and return the process exit code. */
-export async function main(argv: string[], io: Io = defaultIo): Promise<number> {
+export async function main(argv: string[], io: Io = defaultIo, env: Env = process.env): Promise<number> {
   const [command, ..._rest] = argv;
 
   if (command === undefined || command === "help" || command === "--help" || command === "-h") {
@@ -55,6 +56,8 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
     io.out(pkg.version);
     return 0;
   }
+
+  if (command === "init") return init(io, env);
 
   const task = PLANNED[command];
   if (task !== undefined) {

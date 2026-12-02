@@ -24,15 +24,19 @@ The basic secret scan moved into Phase 1 from Phase 2: Forge pushes from day one
 ## Files Forge owns
 
 ```
-~/.forge/
+~/.forge/              the control folder: nothing in it is ever mounted into a sandbox
   config.yaml          per-machine settings
-  control/             git repo: manifests and prompts (never mounted into a sandbox)
+  control/             git repo: manifests and prompts
     projects/<name>.yaml
     prompts/implement.md
   state.db             SQLite: tickets, runs, events, budgets
-  runs/<run-id>/       working copies for one run (deleted after a successful push)
   secrets/github-token file mode 600, read only by Forge
+
+~/.forge-runs/         runs_dir in config.yaml; must be outside ~/.forge
+  <run-id>/            working copies for one run, mounted into its sandbox (deleted after a successful push)
 ```
+
+Run folders live outside `~/.forge` so AGENTS.md rule 2 holds as written: the only folder a sandbox sees is its own run folder.
 
 ## Tasks
 
@@ -43,9 +47,10 @@ Each task is one PR. "Done when" is the bar for ticking the box.
   *Done when:* `bun test` and `bun run typecheck` pass on a fresh clone.
   *Changed:* CI pins Bun 1.4.5 (`Bun.YAML` needs 1.4+; `latest` would drift).
 
-- [ ] **1. Config and `forge init`**
+- [x] **1. Config and `forge init`**
   Load `~/.forge/config.yaml` (`control`, `token_source`, `sandboxes`). `forge init` creates `~/.forge/`, initializes `control/` as a git repo with one example manifest and `prompts/implement.md`, and commits them. Running it again changes nothing. Honour `FORGE_HOME` so tests use a temp folder.
   *Done when:* tests cover first run, second run, and a malformed config with a clear error.
+  *Changed:* config also has `runs_dir` (default `~/.forge-runs`, must not overlap `~/.forge`). Phase 1 accepts only `control: local` and `token_source: file`.
 
 - [ ] **2. Manifest schema and validation**
   Parse `control/projects/*.yaml` with `Bun.YAML`. Fields for Phase 1: `project`, `repos[]` (`name`, `url`, `check`), `agents.implementer`, `limits` (`spend_per_run_usd`, `minutes_per_run`), `concurrency.max_agents`, `permissions.push` (must match `agent/*`), `egress[]`. Unknown fields are an error, not ignored.

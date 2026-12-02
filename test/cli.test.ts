@@ -1,12 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { main, type Io } from "../src/cli";
+import { main } from "../src/cli";
 import pkg from "../package.json" with { type: "json" };
-
-function capture(): Io & { stdout: string[]; stderr: string[] } {
-  const stdout: string[] = [];
-  const stderr: string[] = [];
-  return { stdout, stderr, out: (l) => stdout.push(l), err: (l) => stderr.push(l) };
-}
+import { capture } from "./helpers";
 
 describe("cli", () => {
   test("help is the default", async () => {
@@ -23,8 +18,8 @@ describe("cli", () => {
 
   test("planned commands point at their task", async () => {
     const io = capture();
-    expect(await main(["init"], io)).toBe(2);
-    expect(io.stderr.join("")).toContain("task 1");
+    expect(await main(["ticket"], io)).toBe(2);
+    expect(io.stderr.join("")).toContain("task 4");
   });
 
   test("unknown commands fail", async () => {

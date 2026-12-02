@@ -1,0 +1,55 @@
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ConfigError, loadConfig } from "../core/config";
+import { forgeHome, paths, type Env } from "../core/paths";
+import { CONFIG_YAML, EXAMPLE_MANIFEST, IMPLEMENT_PROMPT } from "../core/templates";
+import { git } from "../git/git";
+import type { Io } from "../cli";
+
+/**
+ * Create the control folder, config.yaml and the control repo.
+ * Anything that already exists is left as it is, so running it again changes nothing.
+ */
+export async function init(io: Io, env: Env): Promise<number> {
+  const p = paths(forgeHome(env));
+  const report = (created: boolean, what: string) => io.out(`${created ? "created" : "kept   "} ${what}`);
+
+  report(ensureDir(p.home), p.home);
+  report(ensureDir(p.secrets), p.secrets);
+
+  const newConfig = !existsSync(p.config);
+  if (newConfig) writeFileSync(p.config, CONFIG_YAML, { mode: 0o600 });
+  report(newConfig, p.config);
+
+  let runsDir: string;
+  try {
+    runsDir = loadConfig(p.home).runs_dir;
+  } catch (e) {
+    if (e instanceof ConfigError) {
+      io.err(`forge init: invalid config\n${e.message}`);
+      return 1;
+    }
+    throw e;
+  }
+  report(ensureDir(runsDir), runsDir);
+
+  const newControl = !existsSync(join(p.control, ".git"));
+  if (newControl) {
+    mkdirSync(p.projects, { recursive: true, mode: 0o700 });
+    mkdirSync(p.prompts, { recursive: true, mode: 0o700 });
+    await git(p.control, ["init", "-q", "-b", "main"]);
+    writeFileSync(join(p.projects, "example.yaml"), EXAMPLE_MANIFEST);
+    writeFileSync(join(p.prompts, "implement.md"), IMPLEMENT_PROMPT);
+    await git(p.control, ["add", "projects/example.yaml", "prompts/implement.md"]);
+    await git(p.control, ["commit", "-q", "-m", "forge init: example manifest and implement prompt"]);
+  }
+  report(newControl, `${p.control} (git repo)`);
+  return 0;
+}
+
+/** Create a private directory if missing. Returns true when it was created. */
+function ensureDir(dir: string): boolean {
+  if (existsSync(dir)) return false;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return true;
+}
