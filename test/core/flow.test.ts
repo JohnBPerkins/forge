@@ -2,61 +2,22 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeAgent, type FakeAgentScript } from "../../src/agents/fake";
-import { init } from "../../src/commands/init";
-import { loadConfig } from "../../src/core/config";
-import { openState } from "../../src/core/db";
 import { ticketEvents } from "../../src/core/events";
 import { readResult, runTicket } from "../../src/core/flow";
 import { isInside, paths } from "../../src/core/paths";
 import { getRun } from "../../src/core/runs";
-import { addTicket, getTicket, transition } from "../../src/core/tickets";
+import { addTicket, getTicket } from "../../src/core/tickets";
 import { git } from "../../src/git/git";
 import { FakeGitHubClient } from "../../src/git/github";
 import { FakeRunner } from "../../src/runner/fake";
-import { makeOrigin, plantedAwsKey } from "../fixtures";
-import { capture, tempDir } from "../helpers";
+import { makeToyForge, plantedAwsKey, type ToyOptions } from "../fixtures";
+import { tempDir } from "../helpers";
 
 const COMMIT_HELLO = 'cd site && echo hello > hello.txt && git add hello.txt && git commit -qm "add hello"';
 const SUCCESS = { version: 1, outcome: "success", summary: "Added hello.txt.", proposed_tickets: [] };
 
-/** A Forge home with a "toy" project over a local origin, and one claimed ticket. */
-async function setup(opts: { minutes?: number; accept?: string; project?: string } = {}) {
-  const root = tempDir();
-  const home = join(root, ".forge");
-  await init(capture(), { FORGE_HOME: home });
-  const origin = await makeOrigin(root, "site");
-  writeFileSync(
-    join(paths(home).projects, "toy.yaml"),
-    `project: toy
-repos:
-  - name: you/site
-    url: file://${origin}
-    check: test -f hello.txt
-agents:
-  implementer: claude-code/sonnet
-limits:
-  spend_per_run_usd: 1
-  minutes_per_run: ${opts.minutes ?? 1}
-concurrency:
-  max_agents: 1
-permissions:
-  push: "agent/*"
-egress: [github.com]
-`,
-  );
-  const db = openState(home);
-  const t = addTicket(db, {
-    project: opts.project ?? "toy",
-    title: "Say hello",
-    body: "Add hello.txt containing hello.",
-    accept: opts.accept ?? 'test "$(cat site/hello.txt)" = hello',
-  });
-  transition(db, t.id, "running");
-  return { root, home, origin, db, ticketId: t.id, config: loadConfig(home) };
-}
-
-async function run(script: FakeAgentScript, opts: Parameters<typeof setup>[0] = {}) {
-  const s = await setup(opts);
+async function run(script: FakeAgentScript, opts: ToyOptions = {}) {
+  const s = await makeToyForge(opts);
   const runner = new FakeRunner([s.home]);
   const github = new FakeGitHubClient();
   const agent = new FakeAgent(script);
@@ -208,7 +169,7 @@ describe("Forge errors", () => {
   });
 
   test("refuses a ticket that isn't running", async () => {
-    const s = await setup();
+    const s = await makeToyForge();
     const t = addTicket(s.db, { project: "toy", title: "queued" });
     const deps = { db: s.db, home: s.home, config: s.config, runner: new FakeRunner([s.home]), agent: new FakeAgent(), github: new FakeGitHubClient(), token: undefined };
     await expect(runTicket(deps, t.id)).rejects.toThrow("isn't running");
