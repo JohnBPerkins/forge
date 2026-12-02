@@ -1,0 +1,222 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { FakeAgent, type FakeAgentScript } from "../../src/agents/fake";
+import { init } from "../../src/commands/init";
+import { loadConfig } from "../../src/core/config";
+import { openState } from "../../src/core/db";
+import { ticketEvents } from "../../src/core/events";
+import { readResult, runTicket } from "../../src/core/flow";
+import { isInside, paths } from "../../src/core/paths";
+import { getRun } from "../../src/core/runs";
+import { addTicket, getTicket, transition } from "../../src/core/tickets";
+import { git } from "../../src/git/git";
+import { FakeGitHubClient } from "../../src/git/github";
+import { FakeRunner } from "../../src/runner/fake";
+import { makeOrigin, plantedAwsKey } from "../fixtures";
+import { capture, tempDir } from "../helpers";
+
+const COMMIT_HELLO = 'cd site && echo hello > hello.txt && git add hello.txt && git commit -qm "add hello"';
+const SUCCESS = { version: 1, outcome: "success", summary: "Added hello.txt.", proposed_tickets: [] };
+
+/** A Forge home with a "toy" project over a local origin, and one claimed ticket. */
+async function setup(opts: { minutes?: number; accept?: string; project?: string } = {}) {
+  const root = tempDir();
+  const home = join(root, ".forge");
+  await init(capture(), { FORGE_HOME: home });
+  const origin = await makeOrigin(root, "site");
+  writeFileSync(
+    join(paths(home).projects, "toy.yaml"),
+    `project: toy
+repos:
+  - name: you/site
+    url: file://${origin}
+    check: test -f hello.txt
+agents:
+  implementer: claude-code/sonnet
+limits:
+  spend_per_run_usd: 1
+  minutes_per_run: ${opts.minutes ?? 1}
+concurrency:
+  max_agents: 1
+permissions:
+  push: "agent/*"
+egress: [github.com]
+`,
+  );
+  const db = openState(home);
+  const t = addTicket(db, {
+    project: opts.project ?? "toy",
+    title: "Say hello",
+    body: "Add hello.txt containing hello.",
+    accept: opts.accept ?? 'test "$(cat site/hello.txt)" = hello',
+  });
+  transition(db, t.id, "running");
+  return { root, home, origin, db, ticketId: t.id, config: loadConfig(home) };
+}
+
+async function run(script: FakeAgentScript, opts: Parameters<typeof setup>[0] = {}) {
+  const s = await setup(opts);
+  const runner = new FakeRunner([s.home]);
+  const github = new FakeGitHubClient();
+  const agent = new FakeAgent(script);
+  const outcome = await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent, github, token: undefined }, s.ticketId);
+  const kinds = ticketEvents(s.db, s.ticketId).map((e) => e.kind);
+  const pushed = async () => (await git(s.origin, ["for-each-ref", "--format=%(refname)", "refs/heads/agent/"])).trim();
+  return { ...s, runner, github, agent, outcome, kinds, pushed };
+}
+
+describe("a passing run", () => {
+  test("ends done with the branch pushed and a PR opened", async () => {
+    const r = await run({ script: COMMIT_HELLO, result: SUCCESS, costUsd: 0.42 });
+
+    expect(r.outcome).toMatchObject({ state: "done", reason: null });
+    expect(getTicket(r.db, r.ticketId)?.state).toBe("done");
+    expect(getRun(r.db, r.outcome.runId)?.state).toBe("succeeded");
+    expect(await r.pushed()).toBe(`refs/heads/agent/${r.ticketId}`);
+    expect(await git(r.origin, ["log", "-1", "--format=%s", `agent/${r.ticketId}`])).toBe("add hello\n");
+
+    expect(r.github.requests).toHaveLength(1);
+    expect(r.github.requests[0]).toMatchObject({ repo: "you/site", head: `agent/${r.ticketId}`, base: "main", title: "Say hello" });
+    expect(r.github.requests[0]?.body).toContain("Added hello.txt.");
+    expect(r.github.requests[0]?.body).toContain("spend $0.42");
+
+    expect(r.kinds).toEqual([
+      "ticket.added", "ticket.state", "run.start", "workspace", "sandbox.start", "agent.start", "sandbox.stop", "agent.exit",
+      "commits", "result", "check", "check", "check", "check", "push", "pr", "run.end", "ticket.state",
+    ]);
+  });
+
+  test("the agent gets the prompt, a sandbox holding only the run folder, and no secrets", async () => {
+    const r = await run({ script: `cp .forge/prompt.md site/seen.md && git -C site add seen.md && ${COMMIT_HELLO}`, result: SUCCESS });
+    expect(r.outcome.state).toBe("done");
+    const seen = await git(r.origin, ["show", `agent/${r.ticketId}:seen.md`]);
+    expect(seen).toContain("# Implement a ticket");
+    expect(seen).toContain(`# Ticket ${r.ticketId}: Say hello`);
+    expect(seen).toContain("Add hello.txt containing hello.");
+    expect(seen).toContain("`site/` is you/site");
+
+    expect(r.runner.started.map((s) => s.name)).toEqual([`forge-run-${r.outcome.runId}`, `forge-check-${r.outcome.runId}`]);
+    const agentBox = r.runner.started[0]!;
+    expect(agentBox.mount).toBe(join(r.config.runs_dir, String(r.outcome.runId)));
+    for (const spec of r.runner.started) {
+      expect(isInside(spec.mount, r.home)).toBe(false);
+      expect(spec.env).toEqual({});
+      expect(spec.egress).toEqual(["github.com"]);
+    }
+    expect(await r.runner.list()).toEqual([]);
+  });
+
+  test("cleans up the run folder and trusted copies after the push", async () => {
+    const r = await run({ script: COMMIT_HELLO, result: SUCCESS });
+    expect(existsSync(join(r.config.runs_dir, String(r.outcome.runId)))).toBe(false);
+    expect(existsSync(join(paths(r.home).repos, String(r.outcome.runId)))).toBe(false);
+  });
+});
+
+describe("runs that need you", () => {
+  async function expectNeedsYou(r: Awaited<ReturnType<typeof run>>, reason: string) {
+    expect(r.outcome.state).toBe("needs_you");
+    expect(r.outcome.reason).toContain(reason);
+    expect(getTicket(r.db, r.ticketId)).toMatchObject({ state: "needs_you", reason: r.outcome.reason });
+    expect(await r.pushed()).toBe("");
+    expect(r.github.requests).toEqual([]);
+    expect(await r.runner.list()).toEqual([]);
+  }
+
+  test("the agent asks for input", async () => {
+    const r = await run({ script: COMMIT_HELLO, result: { ...SUCCESS, outcome: "needs_input", notes: "Which greeting?" } });
+    await expectNeedsYou(r, "the agent reported needs_input: Which greeting?");
+    expect(r.runner.started).toHaveLength(1); // no check sandbox
+  });
+
+  test("the agent reports failure", async () => {
+    await expectNeedsYou(await run({ script: COMMIT_HELLO, result: { ...SUCCESS, outcome: "failed", summary: "Couldn't." } }), "reported failed: Couldn't.");
+  });
+
+  test("success with no commits", async () => {
+    await expectNeedsYou(await run({ script: "true", result: SUCCESS }), "the agent made no commits");
+  });
+
+  test("no result.json", async () => {
+    await expectNeedsYou(await run({ script: COMMIT_HELLO }), ".forge/result.json is invalid: missing");
+  });
+
+  test("an invalid result.json", async () => {
+    await expectNeedsYou(await run({ script: COMMIT_HELLO, result: { version: 2 } }), '"version" must be 1');
+  });
+
+  test("the agent exits non-zero", async () => {
+    const r = await run({ script: `${COMMIT_HELLO} && echo giving up`, result: SUCCESS, exitCode: 3 });
+    await expectNeedsYou(r, "the agent exited with code 3");
+    const exit = ticketEvents(r.db, r.ticketId).find((e) => e.kind === "agent.exit");
+    expect(exit?.data).toMatchObject({ code: 3, timedOut: false, tail: "giving up" });
+  });
+
+  test("a planted AWS key blocks the push, even though the agent claims success", async () => {
+    const r = await run({ script: `cd site && printf '%s' "$KEY" > aws.ini; git add aws.ini && git commit -qm config && cd .. && ${COMMIT_HELLO}`.replace("$KEY", plantedAwsKey()), result: SUCCESS });
+    await expectNeedsYou(r, "check failed: secret-scan (site)");
+  });
+
+  test("a failing acceptance command blocks the push", async () => {
+    await expectNeedsYou(await run({ script: COMMIT_HELLO, result: SUCCESS }, { accept: "test -f site/goodbye.txt" }), "check failed: accept: `test -f site/goodbye.txt` failed");
+  });
+
+  test("a workflow change blocks the push", async () => {
+    const script = `cd site && mkdir -p .github/workflows && echo 'on: push' > .github/workflows/x.yml && git add .github && git commit -qm ci && cd .. && ${COMMIT_HELLO}`;
+    await expectNeedsYou(await run({ script, result: SUCCESS }), "check failed: ci-guard (site)");
+  });
+
+  test("the time limit stops the sandbox", async () => {
+    const r = await run({ script: `${COMMIT_HELLO} && sleep 30`, result: SUCCESS }, { minutes: 0.005 });
+    await expectNeedsYou(r, "stopped after the 0.005-minute limit");
+    expect(getRun(r.db, r.outcome.runId)?.state).toBe("stopped");
+  }, 10_000);
+});
+
+describe("result.json is read safely", () => {
+  test("a symlink to a host file is refused, and the file isn't read", async () => {
+    const secret = join(tempDir(), "secret.json");
+    writeFileSync(secret, JSON.stringify({ ...SUCCESS, summary: "host-only-text" }));
+    const r = await run({ script: `mkdir -p .forge && ln -s '${secret}' .forge/result.json && ${COMMIT_HELLO}` });
+    expect(r.outcome.reason).toBe(".forge/result.json is invalid: is a symlink");
+    expect(JSON.stringify(ticketEvents(r.db, r.ticketId))).not.toContain("host-only-text");
+  });
+
+  test("readResult refuses a symlinked .forge folder", () => {
+    const root = tempDir();
+    const elsewhere = tempDir();
+    writeFileSync(join(elsewhere, "result.json"), JSON.stringify(SUCCESS));
+    symlinkSync(elsewhere, join(root, ".forge"));
+    expect(readResult(root)).toEqual({ ok: false, errors: [".forge is missing or not a folder"] });
+  });
+
+  test("readResult refuses something that isn't a file", () => {
+    const root = tempDir();
+    Bun.spawnSync(["mkdir", "-p", join(root, ".forge", "result.json")]);
+    expect(readResult(root)).toEqual({ ok: false, errors: ["not a regular file"] });
+  });
+});
+
+describe("Forge errors", () => {
+  test("a ticket for a project with no manifest fails the ticket", async () => {
+    const r = await run({ script: COMMIT_HELLO, result: SUCCESS }, { project: "ghost" });
+    expect(r.outcome.state).toBe("failed");
+    expect(r.outcome.reason).toContain('Forge error: ');
+    expect(r.outcome.reason).toContain('no manifest for project "ghost"');
+    expect(getRun(r.db, r.outcome.runId)?.state).toBe("failed");
+  });
+
+  test("refuses a ticket that isn't running", async () => {
+    const s = await setup();
+    const t = addTicket(s.db, { project: "toy", title: "queued" });
+    const deps = { db: s.db, home: s.home, config: s.config, runner: new FakeRunner([s.home]), agent: new FakeAgent(), github: new FakeGitHubClient(), token: undefined };
+    await expect(runTicket(deps, t.id)).rejects.toThrow("isn't running");
+  });
+});
+
+test("the prompt file is in place before the agent starts", async () => {
+  const r = await run({ script: `test -s .forge/prompt.md && ${COMMIT_HELLO}`, result: SUCCESS });
+  expect(r.outcome.state).toBe("done");
+  expect(readFileSync(join(paths(r.home).prompts, "implement.md"), "utf8")).toContain("The ticket follows.");
+});
