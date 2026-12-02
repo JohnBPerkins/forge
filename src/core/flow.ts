@@ -118,8 +118,14 @@ export async function runTicket(deps: FlowDeps, ticketId: number): Promise<FlowO
     }
 
     const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.costUsd, token: deps.token, github: deps.github });
-    rmSync(ws.root, { recursive: true, force: true });
-    rmSync(join(paths(deps.home).repos, String(run.id)), { recursive: true, force: true });
+    // The PRs exist now, so a folder that won't delete is logged, not a failed ticket.
+    for (const dir of [ws.root, join(paths(deps.home).repos, String(run.id))]) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch (e) {
+        recordEvent(db, { kind: "cleanup.failed", ticketId, runId: run.id, data: { dir, error: (e as Error).message } });
+      }
+    }
     return end("done", "succeeded", null, prs);
   } catch (e) {
     return end("failed", "failed", `Forge error: ${(e as Error).message}`);
