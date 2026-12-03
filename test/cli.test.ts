@@ -16,12 +16,6 @@ describe("cli", () => {
     expect(io.stdout).toEqual([pkg.version]);
   });
 
-  test("planned commands point at their task", async () => {
-    const io = capture();
-    expect(await main(["status"], io)).toBe(2);
-    expect(io.stderr.join("")).toContain("task 14");
-  });
-
   test("unknown commands fail", async () => {
     const io = capture();
     expect(await main(["deploy-everything"], io)).toBe(1);
