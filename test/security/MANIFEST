@@ -1,0 +1,8 @@
+# Security tests (AGENTS.md rule 6): each file and how many test( / test.each( calls it holds.
+# Removing a test or a file, or lowering a count, is a security change: say so plainly in the PR.
+rule1-no-github-credentials.test.ts 4
+rule2-control-folder.test.ts 4
+rule3-agent-branches.test.ts 4
+rule4-checks-outside-sandbox.test.ts 8
+rule5-no-ci-changes.test.ts 3
+rule6-guard.test.ts 10
