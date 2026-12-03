@@ -37,6 +37,21 @@ describe("rule 4: Forge's own checks decide, not the agent", () => {
     expect(r.outcome.reason).toContain("secret-scan");
   });
 
+  test("a key hidden in a merge commit blocks the push", async () => {
+    const script = [
+      "cd site",
+      "git checkout -q -b side && echo x > side.txt && git add side.txt && git commit -qm side",
+      "git checkout -q agent/1 && echo y > main.txt && git add main.txt && git commit -qm main",
+      "git merge -q --no-ff --no-commit side",
+      `printf '%s' '${plantedAwsKey()}' > aws.ini && git add aws.ini && git commit -qm 'merge side'`,
+      "cd ..",
+      COMMIT_HELLO,
+    ].join(" && ");
+    const r = await runWith({ script, result: SUCCESS });
+    blocked(r);
+    expect(r.outcome.reason).toContain("secret-scan");
+  });
+
   test("a committed Claude subscription token blocks the push", async () => {
     const token = ["sk-ant-", "oat01-", "x".repeat(40), "Ab9_-", "y".repeat(50)].join("");
     const r = await runWith({ script: `cd site && echo 'token=${token}' > notes.txt && git add notes.txt && git commit -qm n && cd .. && ${COMMIT_HELLO}`, result: SUCCESS });

@@ -11,8 +11,19 @@ export class GitError extends Error {
   }
 }
 
-/** Identity and settings for commits Forge makes itself, independent of the user's git config. */
-const FORGE_COMMIT_CONFIG = ["-c", "user.name=Forge", "-c", "user.email=forge@localhost", "-c", "commit.gpgsign=false"];
+/**
+ * Settings for every git command Forge runs, independent of the user's git config:
+ * its own commit identity, no signing, and no automatic background maintenance,
+ * which git otherwise starts as a detached process after commits and fetches and
+ * which could still be changing a repo after Forge has moved on.
+ */
+const FORGE_COMMIT_CONFIG = [
+  "-c", "user.name=Forge",
+  "-c", "user.email=forge@localhost",
+  "-c", "commit.gpgsign=false",
+  "-c", "maintenance.auto=false",
+  "-c", "gc.auto=0",
+];
 
 /** Forge's environment without inherited GIT_* variables (e.g. GIT_DIR when run from a hook). */
 function baseEnv(): Record<string, string | undefined> {

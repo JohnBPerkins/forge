@@ -100,7 +100,8 @@ export async function secretScan(repo: WorkspaceRepo, branch: string, gitleaks =
         report,
         "--exit-code",
         String(LEAKS_EXIT),
-        `--log-opts=${repo.baseSha}..refs/heads/${branch}`,
+        // -m: show merge commits' changes too; without it a file added in a merge is never scanned.
+        `--log-opts=-m ${repo.baseSha}..refs/heads/${branch}`,
         repo.trusted,
       ],
       dir,
