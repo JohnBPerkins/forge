@@ -27,7 +27,9 @@ export async function git(cwd: string, args: string[], env: Record<string, strin
     stdout: "pipe",
     stderr: "pipe",
     stdin: "ignore",
-    env: { ...baseEnv(), GIT_TERMINAL_PROMPT: "0", ...env },
+    // Only Forge's own settings: no ~/.gitconfig or /etc/gitconfig, whose aliases,
+    // hooks paths or credential helpers could change what these commands do.
+    env: { ...baseEnv(), GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", ...env },
   });
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),

@@ -126,9 +126,13 @@ Each task is one PR. "Done when" is the bar for ticking the box.
   *Done when:* the end-to-end test's log shows every step of a successful run and of a failed one.
   *Changed:* every event already had an emitter from tasks 3–11, except the check sandbox's start and stop, which this task adds. The end-to-end test (`test/e2e.test.ts`) goes through the CLI: `init`, `ticket add`, `run-once` with fakes, then `log`.
 
-- [ ] **13. Security test suite**
+- [x] **13. Security test suite**
   Collect the Phase 1 rules into `test/security/` so they run on every PR: no GitHub token in the sandbox's environment or files, `~/.forge` not visible, remote has no credentials, workflow changes blocked, planted secret blocks the push, push to a non-`agent/*` branch refused. Tests needing a real sandbox run under `FORGE_INTEGRATION=1`.
   *Done when:* each rule in AGENTS.md has at least one test, and breaking any one rule makes a test fail.
+  *Changed:*
+  - Rule 6 is enforced by `test/security/MANIFEST`, which lists each file and its test count. A guard test fails if a file or test disappears, or anything is skipped other than the real-sandbox tests.
+  - Breaking each rule in the code fails the suite. Checked by hand: token in the sandbox env, the mount check removed, any branch accepted, check results ignored, CI guard disabled, a security test deleted or skipped.
+  - Hardening found here: Forge's host-side git now ignores `~/.gitconfig` and `/etc/gitconfig`, so aliases, hooks paths or credential helpers set there can't change what Forge's git does.
 
 - [ ] **14. systemd service**
   `forge install` writes and enables a systemd unit that runs `forge up` as a dedicated user; `forge uninstall` removes it. `forge status` shows running tickets and the last few events.
