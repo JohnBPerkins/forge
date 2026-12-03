@@ -1,0 +1,93 @@
+/**
+ * The last step of a run: push each changed repo's `agent/<ticket-id>` branch
+ * and open its PR. Only ever called after every check passed.
+ */
+import type { ChecksOutcome } from "../checks/index";
+import type { Db } from "../core/db";
+import { recordEvent } from "../core/events";
+import type { ForgeResult } from "../core/result";
+import type { Ticket } from "../core/tickets";
+import type { GitHubClient, PullRequest } from "./github";
+import { pushBranch } from "./push";
+import type { Commit, Workspace } from "./workspace";
+
+export interface PublishInput {
+  db: Db;
+  ticket: Ticket;
+  ws: Workspace;
+  commits: Map<string, Commit[]>;
+  result: ForgeResult;
+  checks: ChecksOutcome;
+  /** Spend for this run in USD, or null when it isn't known. */
+  spendUsd: number | null;
+  token: string | undefined;
+  github: GitHubClient;
+}
+
+export interface Published {
+  repo: string;
+  pr: PullRequest;
+}
+
+export async function publish(input: PublishInput): Promise<Published[]> {
+  const { db, ticket, ws } = input;
+  if (!input.checks.ok) throw new Error("refusing to publish: not every check passed");
+  const changed = ws.repos.filter((r) => (input.commits.get(r.dir) ?? []).length > 0);
+  if (changed.length === 0) throw new Error("refusing to publish: no commits");
+
+  const out: Published[] = [];
+  for (const repo of changed) {
+    await pushBranch(repo, ws.branch, input.token);
+    recordEvent(db, { kind: "push", ticketId: ticket.id, runId: ws.runId, data: { repo: repo.name, branch: ws.branch } });
+
+    const pr = await input.github.createPullRequest({
+      repo: repo.name,
+      head: ws.branch,
+      base: repo.defaultBranch,
+      title: ticket.title,
+      body: prBody({
+        ...input,
+        commits: input.commits.get(repo.dir) ?? [],
+        others: changed.filter((r) => r !== repo).map((r) => r.name),
+      }),
+    });
+    recordEvent(db, { kind: "pr", ticketId: ticket.id, runId: ws.runId, data: { repo: repo.name, number: pr.number, url: pr.url } });
+    out.push({ repo: repo.name, pr });
+  }
+  return out;
+}
+
+export interface PrBodyInput {
+  ticket: Ticket;
+  ws: Workspace;
+  result: ForgeResult;
+  checks: ChecksOutcome;
+  spendUsd: number | null;
+  commits: Commit[];
+  /** Other repos changed by the same ticket. */
+  others: string[];
+}
+
+export function prBody(i: PrBodyInput): string {
+  const lines: string[] = [i.result.summary, ""];
+  if (i.result.notes !== undefined && i.result.notes.trim() !== "") {
+    lines.push("## Notes from the agent", "", i.result.notes.trim(), "");
+  }
+  lines.push("## Checks Forge ran", "");
+  for (const c of i.checks.results) {
+    lines.push(`- ${c.ok ? "✅" : "❌"} **${c.name}**${c.repo !== undefined ? ` (${c.repo})` : ""}: ${c.summary}`);
+  }
+  lines.push("", "## Commits", "");
+  for (const c of i.commits) lines.push(`- ${c.sha.slice(0, 12)} ${c.subject}`);
+  if (i.others.length > 0) {
+    lines.push("", `This ticket also changes ${i.others.map((r) => `\`${r}\``).join(", ")} on \`${i.ws.branch}\`.`);
+  }
+  lines.push(
+    "",
+    "---",
+    `Ticket ${i.ticket.id} (${i.ticket.project}) · run ${i.ws.runId} · spend ${i.spendUsd === null ? "not recorded" : `$${i.spendUsd.toFixed(2)}`}`,
+    "",
+    "Opened by Forge. The agent worked in a sandbox with no push access; Forge ran the checks above on its commits and pushed them.",
+  );
+  return lines.join("\n");
+}
