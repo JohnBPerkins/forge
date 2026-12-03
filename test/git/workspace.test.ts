@@ -120,6 +120,17 @@ describe("collectCommits", () => {
   });
 });
 
+describe("git", () => {
+  test("Forge's git commands never start background maintenance", async () => {
+    // Otherwise git runs a detached `maintenance run --auto` after commits and
+    // fetches, which can still be writing to a repo after Forge has moved on.
+    const { ws } = await setup();
+    const repo = ws.repos[0]!.trusted;
+    expect((await git(repo, ["config", "--get", "maintenance.auto"])).trim()).toBe("false");
+    expect((await git(repo, ["config", "--get", "gc.auto"])).trim()).toBe("0");
+  });
+});
+
 describe("tokenEnv", () => {
   test("puts the token in GIT_CONFIG_* for the URL's host only", () => {
     const env = tokenEnv("https://github.com/you/site.git", "ghp_secret");
