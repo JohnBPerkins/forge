@@ -42,9 +42,10 @@ Run folders live outside `~/.forge` so AGENTS.md rule 2 holds as written: the on
 
 Each task is one PR. "Done when" is the bar for ticking the box.
 
-- [ ] **0. Scaffold** *(provided)*
+- [x] **0. Scaffold** *(provided)*
   CLI entry point, `result.json` parser, test setup, CI.
   *Done when:* `bun test` and `bun run typecheck` pass on a fresh clone.
+  *Changed:* CI pins Bun 1.4.5 (`Bun.YAML` needs 1.4+; `latest` would drift).
 
 - [x] **1. Config and `forge init`**
   Load `~/.forge/config.yaml` (`control`, `token_source`, `sandboxes`). `forge init` creates `~/.forge/`, initializes `control/` as a git repo with one example manifest and `prompts/implement.md`, and commits them. Running it again changes nothing. Honour `FORGE_HOME` so tests use a temp folder.
