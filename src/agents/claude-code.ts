@@ -52,12 +52,13 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     if (code !== 0) throw new AgentError(`couldn't install Claude Code's managed settings (exit ${code}): ${said.join("\n")}`);
 
     // The prompt goes in as an argument read from its file inside the sandbox,
-    // so it never appears on the host's command line.
+    // so it never appears on the host's command line. Empty stdin, or `claude -p`
+    // waits 3 seconds for piped input first.
     const h = sandbox.exec(
       [
         "sh",
         "-c",
-        'f=$1; shift; exec "$0" -p "$(cat "$f")" "$@"',
+        'f=$1; shift; exec "$0" -p "$(cat "$f")" "$@" < /dev/null',
         this.opts.claude ?? "claude",
         input.promptFile,
         "--output-format",

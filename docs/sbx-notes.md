@@ -43,7 +43,8 @@ sbx secret set anthropic     # the key stays on the host; sbx's proxy adds it to
 
 ## Claude Code in the `claude` kit
 
-- Image `docker/sandbox-templates:claude-code`. It doesn't read the host's `~/.claude`.
+- The kit resolves to `docker.io/sbx/claude:latest` (seen on validator, 2026-12-03), so the Claude Code version isn't pinned. It doesn't read the host's `~/.claude`.
+- A subscription login (`/login`, run once in any `claude` sandbox) carries over to new sandboxes (seen on validator, 2026-12-03). The sandbox gets a `~/.claude/.credentials.json` and `SBX_CRED_ANTHROPIC_MODE`. **To confirm:** whether that file holds the real token or a placeholder.
 - Before the agent starts, `ClaudeCodeAdapter` writes `/etc/claude-code/managed-settings.json` with `sbx exec -u root`, root-owned and mode 644. The file:
   - accepts file edits inside the run folder (`acceptEdits`); an edit anywhere else would need a prompt, and in `-p` mode nobody answers, so it's refused;
   - allows shell commands;
