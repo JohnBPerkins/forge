@@ -134,9 +134,17 @@ Each task is one PR. "Done when" is the bar for ticking the box.
   - Breaking each rule in the code fails the suite. Checked by hand: token in the sandbox env, the mount check removed, any branch accepted, check results ignored, CI guard disabled, a security test deleted or skipped.
   - Hardening found here: Forge's host-side git now ignores `~/.gitconfig` and `/etc/gitconfig`, so aliases, hooks paths or credential helpers set there can't change what Forge's git does.
 
-- [ ] **14. systemd service**
+- [x] **14. systemd service**
   `forge install` writes and enables a systemd unit that runs `forge up` as a dedicated user; `forge uninstall` removes it. `forge status` shows running tickets and the last few events.
   *Done when:* install, status and uninstall work on validator, and the unit restarts Forge after a crash.
+  *Changed:*
+  - The unit uses `KillMode=mixed`, so a stop sends SIGTERM to Forge alone and its running sandboxes get the 30-minute drain. `TimeoutStopSec=31min`, and `Restart=on-failure` restarts it only after a crash.
+  - `install` refuses root as the run user and needs `forge init` done first. `--dry-run` prints the unit.
+  - Running and operating Forge on validator: `docs/validator.md`.
+  - Checked on validator on 2026-12-03:
+    - install and `forge status` (active);
+    - a SIGKILL to Forge, after which systemd restarted it 10 seconds later as a new process, and its startup checks (token, sbx with deny-all, gitleaks) passed under systemd;
+    - uninstall.
 
 - [ ] **15. First real ticket**
   Write the personal site's manifest, set the token and limits, add a small real ticket, run `forge up`.
@@ -148,3 +156,4 @@ Each task is one PR. "Done when" is the bar for ticking the box.
 - Runs on validator in local mode; the Mac is supported later but not needed now.
 - One stage only (implement). Planner and reviewer stages arrive with epics in Phase 3.
 - A fine-grained PAT in a file readable only by Forge; the GitHub App comes in Phase 4.
+- The CLI only installs and runs Forge. The `ticket`, `run-once`, `log`, `usage` and `status` commands are Phase 1 stopgaps, because there's no app yet. They're kept working but not extended, and they're removed once the app covers them. Everything they record (tickets, events, spend, limits) is in SQLite for the app to read. (Decided 2026-12-03.)

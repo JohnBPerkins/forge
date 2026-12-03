@@ -3,6 +3,8 @@ import pkg from "../package.json" with { type: "json" };
 import { init } from "./commands/init";
 import { log } from "./commands/log";
 import { ticket } from "./commands/ticket";
+import { install, uninstall } from "./commands/service";
+import { status } from "./commands/status";
 import { runOnce, up } from "./commands/up";
 import { usage } from "./commands/usage";
 import type { Env } from "./core/paths";
@@ -23,19 +25,10 @@ Commands:
   up                   run the loop until stopped (SIGTERM drains)
   usage                spend and tokens, overall, per project, per day
   log <ticket-id>      show the audit log for a ticket
-  install|uninstall    manage the systemd service                      [task 14]
-  status               show running tickets and recent events          [task 14]
+  install|uninstall    manage the systemd service (run with sudo)
+  status               show running tickets and recent events
   version              print the version
-  help                 show this message
-
-Tasks refer to docs/phase-1.md.`;
-
-/** Commands that exist in the plan but aren't built yet, with their task number. */
-const PLANNED: Record<string, number> = {
-  install: 14,
-  uninstall: 14,
-  status: 14,
-};
+  help                 show this message`;
 
 const defaultIo: Io = {
   out: (line) => console.log(line),
@@ -61,13 +54,10 @@ export async function main(argv: string[], io: Io = defaultIo, env: Env = proces
   if (command === "usage") return usage(rest, io, env);
   if (command === "log") return log(rest, io, env);
   if (command === "up") return up(rest, io, env);
+  if (command === "install") return install(rest, io);
+  if (command === "uninstall") return uninstall(rest, io);
+  if (command === "status") return status(rest, io, env);
   if (command === "run-once") return runOnce(rest, io, env);
-
-  const task = PLANNED[command];
-  if (task !== undefined) {
-    io.err(`forge ${command}: not built yet (docs/phase-1.md, task ${task})`);
-    return 2;
-  }
 
   io.err(`forge: unknown command "${command}". Run "forge help".`);
   return 1;
