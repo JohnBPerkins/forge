@@ -112,9 +112,14 @@ Each task is one PR. "Done when" is the bar for ticking the box.
   - The spend limit counts API-equivalent cost as the calls arrive. A model missing from the table counts at the highest rates, and its `api_cost_usd` stays empty.
   - The fixture is a subscription capture, since Forge runs on the subscription. The API-key form of the rate-limit message, which has no windows, is tested from its shape.
 
-- [ ] **11. The loop**
+- [x] **11. The loop**
   `forge run-once` works the oldest queued ticket. `forge up` loops: claim, run, check, push, repeat; honours the machine's `sandboxes` limit and each project's `max_agents`. On `SIGTERM` it stops claiming work and waits for running tickets, up to 30 minutes. On start it finds runs left `running` by a crash, stops their sandboxes and marks them `failed` with the reason.
   *Done when:* tests cover concurrency limits, a clean stop mid-run, and recovery from a simulated crash.
+  *Changed:*
+  - One Forge per control folder, enforced by `forge.pid`. Recovery stops every `forge-*` sandbox, so a second process would kill the first one's runs.
+  - Before claiming anything, `up` and `run-once` check sbx (including its deny-all network default), gitleaks and the GitHub token, so a broken machine fails at once rather than after an agent run.
+  - Each ticket counts as one sandbox against `sandboxes`: its agent sandbox and check sandbox never run at the same time.
+  - A ticket still running when the 30-minute drain ends has its sandboxes stopped and goes to `failed` with the reason, the same as after a crash. Neither is retried automatically.
 
 - [ ] **12. Audit log**
   Every action writes an event: ticket claimed, sandbox started and stopped, each check, push, PR, spend. `forge log <ticket-id>` prints them in order.
