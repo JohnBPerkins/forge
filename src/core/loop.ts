@@ -1,0 +1,168 @@
+/**
+ * The loop: claim queued tickets within the machine's `sandboxes` limit and
+ * each project's `max_agents`, run each one, and repeat. On shutdown it stops
+ * claiming and waits for running tickets, then stops whatever is left. On
+ * start it cleans up after a Forge that crashed.
+ */
+import type { Runner } from "../runner/runner";
+import type { Config } from "./config";
+import type { Db } from "./db";
+import { recordEvent } from "./events";
+import { runTicket, type FlowDeps, type FlowOutcome } from "./flow";
+import { loadManifest } from "./manifest";
+import { endRun, type Run } from "./runs";
+import { transition, type Ticket } from "./tickets";
+
+/** How long a shutdown waits for running tickets before stopping them. */
+export const DRAIN_MS = 30 * 60_000;
+export const CRASH_REASON = "Forge stopped while this ticket was running (crash or restart)";
+
+/**
+ * Move the oldest queued ticket that fits both limits to `running`, in one
+ * transaction. Returns null when nothing fits.
+ */
+export function claimNext(db: Db, config: Config, maxAgents: (project: string) => number): Ticket | null {
+  return db.transaction(() => {
+    const running = db.query<{ project: string; n: number }, []>("SELECT project, COUNT(*) AS n FROM tickets WHERE state = 'running' GROUP BY project").all();
+    const perProject = new Map(running.map((r) => [r.project, r.n]));
+    const total = running.reduce((n, r) => n + r.n, 0);
+    if (total >= config.sandboxes) return null;
+    const queued = db.query<Ticket, []>("SELECT * FROM tickets WHERE state = 'queued' ORDER BY id").all();
+    for (const t of queued) {
+      if ((perProject.get(t.project) ?? 0) >= maxAgents(t.project)) continue;
+      const claimed = transition(db, t.id, "running");
+      recordEvent(db, { kind: "ticket.claimed", ticketId: t.id });
+      return claimed;
+    }
+    return null;
+  })();
+}
+
+/** A project's `max_agents`. A project whose manifest won't load gets 1, so its ticket fails visibly. */
+export function manifestMaxAgents(home: string): (project: string) => number {
+  return (project) => {
+    try {
+      return loadManifest(home, project).concurrency.max_agents;
+    } catch {
+      return 1;
+    }
+  };
+}
+
+/**
+ * After a crash: destroy every Forge sandbox, fail the runs and tickets left
+ * `running`, and log what was done. Only safe while holding the lock.
+ */
+export async function recover(db: Db, runner: Runner): Promise<{ sandboxes: string[]; tickets: number[] }> {
+  const sandboxes = await runner.list();
+  for (const name of sandboxes) await runner.stop(name);
+  const runs = db.query<Run, []>("SELECT * FROM runs WHERE state = 'running'").all();
+  for (const run of runs) endRun(db, run, "failed", CRASH_REASON);
+  const tickets = db.query<{ id: number }, []>("SELECT id FROM tickets WHERE state = 'running' ORDER BY id").all().map((t) => t.id);
+  for (const id of tickets) transition(db, id, "failed", CRASH_REASON);
+  if (sandboxes.length > 0 || runs.length > 0 || tickets.length > 0) {
+    recordEvent(db, { kind: "recovery", data: { sandboxes, runs: runs.map((r) => r.id), tickets } });
+  }
+  return { sandboxes, tickets };
+}
+
+export interface LoopOptions {
+  pollMs?: number;
+  log?: (line: string) => void;
+}
+
+export type LoopDeps = Omit<FlowDeps, "signal"> & { config: Config; maxAgents: (project: string) => number };
+
+export class Loop {
+  private readonly active = new Map<number, Promise<void>>();
+  private readonly abort = new AbortController();
+  private stopping = false;
+  private wake: (() => void) | undefined;
+  private readonly pollMs: number;
+  private readonly log: (line: string) => void;
+
+  constructor(
+    private readonly deps: LoopDeps,
+    opts: LoopOptions = {},
+  ) {
+    this.pollMs = opts.pollMs ?? 5_000;
+    this.log = opts.log ?? (() => {});
+  }
+
+  private flowDeps(): FlowDeps {
+    return { ...this.deps, signal: this.abort.signal };
+  }
+
+  private report(t: Ticket, o: FlowOutcome): void {
+    const prs = o.prs.map((p) => ` ${p.pr.url}`).join("");
+    this.log(`ticket ${t.id}: ${o.state}${o.reason !== null ? `: ${o.reason}` : ""}${prs}`);
+  }
+
+  /** Work the oldest queued ticket that fits, if any, and return its outcome. */
+  async runOnce(): Promise<FlowOutcome | null> {
+    const t = claimNext(this.deps.db, this.deps.config, this.deps.maxAgents);
+    if (t === null) return null;
+    this.log(`ticket ${t.id}: claimed (${t.project}: ${t.title})`);
+    const o = await runTicket(this.flowDeps(), t.id);
+    this.report(t, o);
+    return o;
+  }
+
+  /** Claim and run tickets until `stop()`, then wait for the running ones. */
+  async run(): Promise<void> {
+    while (!this.stopping) {
+      for (let t = this.claim(); t !== null; t = this.claim()) this.launch(t);
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, this.pollMs);
+        this.wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      this.wake = undefined;
+    }
+    await Promise.all(this.active.values());
+  }
+
+  private claim(): Ticket | null {
+    return this.stopping ? null : claimNext(this.deps.db, this.deps.config, this.deps.maxAgents);
+  }
+
+  private launch(t: Ticket): void {
+    this.log(`ticket ${t.id}: claimed (${t.project}: ${t.title})`);
+    const p = runTicket(this.flowDeps(), t.id)
+      .then((o) => this.report(t, o))
+      .catch((e: unknown) => this.log(`ticket ${t.id}: Forge error: ${(e as Error).message}`))
+      .finally(() => {
+        this.active.delete(t.id);
+        this.wake?.();
+      });
+    this.active.set(t.id, p);
+  }
+
+  get running(): number[] {
+    return [...this.active.keys()];
+  }
+
+  /**
+   * Stop claiming, wait up to `graceMs` for running tickets, then stop their
+   * sandboxes; those tickets fail with the shutdown reason. Resolves once
+   * every ticket has ended.
+   */
+  async stop(graceMs: number = DRAIN_MS): Promise<void> {
+    this.stopping = true;
+    this.wake?.();
+    if (graceMs <= 0) {
+      this.abort.abort();
+      await Promise.all(this.active.values());
+      return;
+    }
+    if (this.active.size > 0) this.log(`stopping: waiting up to ${Math.round(graceMs / 60_000)} min for ${this.active.size} running ticket(s)`);
+    const timer = setTimeout(() => {
+      this.log(`stopping: ${this.active.size} ticket(s) still running; stopping their sandboxes`);
+      this.abort.abort();
+    }, graceMs);
+    await Promise.all(this.active.values());
+    clearTimeout(timer);
+  }
+}

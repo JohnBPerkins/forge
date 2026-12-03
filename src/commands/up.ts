@@ -1,0 +1,139 @@
+/**
+ * `forge up` runs the loop until SIGTERM or SIGINT; `forge run-once` works
+ * the oldest queued ticket and exits. Both take the lock, clean up after a
+ * crash, and check the machine before any work.
+ */
+import type { Io } from "../cli";
+import { ClaudeCodeAdapter } from "../agents/claude-code";
+import { gitleaksProblem } from "../checks/secret-scan";
+import { ConfigError, loadConfig, type Config } from "../core/config";
+import { openState, type Db } from "../core/db";
+import { acquireLock, LockError } from "../core/lock";
+import { DRAIN_MS, Loop, manifestMaxAgents, recover, type LoopDeps } from "../core/loop";
+import { forgeHome, type Env } from "../core/paths";
+import { FetchGitHubClient } from "../git/github";
+import { readToken, TokenError } from "../git/push";
+import { SbxError, SbxRunner } from "../runner/sbx";
+
+/** Builds what the loop runs with. Tests pass fakes. */
+export type MakeDeps = (home: string, config: Config, db: Db) => Promise<LoopDeps>;
+
+/** The real thing: Docker Sandboxes, Claude Code, GitHub. Fails before any work if the machine isn't ready. */
+export const realDeps: MakeDeps = async (home, config, db) => {
+  const token = readToken(home);
+  const runner = new SbxRunner([home]);
+  await runner.preflight();
+  const gitleaks = await gitleaksProblem();
+  if (gitleaks !== null) throw new SetupError(`${gitleaks.summary}. Install it as in docs/sbx-notes.md.`);
+  return {
+    db,
+    home,
+    config,
+    runner,
+    agent: new ClaudeCodeAdapter(),
+    github: new FetchGitHubClient(token),
+    token,
+    maxAgents: manifestMaxAgents(home),
+  };
+};
+
+class SetupError extends Error {}
+
+/** How a running `forge up` hears it should stop. Tests call `stop` themselves. */
+export type OnStop = (stop: () => void) => void;
+const processSignals: OnStop = (stop) => {
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+};
+
+interface Started {
+  db: Db;
+  deps: LoopDeps;
+  release: () => void;
+}
+
+async function start(name: string, io: Io, env: Env, make: MakeDeps): Promise<Started | number> {
+  const home = forgeHome(env);
+  let config: Config;
+  try {
+    config = loadConfig(home);
+  } catch (e) {
+    if (e instanceof ConfigError) {
+      io.err(`forge ${name}: ${e.message}`);
+      return 1;
+    }
+    throw e;
+  }
+  let release: () => void;
+  try {
+    release = acquireLock(home);
+  } catch (e) {
+    if (e instanceof LockError) {
+      io.err(`forge ${name}: ${e.message}`);
+      return 1;
+    }
+    throw e;
+  }
+  const db = openState(home);
+  try {
+    const deps = await make(home, config, db);
+    const r = await recover(db, deps.runner);
+    if (r.sandboxes.length > 0 || r.tickets.length > 0) {
+      io.out(`recovered after a crash: stopped ${r.sandboxes.length} sandbox(es), failed ticket(s) ${r.tickets.join(", ") || "none"}`);
+    }
+    return { db, deps, release };
+  } catch (e) {
+    db.close();
+    release();
+    if (e instanceof SetupError || e instanceof SbxError || e instanceof TokenError) {
+      io.err(`forge ${name}: ${e.message}`);
+      return 1;
+    }
+    throw e;
+  }
+}
+
+export async function up(args: string[], io: Io, env: Env, make: MakeDeps = realDeps, onStop: OnStop = processSignals, graceMs = DRAIN_MS): Promise<number> {
+  if (args.length > 0) {
+    io.err("Usage: forge up");
+    return 1;
+  }
+  const s = await start("up", io, env, make);
+  if (typeof s === "number") return s;
+  const loop = new Loop(s.deps, { log: (l) => io.out(l) });
+  let stopping: Promise<void> | undefined;
+  onStop(() => {
+    io.out("forge up: stopping, no new tickets will be claimed");
+    stopping ??= loop.stop(graceMs);
+  });
+  io.out(`forge up: running (up to ${s.deps.config.sandboxes} at once)`);
+  try {
+    await loop.run();
+    await stopping;
+    io.out("forge up: stopped");
+    return 0;
+  } finally {
+    s.db.close();
+    s.release();
+  }
+}
+
+export async function runOnce(args: string[], io: Io, env: Env, make: MakeDeps = realDeps, onStop: OnStop = processSignals): Promise<number> {
+  if (args.length > 0) {
+    io.err("Usage: forge run-once");
+    return 1;
+  }
+  const s = await start("run-once", io, env, make);
+  if (typeof s === "number") return s;
+  const loop = new Loop(s.deps, { log: (l) => io.out(l) });
+  // A signal during run-once stops the ticket at once: there is nothing to drain into.
+  onStop(() => void loop.stop(0));
+  try {
+    const o = await loop.runOnce();
+    if (o === null) io.out("no queued ticket fits the limits");
+    return 0;
+  } finally {
+    s.db.close();
+    s.release();
+  }
+}
