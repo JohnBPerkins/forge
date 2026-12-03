@@ -1,0 +1,102 @@
+/**
+ * The repo `check` commands and the ticket's acceptance command.
+ *
+ * They run code the agent wrote, so they never run on the host: Forge checks
+ * out the agent's commits from the trusted copies into a fresh folder, starts a
+ * new sandbox with no agent and no secrets in it, runs each command itself and
+ * reads the exit code. Nothing the agent left uncommitted is present.
+ */
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { git } from "../git/git";
+import type { Commit, Workspace } from "../git/workspace";
+import type { Runner, Sandbox } from "../runner/runner";
+import type { CheckResult } from "./types";
+
+const TAIL_LINES = 40;
+
+export interface CommandCheckInput {
+  runner: Runner;
+  ws: Workspace;
+  commits: Map<string, Commit[]>;
+  egress: string[];
+  /** The ticket's acceptance command, run from the folder holding every repo. */
+  accept: string | null;
+  cpus: number;
+  memoryGb: number;
+  /** Per command. */
+  timeoutMs: number;
+}
+
+/** Runs each changed repo's check, then the acceptance command, stopping at the first failure. */
+export async function commandChecks(input: CommandCheckInput, onResult: (r: CheckResult) => void): Promise<CheckResult[]> {
+  const { ws } = input;
+  const root = `${ws.root}-check`;
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(root, { recursive: true });
+
+  for (const repo of ws.repos) {
+    const changed = (input.commits.get(repo.dir) ?? []).length > 0;
+    const ref = changed ? ws.branch : repo.defaultBranch;
+    await git(root, ["clone", "--quiet", "--no-hardlinks", "--branch", ref, repo.trusted, join(root, repo.dir)]);
+  }
+
+  const name = `forge-check-${ws.runId}`;
+  const results: CheckResult[] = [];
+  const done = (r: CheckResult) => {
+    results.push(r);
+    onResult(r);
+    return r.ok;
+  };
+  try {
+    const box = await input.runner.start({
+      name,
+      mount: root,
+      egress: input.egress,
+      cpus: input.cpus,
+      memoryGb: input.memoryGb,
+      env: {},
+    });
+    for (const repo of ws.repos) {
+      if ((input.commits.get(repo.dir) ?? []).length === 0) continue;
+      if (!done(await runOne(box, "check", repo.check, repo.dir, input.timeoutMs, repo.dir))) return results;
+    }
+    if (input.accept !== null) done(await runOne(box, "accept", input.accept, ".", input.timeoutMs));
+    return results;
+  } finally {
+    await input.runner.stop(name);
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+async function runOne(
+  box: Sandbox,
+  check: "check" | "accept",
+  command: string,
+  cwd: string,
+  timeoutMs: number,
+  repo?: string,
+): Promise<CheckResult> {
+  const h = box.exec(["sh", "-c", command], { cwd });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    h.kill();
+  }, timeoutMs);
+  const tail: string[] = [];
+  for await (const l of h.lines) {
+    tail.push(l.line);
+    if (tail.length > TAIL_LINES) tail.shift();
+  }
+  const code = await h.exited;
+  clearTimeout(timer);
+
+  const ok = code === 0 && !timedOut;
+  const what = `\`${command}\``;
+  const summary = ok
+    ? `${what} passed`
+    : timedOut
+      ? `${what} timed out after ${Math.round(timeoutMs / 60000)} min`
+      : `${what} failed (exit ${code})`;
+  return { name: check, ...(repo !== undefined && { repo }), ok, summary, ...(!ok && { detail: tail.join("\n") }) };
+}
