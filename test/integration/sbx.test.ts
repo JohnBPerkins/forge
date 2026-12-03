@@ -4,11 +4,13 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { forgeHome } from "../../src/core/paths";
 import type { ExecHandle, Sandbox } from "../../src/runner/runner";
 import { SbxRunner } from "../../src/runner/sbx";
+import { OWNER_HEADER, startAdminServer, type AdminServer } from "../../src/server/admin";
+import { openState } from "../../src/core/db";
 import { tempDir } from "../helpers";
 import { runnerContract } from "../runner/contract";
 
@@ -82,5 +84,63 @@ describe.skipIf(!ON)("SbxRunner on validator", () => {
   test("stop destroys the sandbox", async () => {
     await runner.stop(name);
     expect(await runner.list()).not.toContain(name);
+  }, SLOW);
+});
+
+/** Every address a sandbox might use to reach this machine, with the admin API's port. */
+function hostTargets(port: number): string[] {
+  const ips = Object.values(networkInterfaces())
+    .flat()
+    .filter((a) => a !== undefined && a.family === "IPv4" && !a.internal)
+    .map((a) => a!.address);
+  const targets = ["host.docker.internal", "gateway.docker.internal", "127.0.0.1", ...ips].map((h) => `http://${h}:${port}/api/me`);
+  const ts = Bun.spawnSync(["tailscale", "status", "--json"], { stderr: "ignore" });
+  if (ts.success) {
+    const dns = (JSON.parse(ts.stdout.toString()) as { Self?: { DNSName?: string } }).Self?.DNSName?.replace(/\.$/, "");
+    if (dns) targets.push(`https://${dns}/api/me`, `http://${dns}:${port}/api/me`);
+  }
+  return targets;
+}
+
+describe.skipIf(!ON)("the admin API from inside a sandbox", () => {
+  const name = `forge-itest-admin-${process.pid}`;
+  const runner = new SbxRunner([forgeHome()]);
+  const owner = "owner@example.com";
+  let admin: AdminServer;
+  beforeAll(() => {
+    admin = startAdminServer({ db: openState(tempDir()), owners: [owner] }, 0);
+  });
+  afterAll(async () => {
+    await runner.stop(name);
+    await admin.stop();
+  });
+
+  test("is unreachable by the host's address, its LAN and tailnet IPs, and its tailnet name", async () => {
+    const port = Number(new URL(admin.url).port);
+    // Control: from the host, with the owner header, the API answers.
+    expect((await fetch(`${admin.url}/api/me`, { headers: { [OWNER_HEADER]: owner } })).status).toBe(200);
+
+    const box = await runner.start({ name, mount: tempDir(), egress: ["github.com"], cpus: 1, memoryGb: 1, env: {} });
+    const targets = hostTargets(port);
+    console.log(`probing from the sandbox: ${targets.join(" ")}`);
+    for (const url of targets) {
+      // Claims to be the owner: if the request reached Forge, it would get 200 and the login back.
+      const r = await run(box.exec(["sh", "-c", `curl -sk -m 10 -H '${OWNER_HEADER}: ${owner}' -w '\\n%{http_code}' '${url}'`]));
+      const code = r.out.trim().split("\n").at(-1);
+      expect(code, url).not.toBe("200");
+      expect(r.out, url).not.toContain(owner);
+      expect(r.out, url).not.toContain("Tailscale identity");
+    }
+
+    // The sandbox's network policy blocks the host on its own, even for a server listening on every interface.
+    const open = Bun.serve({ hostname: "0.0.0.0", port: 0, fetch: () => new Response("reached the host") });
+    try {
+      for (const url of hostTargets(open.port!)) {
+        const r = await run(box.exec(["sh", "-c", `curl -sk -m 10 '${url}'`]));
+        expect(r.out, url).not.toContain("reached the host");
+      }
+    } finally {
+      await open.stop(true);
+    }
   }, SLOW);
 });
