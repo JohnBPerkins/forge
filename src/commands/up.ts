@@ -14,6 +14,7 @@ import { forgeHome, type Env } from "../core/paths";
 import { FetchGitHubClient } from "../git/github";
 import { readToken, TokenError } from "../git/push";
 import { SbxError, SbxRunner } from "../runner/sbx";
+import { startAdminServer } from "../server/admin";
 
 /** Builds what the loop runs with. Tests pass fakes. */
 export type MakeDeps = (home: string, config: Config, db: Db) => Promise<LoopDeps>;
@@ -100,6 +101,18 @@ export async function up(args: string[], io: Io, env: Env, make: MakeDeps = real
   }
   const s = await start("up", io, env, make);
   if (typeof s === "number") return s;
+  const { config } = s.deps;
+  let admin;
+  try {
+    admin = startAdminServer({ db: s.db, owners: config.owners }, config.admin_port);
+  } catch (e) {
+    s.db.close();
+    s.release();
+    io.err(`forge up: can't serve the admin API on 127.0.0.1:${config.admin_port}: ${(e as Error).message}`);
+    return 1;
+  }
+  io.out(`forge up: admin API on ${admin.url}`);
+  if (config.owners.length === 0) io.out(`forge up: config.yaml lists no owners, so the admin API refuses every request`);
   const loop = new Loop(s.deps, { log: (l) => io.out(l) });
   let stopping: Promise<void> | undefined;
   onStop(() => {
@@ -113,6 +126,7 @@ export async function up(args: string[], io: Io, env: Env, make: MakeDeps = real
     io.out("forge up: stopped");
     return 0;
   } finally {
+    await admin.stop();
     s.db.close();
     s.release();
   }
