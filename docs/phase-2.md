@@ -26,9 +26,15 @@ Out: epics and multiple stages (Phase 3), the app and GitHub App (Phase 4).
   Default deny. Each sandbox may reach only the manifest's `egress` hosts plus what Forge itself requires (the relay, the model API if no relay). Applied through `sbx` network policy.
   *Done when:* integration tests show an allowed host reachable and an unlisted one blocked, per project.
 
-- [ ] **4. Claude Code lockdown**
-  Bake a managed settings file into the sandbox template that the agent can't edit: writes confined to the workspace, hooks that block `git push`, edits under `.github/workflows/`, and reads of credential paths, and self-update off. Pin the Claude Code version in the template.
-  *Done when:* a test inside a real sandbox attempts each blocked action and each one fails.
+- [ ] **4. Sandbox templates and Claude Code lockdown**
+  Replace sbx's unpinned `claude:latest` and `shell:latest` kits with Forge's own versioned templates: one for agent runs and one for check sandboxes.
+  - **Tools:** both templates include Bun and gitleaks at Forge's pinned versions, so a project check no longer downloads them on every run. In Phase 1 the `forge` project's check downloads both on each run.
+  - **Agent template:** pins the Claude Code version and bakes in a managed settings file the agent can't edit. The settings confine writes to the workspace, add hooks that block `git push`, edits under `.github/workflows/` and reads of credential paths, and turn self-update off.
+  - **No `sudo`:** Phase 1 found that the agent user in sbx's kit can `sudo`, so a settings file it can't edit has to come with no `sudo`. Otherwise the settings are only advice.
+
+  *Done when:*
+  - a test inside a real sandbox attempts each blocked action and each one fails, including `sudo`;
+  - the `forge` project's check runs without downloading anything.
 
 - [ ] **5. Spend caps and the kill switch**
   Add per-project daily and monthly caps and one machine-wide monthly cap, all in config or manifests. `forge pause <project>` stops new work for a project; `forge stop --all` stops every sandbox and pauses everything. Reaching any cap pauses the affected work and records why.
@@ -53,3 +59,14 @@ Out: epics and multiple stages (Phase 3), the app and GitHub App (Phase 4).
 - [ ] **10. Release build**
   Pushing a version tag builds the Linux and macOS binaries and the sandbox template, with checksums, as a draft release.
   *Done when:* a tag produces all three artifacts and their checksums.
+
+- [ ] **11. Deploy to validator**
+  `forge update <tag>` installs a release from task 10 on the server, in this order:
+  1. check its checksum;
+  2. drain running work, up to 30 minutes, as on any stop;
+  3. back up `state.db`;
+  4. install the new binary beside the old one;
+  5. restart the service.
+
+  Until this exists, updating validator means rebuilding and reinstalling by hand. Phase 4 adds staging, the `stable` tag, the health check and automatic rollback on top.
+  *Done when:* a tagged release installs on validator with one command, and the old binary is kept so it can be put back by hand.

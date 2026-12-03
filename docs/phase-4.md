@@ -47,7 +47,7 @@ Out: turning off the old pipeline (Phase 5).
   *Done when:* backups appear daily and restore cleanly in a test.
 
 - [ ] **9. Staging and updates**
-  A staging instance on validator with its own port, data folder and test project. `forge update` installs only releases tagged `stable`: it drains running work (up to 30 minutes), backs up `state.db`, installs beside the old binary, health-checks (app up, a sandbox starts, GitHub and the model reachable), and rolls back on its own if the check fails. Releases that change policy, credential or sandbox code are never promoted automatically.
+  A staging instance on validator with its own port, data folder and test project. `forge update`, first built in Phase 2 task 11, now installs only releases tagged `stable`: it drains running work (up to 30 minutes), backs up `state.db`, installs beside the old binary, health-checks (app up, a sandbox starts, GitHub and the model reachable), and rolls back on its own if the check fails. Releases that change policy, credential or sandbox code are never promoted automatically.
   *Done when:* an upgrade succeeds, and a release with a forced health-check failure rolls itself back.
 
 - [ ] **10. App tests**
