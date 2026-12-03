@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ciGuard } from "../../src/checks/ci-guard";
 import { commandChecks } from "../../src/checks/command";
@@ -51,6 +51,24 @@ describe("CI-file guard", () => {
     await git(repo.workspace, ["commit", "--quiet", "-m", "undo"]);
     await collectCommits(w.ws);
     expect((await ciGuard(repo, w.ws.branch)).ok).toBe(false);
+  });
+
+  test("fails when a merge commit adds a workflow file", async () => {
+    const w = await makeWorkspace();
+    const repo = w.ws.repos[0]!;
+    await git(repo.workspace, ["checkout", "--quiet", "-b", "side"]);
+    await agentCommits(w.ws, "site", { "side.txt": "x" });
+    await git(repo.workspace, ["checkout", "--quiet", w.ws.branch]);
+    await agentCommits(w.ws, "site", { "main.txt": "y" });
+    await git(repo.workspace, ["merge", "--quiet", "--no-ff", "--no-commit", "side"]);
+    mkdirSync(join(repo.workspace, ".github/workflows"), { recursive: true });
+    writeFileSync(join(repo.workspace, ".github/workflows/ci.yml"), "on: push");
+    await git(repo.workspace, ["add", ".github/workflows/ci.yml"]);
+    await git(repo.workspace, ["commit", "--quiet", "-m", "merge side"]);
+    await collectCommits(w.ws);
+    const r = await ciGuard(repo, w.ws.branch);
+    expect(r.ok).toBe(false);
+    expect(r.detail).toBe(".github/workflows/ci.yml");
   });
 
   test("fails on a different case too", async () => {
