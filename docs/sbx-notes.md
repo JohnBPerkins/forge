@@ -1,0 +1,60 @@
+# Docker Sandboxes (`sbx`) notes
+
+How `SbxRunner` (`src/runner/sbx.ts`) drives Docker Sandboxes. The sources are the [Docker Sandboxes docs](https://docs.docker.com/ai/sandboxes/) (read 2026-12-02) and runs on validator. Rows marked **to confirm** aren't covered by the docs; `test/integration/sbx.test.ts` checks them.
+
+## One-time machine setup (a person does this, never Forge)
+
+Run these as the user Forge runs as. sbx keeps its login, secrets and policy per user.
+
+```bash
+sudo useradd -m -s /bin/bash forge && sudo usermod -aG kvm forge
+curl -fsSL https://get.docker.com | sudo REPO_ONLY=1 sh && sudo apt install -y docker-sbx
+sudo -iu forge
+read -rs DOCKER_PAT; echo "$DOCKER_PAT" | sbx login --username <docker-id> --password-stdin; unset DOCKER_PAT
+sbx policy init deny-all     # machine default: no network; Forge allows each sandbox its manifest's egress
+sbx secret set anthropic     # the key stays on the host; sbx's proxy adds it to requests to api.anthropic.com
+```
+
+- A Docker account is required. It's free, and a read-only personal access token is enough. Forge never holds this token.
+- KVM: `lsmod | grep kvm` should list a kvm module. The user must be in the `kvm` group.
+- Ubuntu 24.04 or later.
+- `SbxRunner.preflight()` checks that sbx runs and can list sandboxes, and names the command to run if not.
+
+## Commands Forge uses
+
+| Need | Command | Source |
+| --- | --- | --- |
+| Create, one host folder, caps | `sbx --no-input create --name forge-run-<id> --cpus 2 --memory 4096m --no-progress <kit> <mount>` | docs |
+| Kit | `claude` for agent runs, `shell` for check sandboxes (no Claude Code and none of its Anthropic allow rules) | docs |
+| Where the mount appears | the same absolute path inside the sandbox; nothing else is mounted | docs |
+| Network allowlist | `sbx policy allow network --sandbox <name> host1,host2`, on top of the `deny-all` default | docs (an allowlist per sandbox under `deny-all` is **to confirm**) |
+| Run a command | `sbx --no-input exec -w <abs dir> -e K=V … <name> -- argv…` | docs |
+| Exit code | the command's own; 125 if sbx couldn't run it | docs |
+| Separate stdout and stderr | **to confirm** | |
+| Lines streamed before exit | **to confirm** | |
+| Killing `sbx exec` stops the command inside | **to confirm** (Forge stops the whole sandbox on timeouts either way) | |
+| List | `sbx ls --json`: a top-level array of objects with `name` | docs |
+| Destroy | `sbx rm --force <name>`, which also works on a running sandbox; without `--force` it asks for confirmation | docs |
+| Owner (uid) of files written into the mount | **to confirm** (the integration test logs it) | |
+
+## Model key
+
+`sbx secret set anthropic` stores the key on the host (Secret Service, or `~/.config/com.docker.sandboxes/` on a headless server). sbx's proxy adds it to HTTPS requests to Anthropic's hosts, so the sandbox only sees a placeholder. The plan's Phase 2 "model-key relay" isn't needed for keeping the key out of the sandbox. It may still be wanted for counting spend.
+
+## Claude Code in the `claude` kit
+
+- Image `docker/sandbox-templates:claude-code`. It doesn't read the host's `~/.claude`.
+- **To confirm:** how to pin its version, and how to turn off self-update (task 7). The docs don't cover either. Pinning probably means a saved template (`sbx template save`) with a versioned tag.
+
+## Environment variables
+
+Values passed with `-e` are on the `sbx exec` command line, so other host users can see them in `ps`. Sandbox env never holds secrets, by design (AGENTS.md rule 1), so this is acceptable. Keys go through `sbx secret` instead.
+
+## Running the integration test
+
+On validator, as the `forge` user, in a checkout of this repo:
+
+```bash
+bun install
+FORGE_INTEGRATION=1 bun test test/integration
+```

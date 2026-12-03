@@ -1,0 +1,81 @@
+/**
+ * Sandbox runners. Forge talks to sandboxes only through this interface, so
+ * tests use `FakeRunner` and validator uses `SbxRunner` (Docker Sandboxes).
+ */
+import { isInside } from "../core/paths";
+
+export interface SandboxSpec {
+  /** Unique name, e.g. `forge-run-12`; crash recovery finds sandboxes by it. */
+  name: string;
+  /** The one host folder mounted into the sandbox, read-write. */
+  mount: string;
+  /** Hosts the sandbox may reach. Empty means no network. */
+  egress: string[];
+  cpus: number;
+  memoryGb: number;
+  /** Environment for every command run in the sandbox. Never a GitHub token. */
+  env: Record<string, string>;
+  /**
+   * What the sandbox is for. "agent" includes the agent tool (Claude Code);
+   * "plain" (the default) is a bare shell, as used for Forge's own checks.
+   */
+  kind?: "agent" | "plain";
+}
+
+export interface OutputLine {
+  stream: "stdout" | "stderr";
+  line: string;
+}
+
+export interface ExecHandle {
+  /** Output lines in the order they arrive, ending when the command exits. */
+  lines: AsyncIterable<OutputLine>;
+  /** The command's exit code. Non-zero if it was killed. */
+  exited: Promise<number>;
+  kill(): void;
+}
+
+export interface ExecOptions {
+  /** Working folder, relative to the mount. Defaults to the mount itself. */
+  cwd?: string;
+  env?: Record<string, string>;
+}
+
+export interface Sandbox {
+  readonly name: string;
+  /** Where the mount appears inside the sandbox. */
+  readonly workdir: string;
+  exec(argv: string[], opts?: ExecOptions): ExecHandle;
+}
+
+export interface Runner {
+  start(spec: SandboxSpec): Promise<Sandbox>;
+  /** Stop and destroy a sandbox by name. Stopping one that doesn't exist is not an error. */
+  stop(name: string): Promise<void>;
+  /** Names of the sandboxes that exist now, including ones left by a crashed Forge. */
+  list(): Promise<string[]>;
+}
+
+export const SANDBOX_PREFIX = "forge-";
+
+export class SandboxSpecError extends Error {
+  override name = "SandboxSpecError";
+}
+
+/**
+ * Checks every runner makes before starting a sandbox. `forbidden` holds the
+ * control folder: nothing in it may ever be mounted (AGENTS.md rule 2).
+ */
+export function assertSpecAllowed(spec: SandboxSpec, forbidden: readonly string[]): void {
+  if (!spec.name.startsWith(SANDBOX_PREFIX)) {
+    throw new SandboxSpecError(`sandbox name "${spec.name}" must start with "${SANDBOX_PREFIX}"`);
+  }
+  for (const f of forbidden) {
+    if (isInside(spec.mount, f) || isInside(f, spec.mount)) {
+      throw new SandboxSpecError(`refusing to mount ${spec.mount}: it overlaps ${f}`);
+    }
+  }
+  if (!Number.isFinite(spec.cpus) || spec.cpus <= 0 || !Number.isFinite(spec.memoryGb) || spec.memoryGb <= 0) {
+    throw new SandboxSpecError("every sandbox needs a CPU and memory cap");
+  }
+}
