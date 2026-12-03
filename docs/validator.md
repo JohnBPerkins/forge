@@ -35,6 +35,23 @@ forge log <id>          # what happened, step by step
 forge usage             # tokens and API-equivalent cost
 ```
 
+## The app
+
+`forge up` serves the app's admin API on `127.0.0.1:7420` (`admin_port` in config.yaml). Tailscale publishes it to your tailnet and tells Forge who is asking. Forge answers only the logins listed in `owners`.
+
+```bash
+sudo tailscale serve --bg http://127.0.0.1:7420    # once; it survives reboots
+tailscale serve status                             # shows https://<validator's tailnet name>/
+```
+
+From your Mac, open `https://<validator's tailnet name>/api/me`. The first time, the reply names your login and says it isn't an owner. Add that login to `~/.forge/config.yaml`, then restart Forge:
+
+```yaml
+owners: [you@example.com]
+```
+
+Requests from tagged devices carry no login, so they're refused.
+
 ## The service
 
 ```bash
