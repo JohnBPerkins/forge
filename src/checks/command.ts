@@ -26,6 +26,8 @@ export interface CommandCheckInput {
   memoryGb: number;
   /** Per command. */
   timeoutMs: number;
+  /** Told when the check sandbox starts and stops, for the audit log. */
+  onSandbox?: (kind: "sandbox.start" | "sandbox.stop", name: string) => void;
 }
 
 /** Runs each changed repo's check, then the acceptance command, stopping at the first failure. */
@@ -57,6 +59,7 @@ export async function commandChecks(input: CommandCheckInput, onResult: (r: Chec
       memoryGb: input.memoryGb,
       env: {},
     });
+    input.onSandbox?.("sandbox.start", name);
     for (const repo of ws.repos) {
       if ((input.commits.get(repo.dir) ?? []).length === 0) continue;
       if (!done(await runOne(box, "check", repo.check, repo.dir, input.timeoutMs, repo.dir))) return results;
@@ -65,6 +68,7 @@ export async function commandChecks(input: CommandCheckInput, onResult: (r: Chec
     return results;
   } finally {
     await input.runner.stop(name);
+    input.onSandbox?.("sandbox.stop", name);
     rmSync(root, { recursive: true, force: true });
   }
 }

@@ -44,7 +44,7 @@ describe("a passing run", () => {
 
     expect(r.kinds).toEqual([
       "ticket.added", "ticket.state", "run.start", "workspace", "sandbox.start", "agent.start", "sandbox.stop", "spend", "agent.exit",
-      "commits", "result", "check", "check", "check", "check", "push", "pr", "run.end", "ticket.state",
+      "commits", "result", "check", "check", "sandbox.start", "check", "check", "sandbox.stop", "push", "pr", "run.end", "ticket.state",
     ]);
   });
 

@@ -121,9 +121,10 @@ Each task is one PR. "Done when" is the bar for ticking the box.
   - Each ticket counts as one sandbox against `sandboxes`: its agent sandbox and check sandbox never run at the same time.
   - A ticket still running when the 30-minute drain ends has its sandboxes stopped and goes to `failed` with the reason, the same as after a crash. Neither is retried automatically.
 
-- [ ] **12. Audit log**
+- [x] **12. Audit log**
   Every action writes an event: ticket claimed, sandbox started and stopped, each check, push, PR, spend. `forge log <ticket-id>` prints them in order.
   *Done when:* the end-to-end test's log shows every step of a successful run and of a failed one.
+  *Changed:* every event already had an emitter from tasks 3–11, except the check sandbox's start and stop, which this task adds. The end-to-end test (`test/e2e.test.ts`) goes through the CLI: `init`, `ticket add`, `run-once` with fakes, then `log`.
 
 - [ ] **13. Security test suite**
   Collect the Phase 1 rules into `test/security/` so they run on every PR: no GitHub token in the sandbox's environment or files, `~/.forge` not visible, remote has no credentials, workflow changes blocked, planted secret blocks the push, push to a non-`agent/*` branch refused. Tests needing a real sandbox run under `FORGE_INTEGRATION=1`.
