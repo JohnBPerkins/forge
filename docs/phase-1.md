@@ -152,3 +152,4 @@ Each task is one PR. "Done when" is the bar for ticking the box.
 - Runs on validator in local mode; the Mac is supported later but not needed now.
 - One stage only (implement). Planner and reviewer stages arrive with epics in Phase 3.
 - A fine-grained PAT in a file readable only by Forge; the GitHub App comes in Phase 4.
+- The CLI only installs and runs Forge. The `ticket`, `run-once`, `log`, `usage` and `status` commands are Phase 1 stopgaps, because there's no app yet. They're kept working but not extended, and they're removed once the app covers them. Everything they record (tickets, events, spend, limits) is in SQLite for the app to read. (Decided 2026-12-03.)

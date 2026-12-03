@@ -49,7 +49,9 @@ The core loop, for every piece of work:
 | Credential source | GitHub App broker, or a Keychain PAT |
 | Agent tool | Claude Code at launch; Codex or Cursor only if needed |
 
-Forge is written in Bun and TypeScript and compiled to one binary. Tickets live only in Forge: there is no outside tracker, and you add and review work in the app, on your phone or with the CLI.
+Forge is written in Bun and TypeScript and compiled to one binary. Tickets live only in Forge: there is no outside tracker, and you add and review work in the app or on your phone.
+
+**The app is the interface; the CLI only installs and runs Forge.** New features get app screens and the API behind them, never new CLI commands. The CLI keeps just what the app can't do for itself: installing, starting, stopping and updating the service.
 
 The design borrows the shape of OpenAI's [Symphony](https://openai.com/index/open-source-codex-orchestration-symphony/) spec (the tracker as control plane, one workspace per ticket) but is written fresh. Its reference code is in Elixir and OpenAI isn't maintaining it as a product.
 
@@ -108,7 +110,7 @@ You approve an idea once as an epic; agents then work its tickets on their own a
 
 The path of one idea:
 
-1. You drop a sentence into the inbox from the app, your phone or the CLI (`forge idea "…"`).
+1. You drop a sentence into the inbox from the app or your phone.
 2. The intake agent picks the project (or proposes a new one) and writes a spec.
 3. The planner splits the spec into an epic with child tickets.
 4. You approve the epic. That one approval covers every child ticket inside its scope.
@@ -234,7 +236,7 @@ token_source: github-app            # or: keychain-pat
 Build and update:
 
 - **One release job.** GitHub Actions builds the binary for Linux and macOS and the `claude-agent` sandbox template, and publishes both with versioned tags.
-- **One CLI.** `forge install` registers the service, `forge up` starts it, `forge update` installs an approved release, `forge idea "…"` drops an idea into the inbox.
+- **A minimal CLI, for running the service only.** `forge init` sets up the control folder, `forge install` and `forge uninstall` register and remove the service, `forge up` runs it, and `forge update` installs an approved release. Ideas, tickets, approvals, logs, usage and status are in the app, not the CLI.
 - **UI in the binary.** The web app is built at release time and embedded, so `forge up` serves it on the same port.
 - **Sandbox requirements.** Docker Sandboxes needs KVM on the server (bare metal or nested virtualization), macOS 14 or later on Apple silicon, and a Docker account sign-in ([install docs](https://docs.docker.com/ai/sandboxes/install/)). Plain Docker stays as the fallback on a machine that can't run it.
 - **The server is the main target.** Local mode on a Mac stays supported and tested, but nothing in the release flow depends on someone using it.
@@ -363,7 +365,7 @@ Build on validator first, run the main project on Forge alongside the old pipeli
 
 Each phase ends with a check you can run yourself, shown on the right; the next phase starts only once it passes. "2 approvals" means the epic and the final PR.
 
-Phase 1 is deliberately thin: it runs on validator in local mode, with no app and no GitHub App. Everything runs from the CLI and review happens in GitHub PRs. Each later piece is added when a real problem calls for it.
+Phase 1 is deliberately thin: it runs on validator in local mode, with no app and no GitHub App. Tickets go in through a few stopgap CLI commands (`forge ticket`, `run-once`, `log`, `usage`, `status`), and review happens in GitHub PRs. Those commands are kept working until the app covers the same ground, then removed. Later phases build the app and its API rather than extending them. Each later piece is added when a real problem calls for it.
 
 Moving off the old pipeline:
 
