@@ -44,7 +44,10 @@ sbx secret set anthropic     # the key stays on the host; sbx's proxy adds it to
 ## Claude Code in the `claude` kit
 
 - The kit resolves to `docker.io/sbx/claude:latest` (seen on validator, 2026-12-03), so the Claude Code version isn't pinned. It doesn't read the host's `~/.claude`.
-- A subscription login (`/login`, run once in any `claude` sandbox) carries over to new sandboxes (seen on validator, 2026-12-03). The sandbox gets a `~/.claude/.credentials.json` and `SBX_CRED_ANTHROPIC_MODE`. **To confirm:** whether that file holds the real token or a placeholder.
+- A subscription login (`/login`, run once in any `claude` sandbox) carries over to new sandboxes (seen on validator, 2026-12-03). sbx does this by copying the **real** login into every sandbox: `~/.claude/.credentials.json` holds the access token (`sk-ant-oat01…`) and the refresh token (`sk-ant-ort01…`), and `SBX_CRED_ANTHROPIC_MODE=none`, so no proxy is involved.
+  - The agent can therefore read the subscription token. An API key set with `sbx secret set anthropic` stays on the host.
+  - gitleaks' default rules miss these tokens, so Forge's scan adds its own rule (`anthropic-oauth-token`).
+  - Which credential Forge uses is an open decision, to settle before the first real ticket (task 15).
 - Before the agent starts, `ClaudeCodeAdapter` writes `/etc/claude-code/managed-settings.json` with `sbx exec -u root`, root-owned and mode 644. The file:
   - accepts file edits inside the run folder (`acceptEdits`); an edit anywhere else would need a prompt, and in `-p` mode nobody answers, so it's refused;
   - allows shell commands;
