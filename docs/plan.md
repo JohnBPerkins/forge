@@ -16,12 +16,14 @@ What it must do:
 6. Run the same code on the server and on a Mac.
 7. Swap agent tools and models through config.
 
-There is no outside ticket tracker. Tickets live only in Forge's own database; people add and review work through the CLI, the web app and the phone view.
+There is no outside ticket tracker. Tickets live only in Forge's own database; people add and review work in the web app and the phone view.
+
+**The app is the interface; the CLI only installs and runs Forge.** The CLI has `init`, `install` and `uninstall`, `up` and `update`. New features get app screens and the admin API behind them, never new CLI commands. Phase 1's `ticket`, `run-once`, `log`, `usage` and `status` are stopgaps, because there's no app yet. They're removed once the app covers them: Phase 2 for all but `usage`, Phase 4 for `usage`.
 
 ## Architecture
 
 ```
-inputs: CLI, web app, phone view, schedules
+inputs: web app, phone view, schedules
           │
 orchestrator (one binary)
   core loop ─ state (SQLite) ─ credential broker ─ policy check
@@ -170,9 +172,9 @@ Limits: on a subscription, `claude -p --output-format stream-json --verbose` emi
 
 The later Usage screen shows totals (today, week, month), charts over time, breakdowns by project, stage and model, the most expensive tickets, limit gauges with reset countdowns, and API-equivalent cost beside the plan price with a break-even line.
 
-## The app (Phase 4)
+## The app (Phase 2 onward)
 
-A web app embedded in the binary, styled as a dark, native-feeling Mac app, plus a phone view (PWA over Tailscale).
+The HTTP server, the app's scaffold and the main window come in Phase 2; the settings window, Usage screen and phone view in Phase 4. A web app embedded in the binary, styled as a dark, native-feeling Mac app, plus a phone view (PWA over Tailscale).
 
 - **Main window:** sidebar with Needs you, Running, Queued and projects. A list in the middle; the selected item on the right. Waiting items get Approve, Send back and Reject plus a note for the next agent. Running items show a live log and their limits. Projects show their rules as grouped settings.
 - **Settings window:** General (sandbox count, stop all agents), Keys (write-only, replace in place), Access.
@@ -192,8 +194,27 @@ Design rules: the system font (SF Pro on Apple devices), IBM Plex Mono only for 
 
 | Phase | What | Done when |
 | --- | --- | --- |
-| 1. Smallest useful slice | validator in local mode, one project, CLI, Docker Sandboxes, manifests, budgets, secret scan, Forge pushes and opens PRs | A real ticket ships as a reviewed PR |
-| 2. Policy and security | Model-key relay, egress rules, limits, GitHub rulesets and CODEOWNERS, benchmark set | An agent can't push to main or read a key |
+| 1. Smallest useful slice | validator in local mode, one project, stopgap CLI, Docker Sandboxes, manifests, budgets, secret scan, Forge pushes and opens PRs | A real ticket ships as a reviewed PR |
+| 2. App foundation, policy and security | HTTP server and admin API, the app's main window, sandbox templates, model-key handling, egress rules, limits, GitHub rulesets and CODEOWNERS, benchmark set | Work is managed in the app, and an agent can't push to main or read a key |
 | 3. Loops and gates | Idea inbox, intake, epics, nightly sweeps, proposed tickets, declared paths, MCP, epic branches, retries, crash recovery | An idea ships as PRs with only two approvals (epic and PR) |
-| 4. App and server | Embedded app, phone view, systemd, GitHub App broker, Usage screen, tailnet-only access | The main project runs on Forge alongside the old pipeline |
+| 4. Rest of the app, and the server | Settings window, phone view, GitHub App broker, Usage screen, tailnet-only access | The main project runs on Forge alongside the old pipeline |
 | 5. Cutover | Move the main project over and turn off the old pipeline, tune limits from real costs, weekly learning pass | The old pipeline off with nothing missed for two weeks |
+
+## Moving off the old pipeline
+
+- **Carry over:** the `claude-agent` image and its containment rules, the five stage prompts (they become skills), and the stage names as display states in the app.
+- **Carry over the lessons:** a strict result contract instead of word matching, no worktrees inside containers, failures that never re-trigger themselves, and labels that are never the source of truth.
+- **Drop:** the old pipeline's node graph, the `APP_*` env-var config and the label-driven triggers.
+- **Parallel run:** your personal workspace moves first. Then new tickets for the main project go to Forge while the old pipeline finishes what it already has.
+- **Rollback:** The old pipeline stays installed but idle for two weeks after cutover.
+
+## Open decisions
+
+Six choices are still yours to make; none of them blocks Phase 1.
+
+- [ ] **Starting limits.** Spend per run and per epic, child tickets per epic, and ticket depth for each project.
+- [ ] **The main project's always-needs-you list.** Billing, graph schema and auth so far; anything else?
+- [ ] **Auto-merge.** Which projects and paths, if any, merge on their own once checks pass.
+- [ ] **Models per stage for the main project.** Which model plans, implements and reviews, and when it steps up.
+- [ ] **Other agent tools.** Add Codex or Cursor adapters only if Claude Code falls short.
+- [ ] **The name.** Forge is a working name.

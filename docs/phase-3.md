@@ -10,7 +10,7 @@
 
 In: stages, the idea inbox, epics, the agent API and MCP gateway, review stages, the smarter scheduler, epic branches, model step-up, resumable runs, nightly sweeps.
 
-Out: the app (Phase 4). Everything here is driven from the CLI and GitHub. File claims, epic notes and the merge-fixing agent wait until real collisions show they're needed.
+Out: the settings window, Usage screen and phone view (Phase 4). Ideas, epics and approvals use the app's main window and admin API from Phase 2, not the CLI. File claims, epic notes and the merge-fixing agent wait until real collisions show they're needed.
 
 ## Tasks
 
@@ -19,11 +19,11 @@ Out: the app (Phase 4). Everything here is driven from the CLI and GitHub. File 
   *Done when:* each stage runs with `FakeAgent`, and read-only stages provably can't commit.
 
 - [ ] **2. Idea inbox and intake**
-  `forge idea "<sentence>"` stores an idea. The intake agent reads the list of projects, picks one or proposes a new project, and writes a spec.
+  The main window's quick-entry box stores an idea, through the admin API. The intake agent reads the list of projects, picks one or proposes a new project, and writes a spec.
   *Done when:* an idea becomes a stored spec tied to a project, or a proposed new project waiting for the owner.
 
 - [ ] **3. Epics**
-  The planner turns a spec into an epic of child tickets, each with declared paths, an acceptance test, and dependencies. `forge epic show|approve|send-back|reject <id>`. Approval covers every child inside the epic's scope and budget.
+  The planner turns a spec into an epic of child tickets, each with declared paths, an acceptance test, and dependencies. The main window shows each epic with Approve, Send back and Reject, through the admin API. Approval covers every child inside the epic's scope and budget.
   *Done when:* an approved epic queues its children in dependency order, and a sent-back epic returns to the planner with the owner's note.
 
 - [ ] **4. Agent API and MCP gateway**

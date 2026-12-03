@@ -15,7 +15,7 @@ Out, unless the data asks for them: file claims, epic notes, the merge-fixing ag
 ## Tasks
 
 - [ ] **1. The main project's setup**
-  Write the main project's manifest in the control repo with its final always-needs-you list, limits, models per stage and MCP servers. Use an API key, not a subscription. Run `forge github check app` and fix every gap.
+  Write the main project's manifest in the control repo with its final always-needs-you list, limits, models per stage and MCP servers. Use an API key, not a subscription. Fix every gap Forge's GitHub repo check (Phase 2) reports for the main project's repos.
   *Done when:* the manifest validates and the GitHub check passes on every repo of the main project.
 
 - [ ] **2. Parallel run**
