@@ -146,9 +146,15 @@ Each task is one PR. "Done when" is the bar for ticking the box.
     - a SIGKILL to Forge, after which systemd restarted it 10 seconds later as a new process, and its startup checks (token, sbx with deny-all, gitleaks) passed under systemd;
     - uninstall.
 
-- [ ] **15. First real ticket**
+- [x] **15. First real ticket**
   Write the personal site's manifest, set the token and limits, add a small real ticket, run `forge up`.
   *Done when:* the PR is on GitHub, its checks section is filled in, and you've reviewed it.
+  *Changed:*
+  - The ticket ran on the Forge repo itself instead of the personal site, as a bug fix with real tests to pass: "the CI guard misses workflow files added in a merge commit". It used Claude Opus 5.5, with limits of $5 and 30 minutes.
+  - The check sandbox installs Bun and gitleaks on every run, because the sbx templates have neither. Phase 2's sandbox templates remove that step.
+  - Ran on validator on 2026-12-03. The agent took about 2 minutes and cost $0.58 API-equivalent. Every check passed, and Forge pushed `agent/1` and opened PR #17, which was reviewed and merged.
+  - Reviewing #17 turned up the same merge-commit hole in the secret scan, fixed by hand in #18.
+  - Known blemish: the checks section in `forge log` and the PR body prints the whole multi-line check script instead of one line.
 
 ## Decisions made for Phase 1
 
