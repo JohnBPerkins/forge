@@ -28,15 +28,15 @@ sbx rm --force forge-login && rm -rf ~/login                       # the login i
 | Create, one host folder, caps | `sbx --no-input create --name forge-run-<id> --cpus 2 --memory 4096m --no-progress <kit> <mount>` | docs |
 | Kit | `claude` for agent runs, `shell` for check sandboxes (no Claude Code and none of its Anthropic allow rules) | docs |
 | Where the mount appears | the same absolute path inside the sandbox; nothing else is mounted | docs |
-| Network allowlist | `sbx policy allow network --sandbox <name> host1,host2`, on top of the `deny-all` default | docs (an allowlist per sandbox under `deny-all` is **to confirm**) |
+| Network allowlist | `sbx policy allow network --sandbox <name> host1,host2`, on top of the `deny-all` default | docs. **Not enforced in the first validator run** (2026-12-03): a sandbox allowed only `github.com` reached `example.com`. Under investigation. |
 | Run a command | `sbx --no-input exec -w <abs dir> -e K=V … <name> -- argv…` | docs |
 | Exit code | the command's own; 125 if sbx couldn't run it | docs |
-| Separate stdout and stderr | **to confirm** | |
-| Lines streamed before exit | **to confirm** | |
-| Killing `sbx exec` stops the command inside | **to confirm** (Forge stops the whole sandbox on timeouts either way) | |
+| Separate stdout and stderr | yes | validator, 2026-12-03 |
+| Lines streamed before exit | yes | validator, 2026-12-03 |
+| Killing `sbx exec` stops the command inside | yes (Forge also stops the whole sandbox on timeouts) | validator, 2026-12-03 |
 | List | `sbx ls --json`: a top-level array of objects with `name` | docs |
 | Destroy | `sbx rm --force <name>`, which also works on a running sandbox; without `--force` it asks for confirmation | docs |
-| Owner (uid) of files written into the mount | **to confirm** (the integration test logs it) | |
+| Owner (uid) of files written into the mount | the host user running sbx (uid 1001, `forge`), though the agent is uid 1000 inside. Forge can read and delete them. | validator, 2026-12-03 |
 
 ## Model credential
 
@@ -59,10 +59,11 @@ Forge uses the Claude subscription: one `/login`, which sbx copies into every `c
   - sets `DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
 - Shell commands can write anywhere inside the VM. The VM is what contains them, not Claude Code.
 - The run: `claude -p "<.forge/prompt.md>" --output-format stream-json --verbose --model <model> --permission-mode acceptEdits --allowedTools Bash --no-session-persistence`, from the run folder. The prompt is read from its file inside the sandbox, so it isn't on the host's command line.
-- **To confirm** (`test/integration/claude.test.ts`):
-  - that `-u root` works;
-  - whether the agent's user can `sudo`; if it can, the settings file is advice, not a lock;
-  - the Claude Code version in the kit.
+- Seen on validator, 2026-12-03:
+  - `-u root` works (uid 0).
+  - The agent runs as `agent` (uid 1000), in the `sudo` and `docker` groups, and can `sudo` without a password. So the managed settings file is advice the agent could undo, not a lock. The boundary is the microVM: its one mount, its network policy, and no credentials beyond the Claude login.
+  - The kit had Claude Code 2.1.334.
+  - The toy ticket ran end to end on the subscription: one commit, a valid `result.json`, $0.09 by Claude Code's own report.
 - **To confirm:** how to pin the version. Probably a saved template (`sbx template save`) with a versioned tag.
 - **To confirm:** whether sbx's proxy also adds the Anthropic key in `shell` sandboxes (the check sandboxes) when their egress includes `api.anthropic.com`. If it does, code the agent wrote could spend on the key during checks, though it still can't read the key.
 
