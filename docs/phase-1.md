@@ -67,18 +67,31 @@ Each task is one PR. "Done when" is the bar for ticking the box.
   *Done when:* a CLI round trip (add, list, show) passes in tests against a temp `FORGE_HOME`.
   *Changed:* `add` refuses a project with no valid manifest; options are parsed with `node:util` `parseArgs` (built in, no dependency).
 
-- [ ] **5. Sandbox runner**
+- [x] **5. Sandbox runner**
   First, read the Docker Sandboxes docs and try `sbx` on validator by hand; record the exact commands for create, run a command, set network policy, set CPU and memory limits, and destroy in `docs/sbx-notes.md`. Then define `Runner` (`start`, `exec` with streamed output, `stop`) with two implementations: `SbxRunner` and `FakeRunner` (runs commands in a temp folder, for tests). Only the run folder is mounted. Network policy comes from the manifest's `egress`. Each sandbox gets a CPU and memory cap.
   *Done when:* contract tests pass against `FakeRunner`, and an integration test (`FORGE_INTEGRATION=1`) starts a real sandbox, runs `echo`, proves `~/.forge` is not visible inside, proves a host off the allowlist is unreachable, and destroys it.
+  *Changed:*
+  - `SandboxSpec.kind`: agent runs use sbx's `claude` kit, and check sandboxes use the plain `shell` kit.
+  - `ExecOptions.root` (`sbx exec -u root`) is for setup the agent shouldn't own.
+  - `preflight()` refuses to run unless sbx works and its machine-wide network policy is deny-all with no allowed hosts.
+  - The integration test passed on validator on 2026-12-03. The results are in `docs/sbx-notes.md`.
 
 - [x] **6. Workspace and git (host side)**
   Clone each repo of the project into `runs/<run-id>/<repo>`, create `agent/<ticket-id>`, and set the remote to a URL with no credentials, so nothing inside the sandbox can push. After the run, read the new commits on that branch.
   *Done when:* tests against a local bare repo show the branch, the credential-free remote, and the list of new commits.
   *Changed:* each repo also has a trusted bare copy in `~/.forge/repos/<run-id>/`, never mounted. After the run Forge restores its own `.git/config`, removes hooks and redirect files, and fetches `agent/<ticket-id>` into the trusted copy; the scan, checks and push use only that copy, so the agent's git config and hooks never run on the host. The token reaches git through `GIT_CONFIG_*`, never argv or a file.
 
-- [ ] **7. Claude Code adapter**
+- [x] **7. Claude Code adapter**
   Define `AgentAdapter` (`run(prompt, workspace, env) → events stream + exit`) with `ClaudeCodeAdapter` and `FakeAgent` (applies a scripted edit, commits, writes `result.json`). The Claude Code adapter builds the prompt from `prompts/implement.md`, the ticket and the manifest; runs `claude -p` with streaming JSON output inside the sandbox; and installs a managed settings file the agent can't edit that keeps writes inside the workspace and turns off self-update. Model access for Phase 1: use Docker Sandboxes' own secret handling if it can provide the Anthropic key; otherwise pass it as an environment variable and note it in `docs/sbx-notes.md` as a Phase 2 fix. The GitHub token is never passed.
   *Done when:* the full flow passes with `FakeAgent` in tests, and once by hand with real Claude Code on a toy repo.
+  *Changed:*
+  - `run({sandbox, promptFile, model})`: the env belongs to the sandbox, and it's empty.
+  - Model access is the Claude subscription login, which sbx copies into each sandbox. The agent can read that token, by the user's choice; no other credential enters. An API key through `sbx secret` would keep it out.
+  - Managed settings go to `/etc/claude-code/` through a root `sbx exec`. Shell commands are allowed, because the VM contains them.
+  - The flow (`src/core/flow.ts`) also runs the checks and the push from tasks 8–9, and `minutes_per_run`. The spend limit stays in task 10.
+  - After a successful push the run folder is deleted. A run that needs you keeps it for inspection.
+  - The run by hand is `test/integration/claude.test.ts`. It passed on validator on 2026-12-03: real Claude Code on the subscription, every check, a push to a local origin, and a PR body (fake GitHub).
+  - The agent can `sudo` inside the sandbox, so the managed settings are advice, not a lock. The microVM is the boundary.
 
 - [x] **8. Checks**
   Run on the host after the sandbox is gone, in this order, stopping at the first failure: (a) CI-file guard: fail if any commit touches `.github/workflows/`; (b) secret scan of the new commits (gitleaks is fine; pin its version); (c) the repo's `check` command; (d) the ticket's acceptance command. Each result is stored as an event.

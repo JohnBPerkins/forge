@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SbxError, SbxRunner } from "../../src/runner/sbx";
+import { defaultPolicyProblem, SbxError, SbxRunner } from "../../src/runner/sbx";
 import { tempDir } from "../helpers";
 import { runnerContract } from "./contract";
 
@@ -49,6 +49,8 @@ describe("SbxRunner commands", () => {
     const box = await new SbxRunner([], bin).start({ name: "forge-run-4", mount, egress: [], cpus: 1, memoryGb: 1, env: { STAGE: "implement" } });
     await box.exec(["true"], { cwd: "repo", env: { X: "1" } }).exited.catch(() => {});
     expect(calls().at(-1)).toEqual(["exec", "-w", join(mount, "repo"), "-e", "STAGE=implement", "-e", "X=1", "forge-run-4", "--", "true"]);
+    await box.exec(["id"], { root: true }).exited.catch(() => {});
+    expect(calls().at(-1)).toEqual(["exec", "-w", mount, "-u", "root", "-e", "STAGE=implement", "forge-run-4", "--", "id"]);
   });
 
   test("stop removes with --force, and stopping a missing sandbox is fine", async () => {
@@ -86,6 +88,17 @@ describe("SbxRunner commands", () => {
     await expect(new SbxRunner([], bin).preflight()).rejects.toThrow('run "sbx login" and "sbx policy init deny-all"');
   });
 
+  test("preflight passes on a deny-all machine", async () => {
+    await new SbxRunner([], fakeSbx().bin).preflight();
+  });
+
+  test("preflight refuses a machine whose default policy lets sandboxes out", async () => {
+    const open = "\n  POLICY  SOURCE  APPLIES TO  SUMMARY\n  default-balanced   local    all          network: 40 allow; deny when no rule decides\n";
+    await expect(new SbxRunner([], fakeSbx(`FAKE_SBX_POLICY_TABLE='${open}'`).bin).preflight()).rejects.toThrow(
+      'sbx policy "default-balanced" allows network hosts for every sandbox',
+    );
+  });
+
   test("preflight explains a missing sbx", async () => {
     await expect(new SbxRunner([], "/nonexistent/sbx").preflight()).rejects.toBeInstanceOf(SbxError);
   });
@@ -95,5 +108,32 @@ describe("SbxRunner commands", () => {
     await expect(
       new SbxRunner([], bin).start({ name: "forge-run-8", mount: join(tempDir(), "nope"), egress: [], cpus: 1, memoryGb: 1, env: {} }),
     ).rejects.toThrow("doesn't exist");
+  });
+});
+
+describe("defaultPolicyProblem", () => {
+  const head = "  POLICY             SOURCE   APPLIES TO   SUMMARY\n";
+  const denyAll = "  default-deny-all   local    all          network: deny when no rule decides\n";
+  const files = "  local-policy       local    all          filesystem read: 1 allow; filesystem write: 1 allow\n";
+
+  test("deny-all with no machine-wide network rules is fine", () => {
+    expect(defaultPolicyProblem(head + denyAll + files)).toBeNull();
+  });
+
+  test("a rule for one sandbox doesn't count", () => {
+    expect(defaultPolicyProblem(`${head}${denyAll}  local   local   forge-run-3   network: 1 allow\n`)).toBeNull();
+  });
+
+  test("no deny-all default", () => {
+    expect(defaultPolicyProblem(head + files)).toBe("the machine's default network policy isn't deny-all");
+  });
+
+  test("a machine-wide allow on top of deny-all", () => {
+    expect(defaultPolicyProblem(`${head}${denyAll}  extra   local   all   network: 2 allow\n`)).toBe('sbx policy "extra" allows network hosts for every sandbox');
+  });
+
+  test("output it can't read counts as a problem", () => {
+    expect(defaultPolicyProblem("")).not.toBeNull();
+    expect(defaultPolicyProblem("something else entirely")).not.toBeNull();
   });
 });

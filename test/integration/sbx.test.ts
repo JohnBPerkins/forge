@@ -64,9 +64,16 @@ describe.skipIf(!ON)("SbxRunner on validator", () => {
   test("only allowlisted hosts are reachable", async () => {
     const box = await runner.start({ name: `${name}-net`, mount: tempDir(), egress: ["github.com"], cpus: 1, memoryGb: 1, env: {} });
     try {
-      const curl = (url: string) => run(box.exec(["sh", "-c", `curl -sS -m 10 -o /dev/null ${url}`]));
-      expect((await curl("https://github.com")).code).toBe(0);
-      expect((await curl("https://example.com")).code).not.toBe(0);
+      // sbx's proxy answers a blocked host with HTTP 403; curl prints 000 if it can't connect at all.
+      const status = async (url: string) => (await run(box.exec(["sh", "-c", `curl -s -m 10 -o /dev/null -w '%{http_code}' ${url}`]))).out.trim();
+      expect(Number(await status("https://github.com"))).toBeWithin(200, 400);
+      expect(["403", "000"]).toContain(await status("https://example.com"));
+      expect(["403", "000"]).toContain(await status("https://api.anthropic.com"));
+      // The sandbox's own allow rule mustn't make Forge's machine-wide check fail.
+      console.log(Bun.spawnSync(["sbx", "policy", "ls"]).stdout.toString());
+      await runner.preflight();
+      const login = await run(box.exec(["sh", "-c", "test -e ~/.claude/.credentials.json && echo yes || echo no"]));
+      console.log(`Claude login file in a shell (check) sandbox: ${login.out.trim()}`);
     } finally {
       await runner.stop(`${name}-net`);
     }

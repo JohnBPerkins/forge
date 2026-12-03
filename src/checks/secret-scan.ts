@@ -14,6 +14,21 @@ import type { CheckResult } from "./types";
 
 export const GITLEAKS_VERSION = "8.30.1";
 
+/**
+ * gitleaks' default rules, plus Claude subscription tokens, which the defaults
+ * miss (8.30.1 only knows API keys). A subscription login puts these tokens
+ * inside the agent's sandbox, so an agent could commit one.
+ */
+const CONFIG = `[extend]
+useDefault = true
+
+[[rules]]
+id = "anthropic-oauth-token"
+description = "Claude subscription (OAuth) access or refresh token"
+regex = "sk-ant-o(?:at|rt)01-[A-Za-z0-9_-]{20,}"
+keywords = ["sk-ant-oat01", "sk-ant-ort01"]
+`;
+
 /** Exit code we ask gitleaks to use for leaks, so it can't be confused with its own errors (1). */
 const LEAKS_EXIT = 42;
 
@@ -60,7 +75,7 @@ export async function secretScan(repo: WorkspaceRepo, branch: string, gitleaks =
   try {
     const config = join(dir, "gitleaks.toml");
     const report = join(dir, "report.json");
-    writeFileSync(config, "[extend]\nuseDefault = true\n");
+    writeFileSync(config, CONFIG);
     const r = await run(
       [
         gitleaks,

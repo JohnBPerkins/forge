@@ -1,10 +1,15 @@
 /** Shared test fixtures: local bare "origins", run workspaces and a scripted agent's commits. */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { init } from "../src/commands/init";
+import { loadConfig } from "../src/core/config";
+import { openState } from "../src/core/db";
 import type { RepoSpec } from "../src/core/manifest";
+import { paths } from "../src/core/paths";
+import { addTicket, transition } from "../src/core/tickets";
 import { git } from "../src/git/git";
 import { prepareWorkspace, type Workspace } from "../src/git/workspace";
-import { tempDir } from "./helpers";
+import { capture, tempDir } from "./helpers";
 
 /** A bare repo at `<root>/origin/<name>.git` with one commit on main. */
 export async function makeOrigin(root: string, name: string): Promise<string> {
@@ -57,3 +62,48 @@ export function plantedAwsKey(): string {
   const secret = pick("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/+", 40);
   return `aws_access_key_id = ${id}\naws_secret_access_key = ${secret}\n`;
 }
+
+export interface ToyOptions {
+  minutes?: number;
+  accept?: string;
+  project?: string;
+  egress?: string[];
+  model?: string;
+}
+
+/** A Forge home with a "toy" project over a local origin, and one claimed ticket. */
+export async function makeToyForge(opts: ToyOptions = {}) {
+  const root = tempDir();
+  const home = join(root, ".forge");
+  await init(capture(), { FORGE_HOME: home });
+  const origin = await makeOrigin(root, "site");
+  writeFileSync(
+    join(paths(home).projects, "toy.yaml"),
+    `project: toy
+repos:
+  - name: you/site
+    url: file://${origin}
+    check: test -f hello.txt
+agents:
+  implementer: claude-code/${opts.model ?? "sonnet"}
+limits:
+  spend_per_run_usd: 1
+  minutes_per_run: ${opts.minutes ?? 1}
+concurrency:
+  max_agents: 1
+permissions:
+  push: "agent/*"
+egress: [${(opts.egress ?? ["github.com"]).join(", ")}]
+`,
+  );
+  const db = openState(home);
+  const t = addTicket(db, {
+    project: opts.project ?? "toy",
+    title: "Say hello",
+    body: "Add hello.txt containing hello.",
+    accept: opts.accept ?? 'test "$(cat site/hello.txt)" = hello',
+  });
+  transition(db, t.id, "running");
+  return { root, home, origin, db, ticketId: t.id, config: loadConfig(home) };
+}
+
