@@ -25,7 +25,22 @@ describe("parseConfig", () => {
       token_source: "file",
       sandboxes: 2,
       runs_dir: "/srv/forge/.forge-runs",
+      admin_port: 7420,
+      owners: [],
     });
+  });
+
+  test("reads admin_port and owners", () => {
+    const c = parseConfig(`${valid}admin_port: 8000\nowners: [you@example.com]\n`, FILE, HOME);
+    expect(c.admin_port).toBe(8000);
+    expect(c.owners).toEqual(["you@example.com"]);
+  });
+
+  test("rejects a bad admin_port or owners list", () => {
+    expect(problems(`${valid}admin_port: 70000\n`)[0]).toContain('"admin_port"');
+    expect(problems(`${valid}admin_port: http\n`)[0]).toContain('"admin_port"');
+    expect(problems(`${valid}owners: you@example.com\n`)[0]).toContain('"owners"');
+    expect(problems(`${valid}owners: [""]\n`)[0]).toContain('"owners"');
   });
 
   test("defaults sandboxes to 3", () => {

@@ -15,6 +15,10 @@ export interface Config {
   sandboxes: number;
   /** Absolute folder for run working copies; never inside the control folder. */
   runs_dir: string;
+  /** Port of the admin API on 127.0.0.1. 0 picks a free one. */
+  admin_port: number;
+  /** Tailscale logins allowed to use the admin API. Empty refuses everyone. */
+  owners: string[];
 }
 
 export class ConfigError extends Error {
@@ -27,9 +31,10 @@ export class ConfigError extends Error {
   }
 }
 
-const ALLOWED_KEYS = new Set(["control", "token_source", "sandboxes", "runs_dir"]);
+const ALLOWED_KEYS = new Set(["control", "token_source", "sandboxes", "runs_dir", "admin_port", "owners"]);
 
 export const DEFAULT_SANDBOXES = 3;
+export const DEFAULT_ADMIN_PORT = 7420;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -81,8 +86,25 @@ export function parseConfig(text: string, file: string, home: string): Config {
     problems.push(`"runs_dir": must not overlap ${home}, since run folders are mounted into sandboxes`);
   }
 
+  const adminPort = data.admin_port ?? DEFAULT_ADMIN_PORT;
+  if (typeof adminPort !== "number" || !Number.isInteger(adminPort) || adminPort < 0 || adminPort > 65535) {
+    problems.push(`"admin_port": must be a port number (0 to 65535)`);
+  }
+
+  const owners = data.owners ?? [];
+  if (!Array.isArray(owners) || owners.some((o) => typeof o !== "string" || o.trim() === "")) {
+    problems.push(`"owners": must be a list of Tailscale logins, such as you@example.com`);
+  }
+
   if (problems.length > 0) throw new ConfigError(file, problems);
-  return { control: "local", token_source: "file", sandboxes: sandboxes as number, runs_dir: runsDir };
+  return {
+    control: "local",
+    token_source: "file",
+    sandboxes: sandboxes as number,
+    runs_dir: runsDir,
+    admin_port: adminPort as number,
+    owners: owners as string[],
+  };
 }
 
 /** Load `<home>/config.yaml`. */
