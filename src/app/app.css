@@ -1,0 +1,83 @@
+/* Tokens from docs/design/README.md. */
+:root {
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --sidebar: #282828;
+  --divider: #111111;
+  --row-line: #2a2a2a;
+  --text: #e6e6e6;
+  --text-2: #9a9a9a;
+  --text-3: #888888;
+  --accent: #1a62d6;
+  --accent-icon: #4c9aff;
+  --button: #5a5a5a;
+  --stop: #ff8e84;
+  --pass: #5fc27e;
+  --log-bg: #151515;
+  --hover: rgba(255, 255, 255, 0.05);
+  --nav-on: rgba(255, 255, 255, 0.11);
+  --focus: rgba(26, 98, 214, 0.7);
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.38 var(--font);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; cursor: default; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+
+.window { display: flex; min-height: 100vh; }
+
+.sidebar {
+  flex: 0 0 210px;
+  background: var(--sidebar);
+  border-right: 1px solid var(--divider);
+  padding: 44px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+}
+.nav:hover { background: var(--hover); }
+.nav[aria-current="page"] { background: var(--nav-on); }
+.nav .label { flex: 1 1 auto; }
+.nav .count { font-size: 12px; color: var(--text-3); }
+
+.list { flex: 0 1 330px; border-right: 1px solid var(--divider); display: flex; flex-direction: column; min-width: 0; }
+.list header { padding: 10px 12px 10px 16px; min-height: 52px; }
+.list h1 { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.2; }
+.list .sub { font-size: 11px; color: var(--text-2); }
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 8px;
+  padding: 9px 10px 10px;
+  border-radius: 6px;
+  box-shadow: 0 1px 0 var(--row-line);
+}
+.row .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .meta { font-size: 12px; color: var(--text-2); }
+
+.detail { flex: 1 1 440px; min-width: 0; padding: 26px 36px; }
+.empty { margin: 48px 24px; text-align: center; color: var(--text-2); line-height: 1.5; }
+.notice { max-width: 60ch; margin: 80px auto; padding: 0 24px; line-height: 1.55; }
+.notice h1 { font-size: 20px; margin: 0 0 12px; }
+.notice p { color: var(--text-2); }
