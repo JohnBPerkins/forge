@@ -73,6 +73,16 @@ describe("secret scan", () => {
     expect(r.detail).toContain("config/aws.ini:1 aws-access-token");
   });
 
+  test.each(["oat01", "ort01"])("a Claude subscription token (sk-ant-%s) fails the scan", async (kind) => {
+    const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+    const pick = (n: number) => Array.from({ length: n }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+    const token = ["sk-ant-", kind, "-", pick(93), "AA"].join("");
+    const { repo, ws } = await worked({ "notes.txt": `token: ${token}\n` });
+    const r = await secretScan(repo, ws.branch);
+    expect(r.ok).toBe(false);
+    expect(r.detail).toContain("notes.txt:1 anthropic-oauth-token");
+  });
+
   /** Just the key id line, which only the aws-access-token rule flags. */
   const keyLine = () => plantedAwsKey().split("\n")[0] as string;
 
