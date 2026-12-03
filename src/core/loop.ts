@@ -11,15 +11,15 @@ import { recordEvent } from "./events";
 import { runTicket, type FlowDeps, type FlowOutcome } from "./flow";
 import { loadManifest } from "./manifest";
 import { endRun, type Run } from "./runs";
-import { transition, type Ticket } from "./tickets";
+import { QUEUE_ORDER, transition, type Ticket } from "./tickets";
 
 /** How long a shutdown waits for running tickets before stopping them. */
 export const DRAIN_MS = 30 * 60_000;
 export const CRASH_REASON = "Forge stopped while this ticket was running (crash or restart)";
 
 /**
- * Move the oldest queued ticket that fits both limits to `running`, in one
- * transaction. Returns null when nothing fits.
+ * Move the first queued ticket (Run next first, then oldest) that fits both
+ * limits to `running`, in one transaction. Returns null when nothing fits.
  */
 export function claimNext(db: Db, config: Config, maxAgents: (project: string) => number): Ticket | null {
   return db.transaction(() => {
@@ -27,7 +27,7 @@ export function claimNext(db: Db, config: Config, maxAgents: (project: string) =
     const perProject = new Map(running.map((r) => [r.project, r.n]));
     const total = running.reduce((n, r) => n + r.n, 0);
     if (total >= config.sandboxes) return null;
-    const queued = db.query<Ticket, []>("SELECT * FROM tickets WHERE state = 'queued' ORDER BY id").all();
+    const queued = db.query<Ticket, []>(`SELECT * FROM tickets WHERE state = 'queued' ORDER BY ${QUEUE_ORDER}`).all();
     for (const t of queued) {
       if ((perProject.get(t.project) ?? 0) >= maxAgents(t.project)) continue;
       const claimed = transition(db, t.id, "running");

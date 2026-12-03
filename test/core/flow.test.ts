@@ -68,6 +68,17 @@ describe("a passing run", () => {
     expect(await r.runner.list()).toEqual([]);
   });
 
+  test("a note from Send back reaches the agent's prompt", async () => {
+    const s = await makeToyForge();
+    s.db.run("UPDATE tickets SET note = ? WHERE id = ?", ["Keep the file to one line.", s.ticketId]);
+    const runner = new FakeRunner([s.home]);
+    const agent = new FakeAgent({ script: `cp .forge/prompt.md site/seen.md && git -C site add seen.md && ${COMMIT_HELLO}`, result: SUCCESS });
+    await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent, github: new FakeGitHubClient(), token: undefined }, s.ticketId);
+    const seen = await git(s.origin, ["show", `agent/${s.ticketId}:seen.md`]);
+    expect(seen).toContain("## Note from the owner");
+    expect(seen).toContain("Keep the file to one line.");
+  });
+
   test("cleans up the run folder and trusted copies after the push", async () => {
     const r = await run({ script: COMMIT_HELLO, result: SUCCESS });
     expect(existsSync(join(r.config.runs_dir, String(r.outcome.runId)))).toBe(false);

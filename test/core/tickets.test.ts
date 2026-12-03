@@ -5,6 +5,8 @@ import {
   addTicket,
   getTicket,
   listTickets,
+  runNext,
+  sendBack,
   TICKET_STATES,
   transition,
   TransitionError,
@@ -19,6 +21,9 @@ const ALLOWED: [TicketState, TicketState][] = [
   ["running", "failed"],
   ["needs_you", "queued"],
   ["failed", "queued"],
+  ["queued", "closed"],
+  ["needs_you", "closed"],
+  ["failed", "closed"],
 ];
 
 /** A ticket already moved into `state` along allowed steps. */
@@ -31,6 +36,7 @@ function ticketIn(state: TicketState) {
     done: ["running", "done"],
     needs_you: ["running", "needs_you"],
     failed: ["running", "failed"],
+    closed: ["closed"],
   };
   for (const s of path[state]) transition(db, t.id, s);
   return { db, id: t.id };
@@ -87,5 +93,34 @@ describe("tickets", () => {
     const db = openState(tempDir());
     const t = addTicket(db, { project: "site", title: "x" });
     expect(() => db.run("UPDATE tickets SET state = 'approved' WHERE id = ?", [t.id])).toThrow();
+  });
+
+  test("send back queues the ticket again with the owner's note", () => {
+    const { db, id } = ticketIn("needs_you");
+    const t = sendBack(db, id, "  Use the fake clock.  ");
+    expect(t).toMatchObject({ state: "queued", note: "Use the fake clock.", reason: null });
+    expect(ticketEvents(db, id).at(-1)).toMatchObject({ kind: "ticket.sent_back", data: { note: "Use the fake clock." } });
+    // A blank note clears the old one.
+    transition(db, id, "running");
+    transition(db, id, "failed");
+    expect(sendBack(db, id, " ").note).toBeNull();
+  });
+
+  test("send back only works on a ticket Forge stopped on", () => {
+    const { db, id } = ticketIn("running");
+    expect(() => sendBack(db, id, "x")).toThrow(TransitionError);
+    expect(getTicket(db, id)?.note).toBeNull();
+  });
+
+  test("run next puts a queued ticket at the front of the queue", () => {
+    const db = openState(tempDir());
+    const [a, b, c] = ["a", "b", "c"].map((title) => addTicket(db, { project: "site", title }).id) as [number, number, number];
+    runNext(db, c);
+    expect(listTickets(db, "queued").map((t) => t.title)).toEqual(["c", "a", "b"]);
+    runNext(db, b);
+    expect(listTickets(db, "queued").map((t) => t.title)).toEqual(["b", "c", "a"]);
+    expect(ticketEvents(db, b).at(-1)?.kind).toBe("ticket.run_next");
+    transition(db, a, "running");
+    expect(() => runNext(db, a)).toThrow(TransitionError);
   });
 });

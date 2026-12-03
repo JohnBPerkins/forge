@@ -43,10 +43,20 @@ export function migrate(db: Db, file: string, migrations: Migration[]): number[]
 
   const record = db.prepare("INSERT INTO migrations (id, name, applied_at) VALUES (?, ?, ?)");
   for (const m of pending) {
-    db.transaction(() => {
-      db.run(m.sql);
-      record.run(m.id, m.name, new Date().toISOString());
-    })();
+    // PRAGMA foreign_keys can't change inside a transaction.
+    if (m.rebuilds === true) db.run("PRAGMA foreign_keys = OFF");
+    try {
+      db.transaction(() => {
+        db.run(m.sql);
+        if (m.rebuilds === true) {
+          const broken = db.query("PRAGMA foreign_key_check").all();
+          if (broken.length > 0) throw new Error(`migration ${m.id} would break foreign keys: ${JSON.stringify(broken)}`);
+        }
+        record.run(m.id, m.name, new Date().toISOString());
+      })();
+    } finally {
+      if (m.rebuilds === true) db.run("PRAGMA foreign_keys = ON");
+    }
   }
   return pending.map((m) => m.id);
 }
