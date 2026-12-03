@@ -81,7 +81,7 @@ Each task is one PR. "Done when" is the bar for ticking the box.
   *Done when:* the full flow passes with `FakeAgent` in tests, and once by hand with real Claude Code on a toy repo.
   *Changed:*
   - `run({sandbox, promptFile, model})`: the env belongs to the sandbox, and it's empty.
-  - The model key comes from `sbx secret`, never an env var.
+  - Model access is the Claude subscription login, which sbx copies into each sandbox. The agent can read that token, by the user's choice; no other credential enters. An API key through `sbx secret` would keep it out.
   - Managed settings go to `/etc/claude-code/` through a root `sbx exec`. Shell commands are allowed, because the VM contains them.
   - The flow (`src/core/flow.ts`) also runs the checks and the push from tasks 8–9, and `minutes_per_run`. The spend limit stays in task 10.
   - After a successful push the run folder is deleted. A run that needs you keeps it for inspection.

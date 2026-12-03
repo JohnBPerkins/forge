@@ -4,7 +4,7 @@
  *
  * One-time machine setup, done by a person as the user Forge runs as, never
  * by Forge: install sbx, `sbx login`, `sbx policy init deny-all`, and
- * `sbx secret set anthropic`. `preflight()` checks it and says what's missing.
+ * a one-time Claude `/login` in a sandbox. `preflight()` checks it and says what's missing.
  */
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";

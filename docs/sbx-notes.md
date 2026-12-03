@@ -12,7 +12,8 @@ curl -fsSL https://get.docker.com | sudo REPO_ONLY=1 sh && sudo apt install -y d
 sudo -iu forge
 read -rs DOCKER_PAT; echo "$DOCKER_PAT" | sbx login --username <docker-id> --password-stdin; unset DOCKER_PAT
 sbx policy init deny-all     # machine default: no network; Forge allows each sandbox its manifest's egress
-sbx secret set anthropic     # the key stays on the host; sbx's proxy adds it to requests to api.anthropic.com
+mkdir -p ~/login && sbx run --name forge-login claude ~/login   # /login with the Claude subscription, /exit
+sbx rm --force forge-login && rm -rf ~/login                       # the login is kept and copied into later sandboxes
 ```
 
 - A Docker account is required. It's free, and a read-only personal access token is enough. Forge never holds this token.
@@ -37,7 +38,10 @@ sbx secret set anthropic     # the key stays on the host; sbx's proxy adds it to
 | Destroy | `sbx rm --force <name>`, which also works on a running sandbox; without `--force` it asks for confirmation | docs |
 | Owner (uid) of files written into the mount | **to confirm** (the integration test logs it) | |
 
-## Model key
+## Model credential
+
+Forge uses the Claude subscription: one `/login`, which sbx copies into every `claude` sandbox (details below). The user decided on 2026-12-03 that the agent may read that token. Nothing else leaves the host: no GitHub token, nothing under `~/.forge`. The alternative, which keeps the credential out of the sandbox, is an API key:
+
 
 `sbx secret set anthropic` stores the key on the host (Secret Service, or `~/.config/com.docker.sandboxes/` on a headless server). sbx's proxy adds it to HTTPS requests to Anthropic's hosts, so the sandbox only sees a placeholder. The plan's Phase 2 "model-key relay" isn't needed for keeping the key out of the sandbox. It may still be wanted for counting spend.
 
@@ -47,7 +51,7 @@ sbx secret set anthropic     # the key stays on the host; sbx's proxy adds it to
 - A subscription login (`/login`, run once in any `claude` sandbox) carries over to new sandboxes (seen on validator, 2026-12-03). sbx does this by copying the **real** login into every sandbox: `~/.claude/.credentials.json` holds the access token (`sk-ant-oat01…`) and the refresh token (`sk-ant-ort01…`), and `SBX_CRED_ANTHROPIC_MODE=none`, so no proxy is involved.
   - The agent can therefore read the subscription token. An API key set with `sbx secret set anthropic` stays on the host.
   - gitleaks' default rules miss these tokens, so Forge's scan adds its own rule (`anthropic-oauth-token`).
-  - Which credential Forge uses is an open decision, to settle before the first real ticket (task 15).
+  - Decided: the subscription, with the token readable by the agent (see Model credential). Signing out of all sessions on claude.ai cuts off any copy.
 - Before the agent starts, `ClaudeCodeAdapter` writes `/etc/claude-code/managed-settings.json` with `sbx exec -u root`, root-owned and mode 644. The file:
   - accepts file edits inside the run folder (`acceptEdits`); an edit anywhere else would need a prompt, and in `-p` mode nobody answers, so it's refused;
   - allows shell commands;

@@ -1,7 +1,8 @@
 /**
  * Claude Code, run headless (`claude -p`) inside an "agent" sandbox, which is
- * sbx's `claude` kit. The model key never enters the sandbox: sbx's proxy adds
- * it to requests to Anthropic (`sbx secret set anthropic`, docs/sbx-notes.md).
+ * sbx's `claude` kit. Model access is the Claude subscription login that sbx
+ * copies into each sandbox; the agent can read that token, by choice. No other
+ * credential enters the sandbox (docs/sbx-notes.md, "Model credential").
  */
 import type { OutputLine } from "../runner/runner";
 import type { AgentAdapter, AgentEvent, AgentRun, AgentRunInput } from "./adapter";
