@@ -18,8 +18,8 @@ describe("cli", () => {
 
   test("planned commands point at their task", async () => {
     const io = capture();
-    expect(await main(["run-once"], io)).toBe(2);
-    expect(io.stderr.join("")).toContain("task 11");
+    expect(await main(["log"], io)).toBe(2);
+    expect(io.stderr.join("")).toContain("task 12");
   });
 
   test("unknown commands fail", async () => {

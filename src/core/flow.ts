@@ -21,7 +21,7 @@ import { paths } from "./paths";
 import { buildPrompt, loadPromptTemplate } from "./prompt";
 import { parseResult, RESULT_PATH, type ParseResult } from "./result";
 import { endRun, startRun, type Run, type RunState } from "./runs";
-import { getTicket, transition } from "./tickets";
+import { getTicket, transition, type Ticket } from "./tickets";
 import { recordLimits, setReportedCost, SpendRecorder } from "./usage";
 
 /** Per sandbox, from the plan's sizing; tune from real runs. */
@@ -42,7 +42,14 @@ export interface FlowDeps {
   /** For cloning private repos and the push. Never enters a sandbox. */
   token: string | undefined;
   gitleaks?: string;
+  /** Aborted when Forge shuts down: the run's sandbox is stopped and the ticket fails with SHUTDOWN_REASON. */
+  signal?: AbortSignal;
 }
+
+export const SHUTDOWN_REASON = "Forge shut down before the run finished";
+
+/** A function, not an inline check, so TypeScript doesn't assume it can't change across an await. */
+const aborted = (deps: FlowDeps): boolean => deps.signal?.aborted === true;
 
 export interface FlowOutcome {
   runId: number;
@@ -54,7 +61,7 @@ export interface FlowOutcome {
 interface AgentOutcome {
   code: number;
   /** Why Forge stopped the sandbox early, if it did. */
-  stopped: "time" | "spend" | null;
+  stopped: "time" | "spend" | "shutdown" | null;
   /** API-equivalent spend by Forge's count, or the agent's own report when it sent no usage. */
   spendUsd: number | null;
   tail: string[];
@@ -65,6 +72,19 @@ export async function runTicket(deps: FlowDeps, ticketId: number): Promise<FlowO
   const ticket = getTicket(db, ticketId);
   if (ticket === null || ticket.state !== "running") throw new Error(`ticket ${ticketId} isn't running`);
   const run = startRun(db, ticketId, "implement");
+  // On shutdown, also stop the check sandbox if the run is in its checks.
+  const stopChecks = () => void deps.runner.stop(`forge-check-${run.id}`).catch(() => {});
+  deps.signal?.addEventListener("abort", stopChecks);
+  try {
+    return await runStages(deps, ticket, run);
+  } finally {
+    deps.signal?.removeEventListener("abort", stopChecks);
+  }
+}
+
+async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<FlowOutcome> {
+  const { db } = deps;
+  const ticketId = ticket.id;
 
   const end = (state: FlowOutcome["state"], runState: Exclude<RunState, "running">, reason: string | null, prs: Published[] = []): FlowOutcome => {
     endRun(db, run, runState, reason);
@@ -92,6 +112,7 @@ export async function runTicket(deps: FlowDeps, ticketId: number): Promise<FlowO
     const made = [...commits.values()].reduce((n, c) => n + c.length, 0);
     recordEvent(db, { kind: "commits", ticketId, runId: run.id, data: Object.fromEntries([...commits].map(([dir, cs]) => [dir, cs.length])) });
 
+    if (agent.stopped === "shutdown") return end("failed", "stopped", SHUTDOWN_REASON);
     if (agent.stopped === "time") return end("needs_you", "stopped", `stopped after the ${manifest.limits.minutes_per_run}-minute limit`);
     if (agent.stopped === "spend") {
       return end("needs_you", "stopped", `stopped at the $${manifest.limits.spend_per_run_usd} spend limit ($${agent.spendUsd?.toFixed(2)} so far)`);
@@ -105,6 +126,7 @@ export async function runTicket(deps: FlowDeps, ticketId: number): Promise<FlowO
       return end("needs_you", "failed", `the agent reported ${result.value.outcome}: ${why}`);
     }
     if (made === 0) return end("needs_you", "failed", "the agent made no commits");
+    if (aborted(deps)) return end("failed", "stopped", SHUTDOWN_REASON);
 
     const checks = await runChecks({
       db,
@@ -118,6 +140,8 @@ export async function runTicket(deps: FlowDeps, ticketId: number): Promise<FlowO
       timeoutMs: CHECK_TIMEOUT_MS,
       ...(deps.gitleaks !== undefined && { gitleaks: deps.gitleaks }),
     });
+    // A shutdown during the checks stops their sandbox, which would read as a failed check.
+    if (aborted(deps)) return end("failed", "stopped", SHUTDOWN_REASON);
     if (!checks.ok) {
       const failed = checks.results.find((r) => !r.ok);
       return end("needs_you", "failed", `check failed: ${failed?.name}${failed?.repo !== undefined ? ` (${failed.repo})` : ""}: ${failed?.summary}`);
@@ -134,6 +158,7 @@ export async function runTicket(deps: FlowDeps, ticketId: number): Promise<FlowO
     }
     return end("done", "succeeded", null, prs);
   } catch (e) {
+    if (aborted(deps)) return end("failed", "stopped", SHUTDOWN_REASON);
     return end("failed", "failed", `Forge error: ${(e as Error).message}`);
   }
 }
@@ -157,12 +182,15 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
   let reportedUsd: number | null = null;
   // At a limit, destroy the whole sandbox rather than trusting a kill to reach inside it.
   let stopping: Promise<void> | undefined;
-  const stop = (why: "time" | "spend") => {
+  const stop = (why: "time" | "spend" | "shutdown") => {
     if (stopping !== undefined) return;
     out.stopped = why;
     stopping = runner.stop(name);
   };
   const timer = setTimeout(() => stop("time"), manifest.limits.minutes_per_run * 60_000);
+  const onShutdown = () => stop("shutdown");
+  if (deps.signal?.aborted === true) onShutdown();
+  deps.signal?.addEventListener("abort", onShutdown);
   try {
     const model = manifest.agents.implementer.model;
     recordEvent(db, { kind: "agent.start", ticketId: ws.ticketId, runId: run.id, data: { tool: manifest.agents.implementer.tool, model } });
@@ -186,6 +214,7 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
     out.code = await agent.exited;
   } finally {
     clearTimeout(timer);
+    deps.signal?.removeEventListener("abort", onShutdown);
     await (stopping ?? runner.stop(name));
     recordEvent(db, { kind: "sandbox.stop", ticketId: ws.ticketId, runId: run.id, data: { name } });
   }
