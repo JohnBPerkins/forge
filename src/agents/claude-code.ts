@@ -4,8 +4,9 @@
  * copies into each sandbox; the agent can read that token, by choice. No other
  * credential enters the sandbox (docs/sbx-notes.md, "Model credential").
  */
+import type { TokenUsage } from "../core/pricing";
 import type { OutputLine } from "../runner/runner";
-import type { AgentAdapter, AgentEvent, AgentRun, AgentRunInput } from "./adapter";
+import type { AgentAdapter, AgentEvent, AgentRun, AgentRunInput, RateWindow } from "./adapter";
 
 /** Where Claude Code reads managed settings on Linux. Root-owned, so the agent can't change them. */
 export const MANAGED_SETTINGS_PATH = "/etc/claude-code/managed-settings.json";
@@ -106,6 +107,10 @@ export function parseStreamLine(line: string): AgentEvent[] {
 
   if (msg.type === "assistant" && isRecord(msg.message) && Array.isArray(msg.message.content)) {
     const out: AgentEvent[] = [];
+    const m = msg.message;
+    if (typeof m.id === "string" && typeof m.model === "string" && isRecord(m.usage)) {
+      out.push({ kind: "usage", messageId: m.id, model: m.model, usage: tokenUsage(m.usage) });
+    }
     for (const block of msg.message.content) {
       if (!isRecord(block)) continue;
       if (block.type === "text" && typeof block.text === "string" && block.text.trim() !== "") {
@@ -126,5 +131,42 @@ export function parseStreamLine(line: string): AgentEvent[] {
       },
     ];
   }
+  if (msg.type === "rate_limit_event" && isRecord(msg.rate_limit_info)) {
+    const info = msg.rate_limit_info;
+    const windows = isRecord(info.unifiedWindows) ? info.unifiedWindows : {};
+    return [
+      {
+        kind: "limits",
+        reading: { status: str(info.status), fiveHour: rateWindow(windows.five_hour), sevenDay: rateWindow(windows.seven_day), raw: info },
+      },
+    ];
+  }
   return [];
+}
+
+const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const numOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+/**
+ * The API's usage object. Cache writes are split by duration when the
+ * breakdown is there; without it they count as 1-hour writes, the dearer kind
+ * and the one Claude Code uses.
+ */
+function tokenUsage(u: Record<string, unknown>): TokenUsage {
+  const split = isRecord(u.cache_creation) ? u.cache_creation : undefined;
+  return {
+    input: num(u.input_tokens),
+    output: num(u.output_tokens),
+    cacheRead: num(u.cache_read_input_tokens),
+    cacheWrite5m: split !== undefined ? num(split.ephemeral_5m_input_tokens) : 0,
+    cacheWrite1h: split !== undefined ? num(split.ephemeral_1h_input_tokens) : num(u.cache_creation_input_tokens),
+    fast: u.speed === "fast",
+    usOnly: u.inference_geo === "us",
+  };
+}
+
+function rateWindow(w: unknown): RateWindow | null {
+  if (!isRecord(w)) return null;
+  return { utilization: numOrNull(w.utilization), resetsAt: numOrNull(w.resetsAt), status: str(w.status) };
 }

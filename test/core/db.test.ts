@@ -17,7 +17,10 @@ function appliedIds(db: Database): number[] {
   return db.query<{ id: number }, []>("SELECT id FROM migrations ORDER BY id").all().map((r) => r.id);
 }
 
-const extra: Migration = { id: 2, name: "add notes", sql: "ALTER TABLE tickets ADD COLUMN notes TEXT" };
+/** The newest shipped migration, and one more after it. */
+const LAST = Math.max(...MIGRATIONS.map((m) => m.id));
+const ALL = MIGRATIONS.map((m) => m.id);
+const extra: Migration = { id: LAST + 1, name: "add notes", sql: "ALTER TABLE tickets ADD COLUMN notes TEXT" };
 
 describe("state store", () => {
   test("a new state.db gets every table and records its migrations", () => {
@@ -48,13 +51,13 @@ describe("state store", () => {
     db1.close();
 
     const db2 = openDb(file, [...MIGRATIONS, extra]);
-    expect(appliedIds(db2)).toEqual([1, 2]);
+    expect(appliedIds(db2)).toEqual([...ALL, LAST + 1]);
     db2.close();
 
-    const backup = `${file}.bak-1`;
+    const backup = `${file}.bak-${LAST}`;
     expect(existsSync(backup)).toBe(true);
     const old = new Database(backup, { readonly: true });
-    expect(appliedIds(old)).toEqual([1]);
+    expect(appliedIds(old)).toEqual(ALL);
     expect(old.query("SELECT title FROM tickets").all()).toEqual([{ title: "t" }]);
     const cols = old.query<{ name: string }, []>("PRAGMA table_info(tickets)").all().map((c) => c.name);
     expect(cols).not.toContain("notes");
@@ -65,18 +68,18 @@ describe("state store", () => {
     const dir = tempDir();
     const file = join(dir, "state.db");
     openDb(file).close();
-    const bad: Migration = { id: 2, name: "bad", sql: "CREATE TABLE half (x); SELECT * FROM missing_table;" };
+    const bad: Migration = { id: LAST + 1, name: "bad", sql: "CREATE TABLE half (x); SELECT * FROM missing_table;" };
     expect(() => openDb(file, [...MIGRATIONS, bad])).toThrow();
     const db = new Database(file);
-    expect(appliedIds(db)).toEqual([1]);
+    expect(appliedIds(db)).toEqual(ALL);
     expect(tables(db)).not.toContain("half");
     db.close();
   });
 
   test("migrations run in id order whatever order they're listed in", () => {
     const file = join(tempDir(), "state.db");
-    const db = openDb(file, [extra, ...MIGRATIONS]);
-    expect(appliedIds(db)).toEqual([1, 2]);
+    const db = openDb(file, [extra, ...[...MIGRATIONS].reverse()]);
+    expect(appliedIds(db)).toEqual([...ALL, LAST + 1]);
     db.close();
   });
 });

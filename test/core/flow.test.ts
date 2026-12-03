@@ -43,7 +43,7 @@ describe("a passing run", () => {
     expect(r.github.requests[0]?.body).toContain("spend $0.42");
 
     expect(r.kinds).toEqual([
-      "ticket.added", "ticket.state", "run.start", "workspace", "sandbox.start", "agent.start", "sandbox.stop", "agent.exit",
+      "ticket.added", "ticket.state", "run.start", "workspace", "sandbox.start", "agent.start", "sandbox.stop", "spend", "agent.exit",
       "commits", "result", "check", "check", "check", "check", "push", "pr", "run.end", "ticket.state",
     ]);
   });
@@ -111,7 +111,7 @@ describe("runs that need you", () => {
     const r = await run({ script: `${COMMIT_HELLO} && echo giving up`, result: SUCCESS, exitCode: 3 });
     await expectNeedsYou(r, "the agent exited with code 3");
     const exit = ticketEvents(r.db, r.ticketId).find((e) => e.kind === "agent.exit");
-    expect(exit?.data).toMatchObject({ code: 3, timedOut: false, tail: "giving up" });
+    expect(exit?.data).toMatchObject({ code: 3, stopped: null, tail: "giving up" });
   });
 
   test("a planted AWS key blocks the push, even though the agent claims success", async () => {
