@@ -2,6 +2,7 @@
 import pkg from "../package.json" with { type: "json" };
 import { init } from "./commands/init";
 import { ticket } from "./commands/ticket";
+import { usage } from "./commands/usage";
 import type { Env } from "./core/paths";
 
 export interface Io {
@@ -18,7 +19,7 @@ Commands:
   ticket add|list|show manage tickets
   run-once             work the oldest queued ticket                   [task 11]
   up                   run the loop until stopped                      [task 11]
-  usage                spend and tokens, overall, per project, per day [task 10]
+  usage                spend and tokens, overall, per project, per day
   log <ticket-id>      show the audit log for a ticket                 [task 12]
   install|uninstall    manage the systemd service                      [task 14]
   status               show running tickets and recent events          [task 14]
@@ -31,7 +32,6 @@ Tasks refer to docs/phase-1.md.`;
 const PLANNED: Record<string, number> = {
   "run-once": 11,
   up: 11,
-  usage: 10,
   log: 12,
   install: 14,
   uninstall: 14,
@@ -59,6 +59,7 @@ export async function main(argv: string[], io: Io = defaultIo, env: Env = proces
 
   if (command === "init") return init(io, env);
   if (command === "ticket") return ticket(rest, io, env);
+  if (command === "usage") return usage(rest, io, env);
 
   const task = PLANNED[command];
   if (task !== undefined) {

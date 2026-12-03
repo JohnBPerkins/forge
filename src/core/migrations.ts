@@ -84,4 +84,14 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX limits_at ON limits (at);
     `,
   },
+  {
+    id: 2,
+    name: "spend message ids, reported run cost",
+    sql: `
+      -- Claude Code reports a call once per content block; the id ties them to one row.
+      ALTER TABLE spend ADD COLUMN message_id TEXT;
+      -- What the agent tool itself says the run cost, from its final report.
+      ALTER TABLE runs ADD COLUMN reported_cost_usd REAL;
+    `,
+  },
 ];

@@ -22,6 +22,7 @@ import { buildPrompt, loadPromptTemplate } from "./prompt";
 import { parseResult, RESULT_PATH, type ParseResult } from "./result";
 import { endRun, startRun, type Run, type RunState } from "./runs";
 import { getTicket, transition } from "./tickets";
+import { recordLimits, setReportedCost, SpendRecorder } from "./usage";
 
 /** Per sandbox, from the plan's sizing; tune from real runs. */
 export const SANDBOX_CAPS = { cpus: 2, memoryGb: 4 };
@@ -52,8 +53,10 @@ export interface FlowOutcome {
 
 interface AgentOutcome {
   code: number;
-  timedOut: boolean;
-  costUsd: number | null;
+  /** Why Forge stopped the sandbox early, if it did. */
+  stopped: "time" | "spend" | null;
+  /** API-equivalent spend by Forge's count, or the agent's own report when it sent no usage. */
+  spendUsd: number | null;
   tail: string[];
 }
 
@@ -89,7 +92,10 @@ export async function runTicket(deps: FlowDeps, ticketId: number): Promise<FlowO
     const made = [...commits.values()].reduce((n, c) => n + c.length, 0);
     recordEvent(db, { kind: "commits", ticketId, runId: run.id, data: Object.fromEntries([...commits].map(([dir, cs]) => [dir, cs.length])) });
 
-    if (agent.timedOut) return end("needs_you", "stopped", `stopped after the ${manifest.limits.minutes_per_run}-minute limit`);
+    if (agent.stopped === "time") return end("needs_you", "stopped", `stopped after the ${manifest.limits.minutes_per_run}-minute limit`);
+    if (agent.stopped === "spend") {
+      return end("needs_you", "stopped", `stopped at the $${manifest.limits.spend_per_run_usd} spend limit ($${agent.spendUsd?.toFixed(2)} so far)`);
+    }
     if (agent.code !== 0) return end("needs_you", "failed", `the agent exited with code ${agent.code}`);
     const result = readResult(ws.root);
     recordEvent(db, { kind: "result", ticketId, runId: run.id, data: result.ok ? { ...result.value } : { errors: result.errors } });
@@ -117,7 +123,7 @@ export async function runTicket(deps: FlowDeps, ticketId: number): Promise<FlowO
       return end("needs_you", "failed", `check failed: ${failed?.name}${failed?.repo !== undefined ? ` (${failed.repo})` : ""}: ${failed?.summary}`);
     }
 
-    const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.costUsd, token: deps.token, github: deps.github });
+    const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.spendUsd, token: deps.token, github: deps.github });
     // The PRs exist now, so a folder that won't delete is logged, not a failed ticket.
     for (const dir of [ws.root, join(paths(deps.home).repos, String(run.id))]) {
       try {
@@ -132,7 +138,7 @@ export async function runTicket(deps: FlowDeps, ticketId: number): Promise<FlowO
   }
 }
 
-/** Run the agent in a sandbox holding only the run folder, within the manifest's time limit. */
+/** Run the agent in a sandbox holding only the run folder, within the manifest's time and spend limits. */
 async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manifest): Promise<AgentOutcome> {
   const { db, runner } = deps;
   const name = `forge-run-${run.id}`;
@@ -146,19 +152,32 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
   });
   recordEvent(db, { kind: "sandbox.start", ticketId: ws.ticketId, runId: run.id, data: { name } });
 
-  const out: AgentOutcome = { code: -1, timedOut: false, costUsd: null, tail: [] };
-  // On the time limit, destroy the whole sandbox rather than trusting a kill to reach inside it.
+  const out: AgentOutcome = { code: -1, stopped: null, spendUsd: null, tail: [] };
+  const spend = new SpendRecorder(db, { project: manifest.project, ticketId: ws.ticketId, runId: run.id, stage: run.stage });
+  let reportedUsd: number | null = null;
+  // At a limit, destroy the whole sandbox rather than trusting a kill to reach inside it.
   let stopping: Promise<void> | undefined;
-  const timer = setTimeout(() => {
-    out.timedOut = true;
+  const stop = (why: "time" | "spend") => {
+    if (stopping !== undefined) return;
+    out.stopped = why;
     stopping = runner.stop(name);
-  }, manifest.limits.minutes_per_run * 60_000);
+  };
+  const timer = setTimeout(() => stop("time"), manifest.limits.minutes_per_run * 60_000);
   try {
     const model = manifest.agents.implementer.model;
     recordEvent(db, { kind: "agent.start", ticketId: ws.ticketId, runId: run.id, data: { tool: manifest.agents.implementer.tool, model } });
     const agent = await deps.agent.run({ sandbox: box, promptFile: PROMPT_PATH, model });
     for await (const e of agent.events) {
-      if (e.kind === "result") out.costUsd = e.costUsd;
+      if (e.kind === "usage") {
+        spend.usage(e.messageId, e.model, e.usage);
+        if (spend.totalUsd >= manifest.limits.spend_per_run_usd) stop("spend");
+        continue;
+      }
+      if (e.kind === "limits") {
+        recordLimits(db, run.id, e.reading);
+        continue;
+      }
+      if (e.kind === "result") reportedUsd = e.costUsd;
       const line = e.kind === "text" ? e.text : e.kind === "tool" ? `[${e.name}]` : e.kind === "output" ? e.line : undefined;
       if (line === undefined) continue;
       out.tail.push(line);
@@ -170,11 +189,19 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
     await (stopping ?? runner.stop(name));
     recordEvent(db, { kind: "sandbox.stop", ticketId: ws.ticketId, runId: run.id, data: { name } });
   }
+  if (reportedUsd !== null) setReportedCost(db, run.id, reportedUsd);
+  out.spendUsd = spend.callCount > 0 ? spend.totalUsd : reportedUsd;
+  recordEvent(db, {
+    kind: "spend",
+    ticketId: ws.ticketId,
+    runId: run.id,
+    data: { calls: spend.callCount, apiCostUsd: spend.callCount > 0 ? spend.totalUsd : null, reportedCostUsd: reportedUsd, unpricedCalls: spend.unpriced },
+  });
   recordEvent(db, {
     kind: "agent.exit",
     ticketId: ws.ticketId,
     runId: run.id,
-    data: { code: out.code, timedOut: out.timedOut, costUsd: out.costUsd, ...((out.code !== 0 || out.timedOut) && { tail: out.tail.join("\n") }) },
+    data: { code: out.code, stopped: out.stopped, ...((out.code !== 0 || out.stopped !== null) && { tail: out.tail.join("\n") }) },
   });
   return out;
 }
