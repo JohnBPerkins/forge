@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Forge settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#1E1E1E}
+button,input{font-family:inherit;font-size:inherit}
+button{cursor:default}
+:focus-visible{outline:3px solid rgba(26,98,214,.7);outline-offset:1px}
+</style>
+</helmet>
+<div style="width:720px;height:640px;box-sizing:border-box;background:#1E1E1E;color:#E6E6E6;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,system-ui,sans-serif;font-size:13px;line-height:1.4;-webkit-font-smoothing:antialiased;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)">
+
+<header style="flex:0 0 auto;background:#2C2C2C;border-bottom:1px solid rgba(0,0,0,.5);display:flex;flex-direction:column;align-items:center;padding:8px 0 6px;gap:6px">
+<h1 style="margin:0;font-size:13px;font-weight:600;color:#D4D4D8">{{title}}</h1>
+<div role="tablist" aria-label="Settings" style="display:flex;gap:4px">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="3">
+<button type="button" role="tab" aria-selected="{{t.on}}" onClick="{{t.pick}}" style="{{t.style}}">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.icon}}"/></svg>
+<span style="font-size:11px">{{t.label}}</span>
+</button>
+</sc-for>
+</div>
+</header>
+
+<div style="flex:1 1 auto;min-height:0;overflow-y:auto;padding:22px 28px 24px;display:flex;flex-direction:column;gap:20px">
+
+<sc-if value="{{isGeneral}}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-direction:column;gap:20px">
+<div style="display:flex;flex-direction:column;gap:6px">
+<span style="padding:0 4px;font-weight:600">This machine</span>
+<div style="border-radius:10px;background:#262626;border:1px solid rgba(255,255,255,.06)">
+<div style="display:flex;align-items:center;gap:16px;min-height:42px;padding:0 14px"><span style="flex:1">Name</span><span style="color:#9A9A9A">validator</span></div>
+<div style="display:flex;align-items:center;gap:16px;min-height:42px;padding:0 14px;border-top:1px solid rgba(255,255,255,.05)"><span style="flex:1">Sandboxes at once</span>
+<span style="display:flex;align-items:center;border-radius:6px;border:0;background:#5A5A5A;box-shadow:0 .5px 0 rgba(255,255,255,.18) inset,0 1px 1px rgba(0,0,0,.4);overflow:hidden">
+<button type="button" onClick="{{dec}}" aria-label="Fewer sandboxes" style="width:28px;height:24px;border:0;background:transparent;color:#E6E6E6">−</button>
+<span style="min-width:24px;text-align:center;font-variant-numeric:tabular-nums">{{slots}}</span>
+<button type="button" onClick="{{inc}}" aria-label="More sandboxes" style="width:28px;height:24px;border:0;background:transparent;color:#E6E6E6">+</button>
+</span></div>
+<div style="display:flex;align-items:center;gap:16px;min-height:42px;padding:0 14px;border-top:1px solid rgba(255,255,255,.05)"><span style="flex:1">Block hosts not on the allowlist</span>
+<button type="button" role="switch" aria-checked="{{gvisor}}" aria-label="Block hosts not on the allowlist" onClick="{{toggleGvisor}}" style="{{switchStyle}}"><span style="{{knobStyle}}"></span></button></div>
+<div style="display:flex;align-items:center;gap:16px;min-height:42px;padding:0 14px;border-top:1px solid rgba(255,255,255,.05)"><span style="flex:1">Sandbox</span><span style="color:#9A9A9A">Docker Sandboxes, one microVM per run</span></div>
+</div>
+<span style="padding:0 4px;font-size:12px;color:#888888">On a Mac, Forge starts with 3 sandboxes and a local control folder.</span>
+</div>
+<div style="display:flex;align-items:center;gap:16px;padding:14px;border-radius:10px;background:#262626;border:1px solid rgba(255,255,255,.06)">
+<div style="flex:1;display:flex;flex-direction:column;gap:2px">
+<span style="font-weight:600">Stop all agents</span>
+<span style="color:#9A9A9A">Ends every sandbox and cancels every GitHub token Forge handed out. The queue is kept.</span>
+</div>
+<button type="button" style="height:28px;padding:0 12px;border-radius:6px;background:#5A5A5A;color:#FF8E84;white-space:nowrap">Stop all</button>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{isKeys}}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;flex-direction:column;gap:6px">
+<div style="border-radius:10px;background:#262626;border:1px solid rgba(255,255,255,.06)">
+<sc-for list="{{keys}}" as="k" hint-placeholder-count="4">
+<div style="{{k.rowStyle}}">
+<div style="display:flex;align-items:center;gap:12px;min-height:52px">
+<span style="{{k.badge}}" aria-hidden="true">{{k.initial}}</span>
+<div style="flex:1;display:flex;flex-direction:column;gap:1px;min-width:0">
+<span style="font-weight:600">{{k.name}}</span>
+<span style="font-size:12px;color:#9A9A9A">{{k.use}}</span>
+</div>
+<span style="color:#888888;font-variant-numeric:tabular-nums">•••• {{k.tail}}</span>
+<button type="button" onClick="{{k.toggle}}" aria-expanded="{{k.open}}" style="height:24px;padding:0 10px;border-radius:6px;border:0;background:#5A5A5A;box-shadow:0 .5px 0 rgba(255,255,255,.18) inset,0 1px 1px rgba(0,0,0,.4);color:#E6E6E6">Replace</button>
+</div>
+<sc-if value="{{k.open}}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;gap:8px;padding:0 0 12px 40px">
+<label for="{{k.inputId}}" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">New {{k.name}} key</label>
+<input id="{{k.inputId}}" type="password" autocomplete="off" placeholder="Paste the new key" style="flex:1;min-width:0;height:28px;box-sizing:border-box;padding:0 9px;border-radius:6px;border:1px solid rgba(76,154,255,.7);background:#2A2A2A;color:#E6E6E6">
+<button type="button" onClick="{{k.toggle}}" style="height:28px;padding:0 12px;border-radius:6px;border:0;background:#1A62D6;color:#FFFFFF;font-weight:600">Save</button>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+<span style="padding:0 4px;font-size:12px;color:#888888;line-height:1.5">Saved keys are never shown again. Agents never receive them: the proxy adds them to outgoing requests.</span>
+</div>
+</sc-if>
+
+<sc-if value="{{isAccess}}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-direction:column;gap:6px">
+<div style="border-radius:10px;background:#262626;border:1px solid rgba(255,255,255,.06)">
+<div style="display:flex;align-items:center;gap:16px;min-height:42px;padding:0 14px"><span style="flex:1">Reachable from</span><span style="color:#9A9A9A">Your tailnet only</span></div>
+<div style="display:flex;align-items:center;gap:16px;min-height:42px;padding:0 14px;border-top:1px solid rgba(255,255,255,.05)"><span style="flex:1">Sign in with</span><span style="color:#9A9A9A">Tailscale</span></div>
+<div style="display:flex;align-items:center;gap:16px;min-height:42px;padding:0 14px;border-top:1px solid rgba(255,255,255,.05)"><span style="flex:1">Ask to sign in again before</span><span style="color:#9A9A9A">Raising limits or permissions</span></div>
+<div style="display:flex;align-items:center;gap:16px;min-height:42px;padding:0 14px;border-top:1px solid rgba(255,255,255,.05)"><span style="flex:1">Agents</span><span style="color:#9A9A9A">Can’t open this app or change settings</span></div>
+</div>
+</div>
+</sc-if>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":720,"height":640}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { tab: 'keys', open: 'github', slots: 6, gvisor: true }; }
+  renderVals() {
+    const S = this.state;
+    const defs = [
+      ['general', 'General', 'M12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zM12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6'],
+      ['keys', 'Keys', 'M14.5 4.5a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM10.6 12.4L4 19v2h3v-2h2v-2h2l1.2-1.2'],
+      ['access', 'Access', 'M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z']
+    ];
+    const tabs = defs.map((d) => {
+      const on = S.tab === d[0];
+      return { label: d[1], icon: d[2], on: on, pick: () => this.setState({ tab: d[0] }),
+        style: 'width:64px;height:50px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:0;border-radius:7px;background:' + (on ? 'rgba(255,255,255,.1)' : 'transparent') + ';color:' + (on ? '#4C9AFF' : '#9A9A9A') };
+    });
+    const list = [
+      ['github', 'GitHub App', 'Gives each run a one-hour token for its own repos', '7c2e', 'G', '#C8C8C8'],
+      ['anthropic', 'Anthropic', 'Model access for every agent', 'a91f', 'A', '#C8C8C8'],
+      ['vercel', 'Vercel', 'Preview deploys, never production', 'b611', 'V', '#C8C8C8']
+    ];
+    const keys = list.map((k, i) => ({ name: k[1], use: k[2], tail: k[3], initial: k[4], open: S.open === k[0], inputId: 'key-' + k[0],
+      toggle: () => this.setState({ open: S.open === k[0] ? null : k[0] }),
+      rowStyle: 'padding:0 14px' + (i ? ';border-top:1px solid rgba(255,255,255,.05)' : ''),
+      badge: 'width:28px;height:28px;flex:0 0 auto;border-radius:7px;background:#3A3A3A;color:' + k[5] + ';font-weight:700;display:flex;align-items:center;justify-content:center' }));
+    const titles = { general: 'General', keys: 'Keys', access: 'Access' };
+    return { tabs: tabs, keys: keys, title: titles[S.tab], isGeneral: S.tab === 'general', isKeys: S.tab === 'keys', isAccess: S.tab === 'access',
+      slots: String(S.slots), dec: () => this.setState({ slots: Math.max(1, S.slots - 1) }), inc: () => this.setState({ slots: Math.min(12, S.slots + 1) }),
+      gvisor: S.gvisor ? 'true' : 'false', toggleGvisor: () => this.setState({ gvisor: !S.gvisor }),
+      switchStyle: 'width:38px;height:22px;padding:2px;border:0;border-radius:11px;display:flex;justify-content:' + (S.gvisor ? 'flex-end' : 'flex-start') + ';background:' + (S.gvisor ? '#1A62D6' : '#45454C'),
+      knobStyle: 'display:block;width:18px;height:18px;border-radius:9px;background:#FFFFFF;box-shadow:0 1px 2px rgba(0,0,0,.4)' };
+  }
+}
+</script>
+</body>
+</html>
