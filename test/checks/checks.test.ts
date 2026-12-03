@@ -203,7 +203,8 @@ describe("check and acceptance commands", () => {
     const { input } = commandInput(w.ws, w.commits, w.home, { accept: "true" });
     const results = await commandChecks(input, () => {});
     expect(results).toHaveLength(1);
-    expect(results[0]).toMatchObject({ name: "check", repo: "site", ok: false, summary: "`echo building; echo 'TypeError: boom' >&2; exit 2` failed (exit 2)" });
+    expect(results[0]).toMatchObject({ name: "check", repo: "site", ok: false, summary: "failed (exit 2)" });
+    expect(results[0]?.ms).toBeGreaterThanOrEqual(0);
     expect(results[0]?.detail).toContain("TypeError: boom");
   });
 

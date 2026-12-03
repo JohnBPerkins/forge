@@ -1,4 +1,5 @@
 /** `forge log <ticket-id>`: the ticket's audit log, oldest first. */
+import { checkLine, type CheckResult } from "../checks/types";
 import type { Io } from "../cli";
 import { ConfigError, loadConfig } from "../core/config";
 import { openState } from "../core/db";
@@ -46,7 +47,7 @@ export function describe(e: ForgeEvent): string[] {
     case "result":
       return Array.isArray(d.errors) ? [`invalid: ${(d.errors as string[]).join("; ")}`] : [`${s(d.outcome)}: ${s(d.summary)}`, ...indent(d.notes)];
     case "check":
-      return [`${d.ok === true ? "pass" : "FAIL"} ${s(d.name)}${d.repo !== undefined ? ` (${s(d.repo)})` : ""}: ${s(d.summary)}`, ...indent(d.detail)];
+      return [`${d.ok === true ? "pass" : "FAIL"} ${checkLine(d as unknown as CheckResult)}`, ...indent(d.detail)];
     case "push":
       return [`${s(d.repo)} ${s(d.branch)}`];
     case "pr":

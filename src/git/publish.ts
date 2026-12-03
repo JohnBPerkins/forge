@@ -2,7 +2,7 @@
  * The last step of a run: push each changed repo's `agent/<ticket-id>` branch
  * and open its PR. Only ever called after every check passed.
  */
-import type { ChecksOutcome } from "../checks/index";
+import { checkLine, type ChecksOutcome } from "../checks/index";
 import type { Db } from "../core/db";
 import { recordEvent } from "../core/events";
 import type { ForgeResult } from "../core/result";
@@ -75,7 +75,7 @@ export function prBody(i: PrBodyInput): string {
   }
   lines.push("## Checks Forge ran", "");
   for (const c of i.checks.results) {
-    lines.push(`- ${c.ok ? "✅" : "❌"} **${c.name}**${c.repo !== undefined ? ` (${c.repo})` : ""}: ${c.summary}`);
+    lines.push(`- ${c.ok ? "✅" : "❌"} **${c.name}**${checkLine(c).slice(c.name.length)}`);
   }
   lines.push("", "## Commits", "");
   for (const c of i.commits) lines.push(`- ${c.sha.slice(0, 12)} ${c.subject}`);

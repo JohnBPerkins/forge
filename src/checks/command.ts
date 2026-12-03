@@ -81,6 +81,7 @@ async function runOne(
   timeoutMs: number,
   repo?: string,
 ): Promise<CheckResult> {
+  const started = performance.now();
   const h = box.exec(["sh", "-c", command], { cwd });
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -96,11 +97,8 @@ async function runOne(
   clearTimeout(timer);
 
   const ok = code === 0 && !timedOut;
-  const what = `\`${command}\``;
-  const summary = ok
-    ? `${what} passed`
-    : timedOut
-      ? `${what} timed out after ${Math.round(timeoutMs / 60000)} min`
-      : `${what} failed (exit ${code})`;
-  return { name: check, ...(repo !== undefined && { repo }), ok, summary, ...(!ok && { detail: tail.join("\n") }) };
+  // The command can be a long script, so the line says only how it went; the manifest or ticket holds the command.
+  const summary = ok ? "passed" : timedOut ? `timed out after ${Math.round(timeoutMs / 60000)} min` : `failed (exit ${code})`;
+  const ms = Math.round(performance.now() - started);
+  return { name: check, ...(repo !== undefined && { repo }), ok, summary, ms, ...(!ok && { detail: tail.join("\n") }) };
 }

@@ -89,7 +89,7 @@ describe("end to end", () => {
     expect(r.text).toContain(`forge-run-1`);
     expect(r.text).toContain("1 model call, $0.08 API-equivalent");
     expect(r.text).toContain("pass secret-scan (site): no secrets found");
-    expect(r.text).toContain("pass accept: `test \"$(cat site/hello.txt)\" = hello` passed");
+    expect(r.text).toMatch(/pass accept: passed · [\d.]+ s/);
     expect(r.text).toContain(`you/site agent/${r.id}`);
     expect(r.text).toContain("you/site #1 https://github.com/you/site/pull/1");
     expect(r.text).toContain("running -> done");

@@ -1,3 +1,5 @@
+import { duration } from "../core/format";
+
 export type CheckName = "ci-guard" | "secret-scan" | "check" | "accept";
 
 export interface CheckResult {
@@ -9,4 +11,11 @@ export interface CheckResult {
   summary: string;
   /** Longer output (e.g. the last lines of a failing command). */
   detail?: string;
+  /** How long it took. */
+  ms?: number;
+}
+
+/** One line per check, for the PR body, the audit log and the app: name, result, time. */
+export function checkLine(c: CheckResult): string {
+  return `${c.name}${c.repo !== undefined ? ` (${c.repo})` : ""}: ${c.summary}${c.ms !== undefined ? ` · ${duration(c.ms)}` : ""}`;
 }
