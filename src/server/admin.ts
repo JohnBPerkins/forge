@@ -6,6 +6,7 @@
  * hosts, and manifests can't name this machine (see manifest.ts).
  */
 import type { Server } from "bun";
+import app from "../app/index.html";
 import type { Db } from "../core/db";
 import { eventsAfter, latestEventId } from "../core/events";
 import { listTickets } from "../core/tickets";
@@ -102,9 +103,20 @@ export interface AdminServer {
   stop: () => Promise<void>;
 }
 
-/** Listen on 127.0.0.1 only. Port 0 picks a free one. */
+/**
+ * Listen on 127.0.0.1 only. Port 0 picks a free one. `/` serves the app,
+ * which `bun build --compile` embeds in the binary with its scripts and
+ * styles. The app holds no data, so it's served to anyone who can connect;
+ * everything under /api needs an owner.
+ */
 export function startAdminServer(deps: AdminDeps, port: number): AdminServer {
   const handle = adminHandler(deps);
-  const server = Bun.serve({ hostname: "127.0.0.1", port, fetch: (req, srv) => handle(req, srv) });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port,
+    development: false,
+    routes: { "/": app },
+    fetch: (req, srv) => handle(req, srv),
+  });
   return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 }
