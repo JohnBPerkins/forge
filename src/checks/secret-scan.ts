@@ -55,6 +55,16 @@ async function run(argv: string[], cwd: string): Promise<{ code: number; stdout:
   return { code, stdout, stderr };
 }
 
+/** Why the gitleaks binary can't be used, or null when it's the pinned version. */
+export async function gitleaksProblem(gitleaks = "gitleaks"): Promise<{ summary: string; detail?: string } | null> {
+  const version = await run([gitleaks, "version"], tmpdir());
+  if (version.code !== 0) return { summary: `gitleaks ${GITLEAKS_VERSION} is not installed`, detail: version.stderr.trim() };
+  if (version.stdout.trim().replace(/^v/, "") !== GITLEAKS_VERSION) {
+    return { summary: `gitleaks is ${version.stdout.trim()}, Forge needs ${GITLEAKS_VERSION}` };
+  }
+  return null;
+}
+
 export async function secretScan(repo: WorkspaceRepo, branch: string, gitleaks = "gitleaks"): Promise<CheckResult> {
   const fail = (summary: string, detail?: string): CheckResult => ({
     name: "secret-scan",
@@ -64,11 +74,8 @@ export async function secretScan(repo: WorkspaceRepo, branch: string, gitleaks =
     ...(detail !== undefined && { detail }),
   });
 
-  const version = await run([gitleaks, "version"], tmpdir());
-  if (version.code !== 0) return fail(`gitleaks ${GITLEAKS_VERSION} is not installed`, version.stderr.trim());
-  if (version.stdout.trim().replace(/^v/, "") !== GITLEAKS_VERSION) {
-    return fail(`gitleaks is ${version.stdout.trim()}, Forge needs ${GITLEAKS_VERSION}`);
-  }
+  const problem = await gitleaksProblem(gitleaks);
+  if (problem !== null) return fail(problem.summary, problem.detail);
 
   // A private folder for the config, report and (empty) ignore file, used as the cwd too.
   const dir = mkdtempSync(join(tmpdir(), "forge-gitleaks-"));
