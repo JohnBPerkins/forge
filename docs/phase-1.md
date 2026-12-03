@@ -137,6 +137,10 @@ Each task is one PR. "Done when" is the bar for ticking the box.
 - [ ] **14. systemd service**
   `forge install` writes and enables a systemd unit that runs `forge up` as a dedicated user; `forge uninstall` removes it. `forge status` shows running tickets and the last few events.
   *Done when:* install, status and uninstall work on validator, and the unit restarts Forge after a crash.
+  *Changed:*
+  - The unit uses `KillMode=mixed`, so a stop sends SIGTERM to Forge alone and its running sandboxes get the 30-minute drain. `TimeoutStopSec=31min`, and `Restart=on-failure` restarts it only after a crash.
+  - `install` refuses root as the run user and needs `forge init` done first. `--dry-run` prints the unit.
+  - Running and operating Forge on validator: `docs/validator.md`.
 
 - [ ] **15. First real ticket**
   Write the personal site's manifest, set the token and limits, add a small real ticket, run `forge up`.
