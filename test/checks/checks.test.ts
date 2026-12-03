@@ -73,6 +73,24 @@ describe("secret scan", () => {
     expect(r.detail).toContain("config/aws.ini:1 aws-access-token");
   });
 
+  test("a key added inside a merge commit fails the scan", async () => {
+    // An "evil merge": the merge commit itself adds the file, so no ordinary commit holds it.
+    const w = await makeWorkspace();
+    const repo = w.ws.repos[0]!;
+    await git(repo.workspace, ["checkout", "--quiet", "-b", "side"]);
+    await agentCommits(w.ws, "site", { "side.txt": "x" });
+    await git(repo.workspace, ["checkout", "--quiet", w.ws.branch]);
+    await agentCommits(w.ws, "site", { "main.txt": "y" });
+    await git(repo.workspace, ["merge", "--quiet", "--no-ff", "--no-commit", "side"]);
+    writeFileSync(join(repo.workspace, "aws.ini"), plantedAwsKey());
+    await git(repo.workspace, ["add", "aws.ini"]);
+    await git(repo.workspace, ["commit", "--quiet", "-m", "merge side"]);
+    await collectCommits(w.ws);
+    const r = await secretScan(repo, w.ws.branch);
+    expect(r.ok).toBe(false);
+    expect(r.detail).toContain("aws.ini:1 aws-access-token");
+  });
+
   test.each(["oat01", "ort01"])("a Claude subscription token (sk-ant-%s) fails the scan", async (kind) => {
     const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
     const pick = (n: number) => Array.from({ length: n }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
