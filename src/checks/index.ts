@@ -31,6 +31,8 @@ export async function runChecks(input: ChecksInput): Promise<ChecksOutcome> {
     recordEvent(input.db, { kind: "check", ticketId: input.ticketId, runId: input.ws.runId, data: { ...r } });
   };
   const changed = input.ws.repos.filter((r) => (input.commits.get(r.dir) ?? []).length > 0);
+  const onSandbox = (kind: string, name: string) =>
+    recordEvent(input.db, { kind, ticketId: input.ticketId, runId: input.ws.runId, data: { name } });
 
   for (const repo of changed) {
     const r = await ciGuard(repo, input.ws.branch);
@@ -42,6 +44,6 @@ export async function runChecks(input: ChecksInput): Promise<ChecksOutcome> {
     record(r);
     if (!r.ok) return { ok: false, results };
   }
-  const cmd = await commandChecks(input, record);
+  const cmd = await commandChecks({ onSandbox, ...input }, record);
   return { ok: cmd.every((r) => r.ok), results };
 }
