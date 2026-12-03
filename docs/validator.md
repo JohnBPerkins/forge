@@ -26,6 +26,8 @@ Add a project: copy `~/.forge/control/projects/example.yaml` to `<name>.yaml`, e
 
 ## Work tickets
 
+Until the app exists, tickets go in through these Phase 1 stopgap commands. They're removed once the app covers them (see AGENTS.md).
+
 ```bash
 forge ticket add <project> "<title>" --body-file ticket.md --accept "<command that must pass>"
 forge run-once          # one ticket, in the foreground
