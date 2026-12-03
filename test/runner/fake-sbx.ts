@@ -4,7 +4,8 @@
  * call in $FAKE_SBX_STATE/calls.jsonl and keeps sandboxes in sandboxes.json.
  * `exec` runs the command on the host in the -w folder with only the -e env.
  * Set FAKE_SBX_LOGGED_OUT=1 to make `ls` fail as if not signed in, and
- * FAKE_SBX_FAIL_POLICY=1 to make `policy` fail.
+ * FAKE_SBX_FAIL_POLICY=1 to make `policy` fail. `policy ls` prints
+ * $FAKE_SBX_POLICY_TABLE, or validator's deny-all table.
  */
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,6 +18,13 @@ const save = (s: Record<string, { mount: string }>) => writeFileSync(file, JSON.
 const args = process.argv.slice(2).filter((a) => a !== "--no-input");
 appendFileSync(join(state, "calls.jsonl"), `${JSON.stringify(args)}\n`);
 const [cmd, ...rest] = args;
+
+/** `sbx policy ls` on validator, 2026-12-03, after `sbx policy init deny-all`. */
+const DENY_ALL_TABLE = `
+  POLICY             SOURCE   APPLIES TO   SUMMARY
+  default-deny-all   local    all          network: deny when no rule decides
+  local-policy       local    all          filesystem read: 1 allow; filesystem write: 1 allow
+`;
 
 function fail(msg: string, code = 1): never {
   console.error(msg);
@@ -41,6 +49,7 @@ switch (cmd) {
   }
   case "policy":
     if (process.env.FAKE_SBX_FAIL_POLICY === "1") fail("policy: invalid host");
+    if (rest[0] === "ls") console.log(process.env.FAKE_SBX_POLICY_TABLE ?? DENY_ALL_TABLE);
     break;
   case "rm": {
     const name = rest.at(-1) as string;

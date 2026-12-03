@@ -33,6 +33,26 @@ interface Ran {
   stderr: string;
 }
 
+/**
+ * Forge allows each sandbox only its manifest's hosts, which works only if the
+ * machine's own policies (those that apply to "all") deny the network by
+ * default and allow nothing. Reads the `sbx policy ls` table; anything it can't
+ * recognise counts as a problem. Returns the problem, or null.
+ */
+export function defaultPolicyProblem(table: string): string | null {
+  const machineWide = table
+    .split("\n")
+    .map((l) => l.trim().split(/\s{2,}/))
+    .filter((cols) => cols[2] === "all");
+  const summary = (cols: string[]) => cols.slice(3).join(" ");
+  if (!machineWide.some((c) => /network:.*\bdeny when no rule decides/.test(summary(c)))) {
+    return "the machine's default network policy isn't deny-all";
+  }
+  const open = machineWide.find((c) => /network:[^;]*\ballow\b/.test(summary(c)));
+  if (open !== undefined) return `sbx policy "${open[0]}" allows network hosts for every sandbox`;
+  return null;
+}
+
 export class SbxRunner implements Runner {
   private readonly live = new Map<string, Set<ExecHandle>>();
 
@@ -72,6 +92,12 @@ export class SbxRunner implements Runner {
       throw new SbxError(
         `sbx can't list sandboxes (${ls.stderr.trim()}). As the user Forge runs as, run "sbx login" and "sbx policy init deny-all".`,
       );
+    }
+    const policy = await this.run(["policy", "ls"]);
+    if (policy.code !== 0) throw new SbxError(`sbx policy ls exited ${policy.code}: ${policy.stderr.trim()}`);
+    const problem = defaultPolicyProblem(policy.stdout);
+    if (problem !== null) {
+      throw new SbxError(`${problem}, so sandboxes could reach hosts their manifest doesn't allow. Run "sbx policy init deny-all" and remove machine-wide network allow rules.`);
     }
   }
 

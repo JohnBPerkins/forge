@@ -28,7 +28,7 @@ sbx rm --force forge-login && rm -rf ~/login                       # the login i
 | Create, one host folder, caps | `sbx --no-input create --name forge-run-<id> --cpus 2 --memory 4096m --no-progress <kit> <mount>` | docs |
 | Kit | `claude` for agent runs, `shell` for check sandboxes (no Claude Code and none of its Anthropic allow rules) | docs |
 | Where the mount appears | the same absolute path inside the sandbox; nothing else is mounted | docs |
-| Network allowlist | `sbx policy allow network --sandbox <name> host1,host2`, on top of the `deny-all` default | docs. **Not enforced in the first validator run** (2026-12-03): a sandbox allowed only `github.com` reached `example.com`. Under investigation. |
+| Network allowlist | `sbx policy allow network --sandbox <name> host1,host2`, on top of the `deny-all` default | docs, and validator 2026-12-03: allowed hosts answer normally; anything else gets **HTTP 403 from sbx's proxy**, not a failed connection. `preflight()` refuses to run unless the machine's own policies (`APPLIES TO all` in `sbx policy ls`) are deny-all and allow no hosts. |
 | Run a command | `sbx --no-input exec -w <abs dir> -e K=V … <name> -- argv…` | docs |
 | Exit code | the command's own; 125 if sbx couldn't run it | docs |
 | Separate stdout and stderr | yes | validator, 2026-12-03 |
@@ -65,7 +65,7 @@ Forge uses the Claude subscription: one `/login`, which sbx copies into every `c
   - The kit had Claude Code 2.1.334.
   - The toy ticket ran end to end on the subscription: one commit, a valid `result.json`, $0.09 by Claude Code's own report.
 - **To confirm:** how to pin the version. Probably a saved template (`sbx template save`) with a versioned tag.
-- **To confirm:** whether sbx's proxy also adds the Anthropic key in `shell` sandboxes (the check sandboxes) when their egress includes `api.anthropic.com`. If it does, code the agent wrote could spend on the key during checks, though it still can't read the key.
+- Check sandboxes (`shell` kit) get HTTP 403 from `api.anthropic.com` unless the manifest's egress allows it (validator, 2026-12-03). With the subscription, sbx adds no credential through its proxy (`SBX_CRED_ANTHROPIC_MODE=none`). The integration test logs whether a `shell` sandbox also gets the login file.
 
 ## Environment variables
 
