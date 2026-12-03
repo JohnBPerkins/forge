@@ -27,7 +27,7 @@ Out: the settings window, Usage screen and phone view (Phase 4). Ideas, epics an
   *Done when:* an approved epic queues its children in dependency order, and a sent-back epic returns to the planner with the owner's note.
 
 - [ ] **4. Agent API and MCP gateway**
-  Forge serves MCP to each sandbox over a socket it controls: `report` and `propose_ticket` first. Proposals inside the epic's scope and limits become tickets; anything else lands in "needs you". The same endpoint forwards calls to external MCP servers listed in the manifest, adding their credentials on Forge's side and exposing only the tools listed for that stage. Every call is logged.
+  The agent API gets its own listener, separate from the admin API (moved from Phase 2, task 1): reachable only from sandboxes, and neither API can call the other's routes. Forge serves MCP to each sandbox over it: `report` and `propose_ticket` first. Proposals inside the epic's scope and limits become tickets; anything else lands in "needs you". The same endpoint forwards calls to external MCP servers listed in the manifest, adding their credentials on Forge's side and exposing only the tools listed for that stage. Every call is logged.
   *Done when:* tests show proposals inside and outside scope handled correctly, depth and count limits enforced, and an unlisted MCP tool refused.
 
 - [ ] **5. Review stages**

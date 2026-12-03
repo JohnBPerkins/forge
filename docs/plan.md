@@ -195,9 +195,9 @@ Design rules: the system font (SF Pro on Apple devices), IBM Plex Mono only for 
 | Phase | What | Done when |
 | --- | --- | --- |
 | 1. Smallest useful slice | validator in local mode, one project, stopgap CLI, Docker Sandboxes, manifests, budgets, secret scan, Forge pushes and opens PRs | A real ticket ships as a reviewed PR |
-| 2. App foundation, policy and security | HTTP server and admin API, the app's main window, sandbox templates, model-key handling, egress rules, limits, GitHub rulesets and CODEOWNERS, benchmark set | Work is managed in the app, and an agent can't push to main or read a key |
+| 2. App foundation, policy and security | HTTP server and admin API, the app's main window, sandbox templates, egress rules, limits, GitHub rulesets and CODEOWNERS, benchmark set | Work is managed in the app, and an agent can't push to main or read the GitHub token |
 | 3. Loops and gates | Idea inbox, intake, epics, nightly sweeps, proposed tickets, declared paths, MCP, epic branches, retries, crash recovery | An idea ships as PRs with only two approvals (epic and PR) |
-| 4. Rest of the app, and the server | Settings window, phone view, GitHub App broker, Usage screen, tailnet-only access | The main project runs on Forge alongside the old pipeline |
+| 4. Rest of the app, and the server | Settings window, phone view, GitHub App broker, model-key relay, Usage screen, tailnet-only access | The main project runs on Forge alongside the old pipeline |
 | 5. Cutover | Move the main project over and turn off the old pipeline, tune limits from real costs, weekly learning pass | The old pipeline off with nothing missed for two weeks |
 
 ## Moving off the old pipeline

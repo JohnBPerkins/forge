@@ -15,7 +15,7 @@ Out: turning off the old pipeline (Phase 5).
 ## Tasks
 
 - [ ] **1. Settings window**
-  General (sandbox count, stop all agents), Keys (write-only: show the last four characters and replace in place), Access. Keys are stored in a file readable only by Forge's user, or the Keychain on a Mac.
+  General (sandbox count, stop all agents), Keys (write-only: show the last four characters and replace in place), Access. Keys are stored in a file readable only by Forge's user, or the Keychain on a Mac. Access asks the owner to sign in again before raising a limit or loosening a permission (moved from Phase 2, task 1).
   *Done when:* a key can be replaced but never read back through the API.
 
 - [ ] **2. Usage screen**
@@ -41,3 +41,7 @@ Out: turning off the old pipeline (Phase 5).
 - [ ] **7. App tests**
   Browser tests in CI for approve, send back, stop a run and replace a key, plus a macOS local-mode integration run nightly.
   *Done when:* both run in CI and a broken button fails the build.
+
+- [ ] **8. Model-key handling** (moved from Phase 2, task 5)
+  Needed before the main project runs on an API key. First check whether Docker Sandboxes' own secret handling (`sbx secret set anthropic`) keeps the key out of the sandbox while Claude Code streams normally. If it does, use it. If not, build a relay on the host: the sandbox gets `ANTHROPIC_BASE_URL` pointing at it, and the relay adds the key, passes streaming responses through untouched, counts tokens, and refuses requests once the run's spend cap is reached. Projects on the owner's subscription keep the Phase 1 arrangement, where the agent can read the subscription token (accepted 2026-12-03). Record the decision in `docs/sbx-notes.md`.
+  *Done when:* a security test proves an API key isn't in the sandbox's environment or files, Claude Code streams normally, and a run is cut off at its spend cap.
