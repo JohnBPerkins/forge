@@ -22,7 +22,7 @@ function github(over: Record<string, unknown> = {}) {
     "/repos/you/site": { default_branch: "main" },
     "/repos/you/site/rules/branches/main": [
       { type: "pull_request", ruleset_id: 7, parameters: { required_approving_review_count: 1, require_code_owner_review: true } },
-      { type: "required_status_checks", ruleset_id: 7 },
+      { type: "required_status_checks", ruleset_id: 7, parameters: { required_status_checks: [{ context: "test" }] } },
     ],
     "/repos/you/site/rulesets/7": { name: "main", current_user_can_bypass: "never" },
     "/repos/you/site/contents/.github/CODEOWNERS?ref=main": b64("# owners\n/auth/ @you\n"),
@@ -47,6 +47,14 @@ describe("GitHub repo check", () => {
     expect(r.problems[0]?.fix).toContain("Settings → Rules → Rulesets");
   });
 
+  test("fails when the status check rule names no checks", async () => {
+    const rules = [
+      { type: "pull_request", ruleset_id: 7, parameters: { required_approving_review_count: 1, require_code_owner_review: true } },
+      { type: "required_status_checks", ruleset_id: 7, parameters: { required_status_checks: [] } },
+    ];
+    expect(await whats(github({ "/repos/you/site/rules/branches/main": rules }))).toEqual(["main doesn't require status checks to pass"]);
+  });
+
   test("fails when Forge's token can bypass the ruleset", async () => {
     expect(await whats(github({ "/repos/you/site/rulesets/7": { name: "main", current_user_can_bypass: "always" } }))).toEqual([
       'Forge\'s token can bypass the ruleset "main" (always)',
@@ -63,7 +71,7 @@ describe("GitHub repo check", () => {
     const off = github({
       "/repos/you/site/rules/branches/main": [
         { type: "pull_request", ruleset_id: 7, parameters: { required_approving_review_count: 1 } },
-        { type: "required_status_checks", ruleset_id: 7 },
+        { type: "required_status_checks", ruleset_id: 7, parameters: { required_status_checks: [{ context: "test" }] } },
       ],
     });
     expect(await whats(off)).toEqual(["main doesn't require code owner review, so CODEOWNERS can't hold back always_needs_you changes"]);

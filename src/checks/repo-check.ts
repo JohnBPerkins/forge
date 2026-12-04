@@ -41,7 +41,7 @@ export const isGitHubRepo = (r: RepoSpec): boolean => URL.parse(r.url)?.host ===
 interface Rule {
   type?: string;
   ruleset_id?: number;
-  parameters?: { required_approving_review_count?: number; require_code_owner_review?: boolean };
+  parameters?: { required_approving_review_count?: number; require_code_owner_review?: boolean; required_status_checks?: { context?: string }[] };
 }
 
 function decode(json: unknown): string | null {
@@ -146,7 +146,8 @@ export async function checkRepo(
   if (pr === undefined || (pr.parameters?.required_approving_review_count ?? 0) < 1) {
     problems.push({ what: `${branch} doesn't require an approving review before merging`, fix: `${fixRuleset} with "Require a pull request before merging" and at least 1 approval.` });
   }
-  if (!list.some((r) => r.type === "required_status_checks")) {
+  // The rule alone proves nothing: with no checks named in it, a red PR still merges.
+  if (!list.some((r) => r.type === "required_status_checks" && (r.parameters?.required_status_checks ?? []).length > 0)) {
     problems.push({ what: `${branch} doesn't require status checks to pass`, fix: `${fixRuleset} with "Require status checks to pass", naming your CI job.` });
   }
   for (const id of new Set(list.map((r) => r.ruleset_id).filter((x): x is number => typeof x === "number"))) {
