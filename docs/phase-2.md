@@ -89,7 +89,7 @@ Out:
 
   The project's page in the app shows what's missing and how to fix it. Forge refuses to run a project whose check fails, unless the manifest says `github_check: warn`.
   *Done when:* it passes on the `forge` repo after fixes, and fails on a repo with no ruleset.
-  *Not ticked yet:* `forge` is private on GitHub Free, which has no rulesets, so the check can't pass there. Validator runs it with `github_check: warn`. Ticks once the repo is public or on Pro and the check passes.
+  *Status:* `forge` is now public, so it can have rulesets. A ruleset that requires an approval Forge's token can't bypass can't work with a personal token: Forge's PRs would come from the owner, who can't approve their own. So Forge can now sign in as a GitHub App (`token_source: github-app`), with an installation token per repo. This is the token part of Phase 4's task 4, moved here. `.github/CODEOWNERS` covers everything. Ticks once validator uses the App and the check passes on `forge`.
 
 - [x] **10. Path policy**
   Add `never_touch` paths to manifests. Commits touching them fail the checks. Commits touching `always_needs_you` paths still open a PR, marked as needing review and never eligible for auto-merge.
