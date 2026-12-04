@@ -135,6 +135,14 @@ describe("admin API: the main window", () => {
       ["second", 1],
       ["first", 2],
     ]);
+
+    // A paused project holds its queued tickets, and Stop all holds every one.
+    expect(after.items.find((i) => i.id === q2)?.held).toBeNull();
+    expect((await a.call("POST", "/api/projects/toy/pause", {})).status).toBe(200);
+    expect((await a.board()).items.find((i) => i.id === q2)?.held).toMatchObject({ scope: "project:toy" });
+    expect((await a.board()).items.find((i) => i.kind === "running")?.held).toBeNull();
+    expect((await a.call("POST", "/api/stop-all", {})).status).toBe(200);
+    expect((await a.board()).items.find((i) => i.id === q2)?.held).toMatchObject({ scope: "machine" });
   });
 
   test("a running item has its run's spend and the manifest's limits, and its log", async () => {
