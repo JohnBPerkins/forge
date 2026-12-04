@@ -74,4 +74,12 @@ journalctl -u forge -f                       # Forge's output
 sudo /usr/local/bin/forge uninstall          # stops (draining up to 30 min) and removes the unit
 ```
 
+To update to a published release (see `.github/workflows/release.yml`; publish the draft first):
+
+```bash
+sudo /usr/local/bin/forge update v0.1.0
+```
+
+It downloads the Linux binary and `SHA256SUMS` with the GitHub token, checks the checksum and the version, stops the service (draining up to 30 minutes), backs up `state.db` to `state.db.before-<tag>`, keeps the old binary as `/usr/local/bin/forge.<old version>`, installs the new one and starts the service. It prints the command that puts the old binary back.
+
 `forge install --dry-run` prints the unit without writing anything. The unit runs `forge up` as `forge`. A crash restarts it after 10 seconds, and crash recovery then stops leftover sandboxes and fails the tickets that were mid-run. A stop sends SIGTERM to Forge alone, which stops claiming work and waits up to 30 minutes for running tickets.
