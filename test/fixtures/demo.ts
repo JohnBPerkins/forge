@@ -1,0 +1,96 @@
+/**
+ * A local demo of the app on sample data, for looking at the main window
+ * without a validator: `bun test/fixtures/demo.ts [port]`. It adds the owner
+ * header that `tailscale serve` would, so it must never listen beyond
+ * 127.0.0.1 or run against a real Forge home.
+ */
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { init } from "../../src/commands/init";
+import { openState } from "../../src/core/db";
+import { recordEvent } from "../../src/core/events";
+import { paths } from "../../src/core/paths";
+import { recordPr } from "../../src/core/prs";
+import { RunLog } from "../../src/core/runlog";
+import { endRun, startRun } from "../../src/core/runs";
+import { addTicket, runNext, transition } from "../../src/core/tickets";
+import app from "../../src/app/index.html";
+import { adminHandler, OWNER_HEADER } from "../../src/server/admin";
+
+const OWNER = "owner@example.com";
+const home = join(realpathSync(mkdtempSync(join(tmpdir(), "forge-demo-"))), ".forge");
+await init({ out: () => {}, err: console.error }, { FORGE_HOME: home });
+const manifest = (name: string, repo: string, check: string) => `project: ${name}
+repos:
+  - name: you/${repo}
+    url: https://github.com/you/${repo}.git
+    check: ${check}
+agents:
+  implementer: claude-code/opus
+limits:
+  spend_per_run_usd: 4
+  minutes_per_run: 30
+concurrency:
+  max_agents: 2
+permissions:
+  push: "agent/*"
+egress: [api.anthropic.com, github.com, registry.npmjs.org]
+`;
+writeFileSync(join(paths(home).projects, "site.yaml"), manifest("site", "site", "bun test"));
+writeFileSync(join(paths(home).projects, "forge.yaml"), manifest("forge", "forge", "bun install && bun test && bun run typecheck"));
+
+const db = openState(home);
+const ago = (min: number) => new Date(Date.now() - min * 60_000);
+
+const failing = addTicket(db, { project: "forge", title: "Fix the flaky drain test", body: "The drain test waits a fixed 200 ms." }, ago(50)).id;
+transition(db, failing, "running", undefined, ago(45));
+const r1 = startRun(db, failing, "implement", ago(45));
+recordEvent(db, { kind: "result", ticketId: failing, runId: r1.id, data: { outcome: "success", summary: "Replaced the fixed wait with a fake clock, so the test no longer depends on CI speed.", notes: "I couldn't run the integration tests here." } }, ago(20));
+recordEvent(db, { kind: "check", ticketId: failing, runId: r1.id, data: { name: "ci-guard", repo: "forge", ok: true, summary: "no changes to .github/workflows/", ms: 40 } }, ago(20));
+recordEvent(db, { kind: "check", ticketId: failing, runId: r1.id, data: { name: "secret-scan", repo: "forge", ok: true, summary: "no secrets found", ms: 900 } }, ago(20));
+recordEvent(db, { kind: "check", ticketId: failing, runId: r1.id, data: { name: "check", repo: "forge", ok: false, summary: "failed (exit 1)", ms: 72_000, detail: "test/core/loop.test.ts:\n(fail) the loop > drains [5002.11ms]\n  ^ this test timed out after 5000ms.\n\n 397 pass\n 1 fail" } }, ago(19));
+endRun(db, r1, "failed", "check failed: check (forge): failed (exit 1)", ago(19));
+transition(db, failing, "needs_you", "check failed: check (forge): failed (exit 1)", ago(19));
+
+const shipped = addTicket(db, { project: "site", title: "Add an RSS feed" }, ago(90)).id;
+transition(db, shipped, "running", undefined, ago(80));
+const r2 = startRun(db, shipped, "implement", ago(80));
+recordEvent(db, { kind: "result", ticketId: shipped, runId: r2.id, data: { outcome: "success", summary: "Added /feed.xml, built from the posts loader, with a link in the page head.", notes: "" } }, ago(62));
+recordEvent(db, { kind: "check", ticketId: shipped, runId: r2.id, data: { name: "check", repo: "site", ok: true, summary: "passed", ms: 14_200 } }, ago(61));
+recordEvent(db, { kind: "check", ticketId: shipped, runId: r2.id, data: { name: "accept", ok: true, summary: "passed", ms: 3_100 } }, ago(61));
+recordPr(db, { ticketId: shipped, runId: r2.id, repo: "you/site", number: 31, url: "https://github.com/you/site/pull/31" });
+endRun(db, r2, "succeeded", null, ago(60));
+transition(db, shipped, "done", undefined, ago(60));
+
+const running = addTicket(db, { project: "forge", title: "Show each check on one line" }, ago(15)).id;
+transition(db, running, "running", undefined, ago(12));
+const r3 = startRun(db, running, "implement", ago(12));
+db.run("INSERT INTO spend (at, project, ticket_id, run_id, stage, model, api_cost_usd) VALUES (?, 'forge', ?, ?, 'implement', 'claude-opus-5-5', 1.38)", [ago(2).toISOString(), running, r3.id]);
+const log = new RunLog(db, r3.id);
+log.add("text", "I'll start by reading how checks report their results.", ago(11));
+log.add("tool", "Read", ago(11));
+log.add("tool", "Grep", ago(10));
+log.add("text", "The summary includes the whole command. I'll drop it and add the time.", ago(8));
+log.add("tool", "Edit", ago(6));
+log.add("tool", "Bash", ago(4));
+log.add("output", "398 pass, 0 fail", ago(3));
+
+const q = ["Remove the stopgap CLI commands", "Pin the sandbox templates", "Add per-project spend caps"].map((t, i) =>
+  addTicket(db, { project: i === 1 ? "site" : "forge", title: t, ...(i === 0 && { accept: "bun test test/cli.test.ts" }) }, ago(10 - i)).id,
+);
+runNext(db, q[2]!);
+
+const handle = adminHandler({ db, home, owners: [OWNER], sandboxes: 3 });
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: Number(process.argv[2] ?? 7499),
+  development: false,
+  routes: { "/": app },
+  fetch: (req, srv) => {
+    const h = new Headers(req.headers);
+    h.set(OWNER_HEADER, OWNER);
+    return handle(new Request(req, { headers: h }), srv);
+  },
+});
+console.log(`demo on http://127.0.0.1:${server.port} (home ${home})`);
