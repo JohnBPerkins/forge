@@ -11,6 +11,7 @@ import { openState, type Db } from "../core/db";
 import { acquireLock, LockError } from "../core/lock";
 import { DRAIN_MS, Loop, manifestMaxAgents, recover, type LoopDeps } from "../core/loop";
 import { forgeHome, type Env } from "../core/paths";
+import { CONTROL_POLL_MS, controlToken, controlUrl, syncControl } from "../core/control";
 import { PR_POLL_MS, refreshPrs } from "../core/prs";
 import { FetchGitHubClient } from "../git/github";
 import { readToken, TokenError } from "../git/push";
@@ -111,10 +112,24 @@ export async function up(
   const s = await start("up", io, env, make);
   if (typeof s === "number") return s;
   const { config } = s.deps;
+  // A control repo on GitHub: pull it now and then every minute; a bad commit is refused and the last good copy kept.
+  const url = controlUrl(config);
+  const pull = async () => {
+    if (url === null) return;
+    try {
+      const r = await syncControl(s.db, s.deps.home, url, controlToken(s.deps.home));
+      if (r.state === "updated") io.out(`forge up: control repo now at ${r.commit.slice(0, 12)}`);
+      if (r.state === "rejected") io.err(`forge up: control repo commit ${r.commit.slice(0, 12)} is invalid, keeping the last good copy: ${r.problems.join("; ")}`);
+    } catch (e) {
+      io.err(`forge up: can't pull the control repo: ${(e as Error).message}`);
+    }
+  };
+  await pull();
+  const pulling = url === null ? undefined : setInterval(() => void pull(), CONTROL_POLL_MS);
   const loop = new Loop(s.deps, { log: (l) => io.out(l) });
   let admin;
   try {
-    admin = startAdminServer({ db: s.db, home: s.deps.home, owners: config.owners, sandboxes: config.sandboxes, control: loop, github: s.deps.github }, config.admin_port);
+    admin = startAdminServer({ db: s.db, home: s.deps.home, owners: config.owners, sandboxes: config.sandboxes, control: loop, github: s.deps.github, control_source: config.control }, config.admin_port);
   } catch (e) {
     s.db.close();
     s.release();
@@ -143,6 +158,7 @@ export async function up(
     return 0;
   } finally {
     clearInterval(prs);
+    clearInterval(pulling);
     await admin.stop();
     s.db.close();
     s.release();

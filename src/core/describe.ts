@@ -61,6 +61,10 @@ export function describe(e: ForgeEvent): string[] {
       const results = (d.results as { repo: string; ok: boolean; problems: { what: string }[] }[]) ?? [];
       return results.map((r) => (r.ok ? `${r.repo}: set up as Forge needs` : `${r.repo}: ${r.problems.map((p) => p.what).join("; ")}`));
     }
+    case "control.updated":
+      return [`control repo moved to ${s(d.to).slice(0, 12)}`];
+    case "control.rejected":
+      return [`control repo commit ${s(d.commit).slice(0, 12)} refused, keeping the last good copy:`, ...((d.problems as string[]) ?? []).map((p) => `      ${p}`)];
     case "pause":
       return [`${s(d.scope)} paused: ${s(d.reason)}`];
     case "resume":

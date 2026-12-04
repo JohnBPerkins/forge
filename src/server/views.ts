@@ -42,7 +42,7 @@ export interface Item extends Ticket {
 }
 
 export interface Board {
-  machine: { name: string; sandboxes: number; running: number; paused: Pause | null };
+  machine: { name: string; sandboxes: number; running: number; paused: Pause | null; control: string };
   projects: { name: string; needs_you: number; problem: string | null; paused: Pause | null }[];
   items: Item[];
 }
@@ -110,7 +110,7 @@ function toItem(db: Db, t: Ticket, prs: PrRow[], manifest: (p: string) => Manife
   return { ...t, kind, prs, run: kind === "running" ? runInfo(db, t, manifest(t.project)) : null, position };
 }
 
-export function board(db: Db, home: string, sandboxes: number): Board {
+export function board(db: Db, home: string, sandboxes: number, control = "local"): Board {
   const manifest = manifests(home);
   const prsByTicket = new Map<number, PrRow[]>();
   for (const pr of allPrs(db)) prsByTicket.set(pr.ticket_id, [...(prsByTicket.get(pr.ticket_id) ?? []), pr]);
@@ -125,7 +125,7 @@ export function board(db: Db, home: string, sandboxes: number): Board {
   for (const i of items) if (i.kind === "needs_you" || i.kind === "pr") needs.set(i.project, (needs.get(i.project) ?? 0) + 1);
   const paused = new Map(pauses(db).map((p) => [p.scope, p]));
   return {
-    machine: { name: hostname(), sandboxes, running: items.filter((i) => i.kind === "running").length, paused: paused.get(MACHINE) ?? null },
+    machine: { name: hostname(), sandboxes, running: items.filter((i) => i.kind === "running").length, paused: paused.get(MACHINE) ?? null, control },
     projects: listProjects(home).map((p) => ({
       name: p.name,
       needs_you: needs.get(p.name) ?? 0,

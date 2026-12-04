@@ -222,7 +222,7 @@ function App() {
         </section>
         <section class="detail" aria-label="Detail">
           {current === "rules" && projectName !== null ? (
-            <Rules key={projectName} name={projectName} reload={load} />
+            <Rules key={projectName} name={projectName} reload={load} control={b?.machine.control ?? "local"} />
           ) : selected !== null ? (
             <Detail key={selected.id} item={selected} tick={tick} reload={load} />
           ) : (
@@ -787,7 +787,7 @@ function GitHubSetup({ name, enforce }: { name: string; enforce: boolean }) {
   );
 }
 
-function Rules({ name, reload }: { name: string; reload: () => void }) {
+function Rules({ name, reload, control }: { name: string; reload: () => void; control: string }) {
   const [p, setProject] = useState<ProjectDetail | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [review, setReview] = useState<{ diff: DiffLine[]; problems: string[] } | null>(null);
@@ -843,6 +843,24 @@ function Rules({ name, reload }: { name: string; reload: () => void }) {
           </button>
         )}
       </>
+    ) : control !== "local" ? (
+      // Forge only pushes agent/* branches (AGENTS.md rule 3), so in GitHub mode the owner commits the change.
+      <>
+        <button type="button" class="btn primary" disabled={review.problems.length > 0} onClick={() => act(() => navigator.clipboard.writeText(editing))}>
+          Copy new file
+        </button>
+        <a
+          class="btn"
+          target="_blank"
+          rel="noreferrer"
+          href={`https://github.com/${control.slice("github:".length)}/${p.exists ? "edit" : "new"}/HEAD/${p.exists ? p.file : `?filename=${encodeURIComponent(p.file)}`}`}
+        >
+          Open on GitHub
+        </a>
+        <button type="button" class="btn" onClick={() => setReview(null)}>
+          Keep editing
+        </button>
+      </>
     ) : (
       <>
         <button
@@ -884,7 +902,11 @@ function Rules({ name, reload }: { name: string; reload: () => void }) {
         {editing !== null && review === null && (
           <div class="stack wide">
             <textarea class="yaml" aria-label={`control/${p.file}`} spellcheck={false} value={editing} onInput={(e) => setEditing((e.target as HTMLTextAreaElement).value)} />
-            <span class="group-foot">Forge checks the file before it's saved. Changes apply to runs that start afterwards.</span>
+            <span class="group-foot">
+              {control === "local"
+                ? "Forge checks the file before it's saved. Changes apply to runs that start afterwards."
+                : `Rules come from ${control.slice("github:".length)}. Review the change here, then commit it there; Forge picks it up within a minute, after checking it.`}
+            </span>
           </div>
         )}
         {review !== null && (

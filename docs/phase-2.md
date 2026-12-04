@@ -45,9 +45,10 @@ Out:
   Then remove Phase 1's stopgap commands `ticket`, `run-once`, `log` and `status`, and update `docs/validator.md`.
   *Done when:* every Phase 2 action in the main window mockup works against a real Forge instance on validator.
 
-- [ ] **4. Control repo on GitHub**
+- [x] **4. Control repo on GitHub**
   Support `control: github:<owner>/forge-control`. Forge pulls with a read-only token, validates every manifest and prompt before using them, and keeps the last good copy if a new commit is invalid. Changes apply to new runs only.
   *Done when:* tests show a valid change picked up, an invalid one rejected with the reason logged, and running tickets unaffected.
+  *Changed:* `forge up` pulls the repo into `./control` at start and every minute, with `secrets/control-token` if it exists (Contents: read on the control repo), else the GitHub token. The last good commit is kept as `refs/forge/good`. Task 3 said an app edit becomes "a PR to the control repo"; that would mean Forge pushing a non-`agent/*` branch, against AGENTS.md rule 3. So in GitHub mode the app shows the change and its diff, with Copy new file and Open on GitHub, and the owner commits it.
 
 - [ ] **5. Model-key handling**: moved to Phase 4, task 8.
   Phase 1 runs Claude Code on the owner's subscription. sbx copies its login into every agent sandbox, where the agent can read it, and the owner accepted that on 2026-12-03 (see `docs/sbx-notes.md`). The relay is needed once a project runs on an API key, which the main project does in Phase 4.

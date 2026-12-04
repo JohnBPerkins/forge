@@ -22,8 +22,11 @@ export async function init(io: Io, env: Env): Promise<number> {
   report(newConfig, p.config);
 
   let runsDir: string;
+  let local = true;
   try {
-    runsDir = loadConfig(p.home).runs_dir;
+    const config = loadConfig(p.home);
+    runsDir = config.runs_dir;
+    local = config.control === "local";
   } catch (e) {
     if (e instanceof ConfigError) {
       io.err(`forge init: invalid config\n${e.message}`);
@@ -33,6 +36,8 @@ export async function init(io: Io, env: Env): Promise<number> {
   }
   report(ensureDir(runsDir), runsDir);
 
+  // A control repo on GitHub is cloned into ./control by forge up.
+  if (!local) return 0;
   const newControl = !existsSync(join(p.control, ".git"));
   if (newControl) {
     mkdirSync(p.projects, { recursive: true, mode: 0o700 });
