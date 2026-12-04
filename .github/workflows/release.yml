@@ -1,0 +1,40 @@
+name: release
+
+# Pushing a version tag (v0.1.0) builds Forge's binaries and opens a draft
+# release with them and their checksums. The tag must match package.json's
+# version. Publishing the draft is done by hand.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to create the draft release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - name: Install gitleaks (pinned; must match GITLEAKS_VERSION in src/checks/secret-scan.ts)
+        run: |
+          curl -sSfL -o /tmp/gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tgz" | sha256sum -c -
+          sudo tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks
+      - run: bun test
+      - run: bun run release --check-tag "$GITHUB_REF_NAME"
+      - name: Check the checksums and the Linux binary
+        working-directory: dist/release
+        run: |
+          sha256sum -c SHA256SUMS
+          ./forge-linux-x64 version
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --draft --title "Forge $GITHUB_REF_NAME" --generate-notes dist/release/*
