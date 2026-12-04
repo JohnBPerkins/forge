@@ -108,7 +108,7 @@ Out:
   Pushing a version tag builds the Linux and macOS binaries and the sandbox templates, with checksums, as a draft release.
   *Done when:* a tag produces the binaries, the templates and their checksums.
 
-- [ ] **14. Deploy to validator**
+- [x] **14. Deploy to validator**
   `forge update <tag>` installs a release from task 13 on the server, in this order:
   1. check its checksum;
   2. drain running work, up to 30 minutes, as on any stop;
@@ -118,6 +118,7 @@ Out:
 
   Until this exists, updating validator means rebuilding and reinstalling by hand. Phase 4 adds staging, the `stable` tag, the health check and automatic rollback on top.
   *Done when:* a tagged release installs on validator with one command, and the old binary is kept so it can be put back by hand.
+  *Changed:* releases come from `package.json`'s `repository` and must be published, since GitHub doesn't find a draft by its tag. Validator's first 0.1.0 had to be installed by hand, because the Phase 1 binary has no `update`. `sudo forge update v0.1.0` then ran on validator: checksum, backup and swap, with the old binary kept as `/usr/local/bin/forge.0.1.0`. The service wasn't installed yet, so the drain and restart are covered by `test/commands/update.test.ts` only.
 
 ## What Phase 1 changed
 
