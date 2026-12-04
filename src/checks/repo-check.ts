@@ -16,6 +16,7 @@
  * experiments) have nothing to check.
  */
 import type { Manifest, RepoSpec } from "../core/manifest";
+import { TokenError } from "../git/credentials";
 import type { GitHubClient } from "../git/github";
 
 export interface RepoProblem {
@@ -116,7 +117,14 @@ export async function checkRepo(
   const problems: RepoProblem[] = [];
   const done = () => ({ repo: repo.name, ok: problems.length === 0, problems });
 
-  const info = await github.getJson(`/repos/${repo.name}`);
+  let info: { status: number; json: unknown };
+  try {
+    info = await github.getJson(`/repos/${repo.name}`);
+  } catch (e) {
+    if (!(e instanceof TokenError)) throw e;
+    problems.push({ what: `Forge has no token for ${repo.name}: ${e.message}`, fix: "Install Forge's GitHub App on this repo, or check secrets/ on the server." });
+    return done();
+  }
   const branch = (info.json as { default_branch?: unknown } | null)?.default_branch;
   if (info.status !== 200 || typeof branch !== "string") {
     problems.push({ what: `Forge's token can't read ${repo.name} (HTTP ${info.status})`, fix: "Give the token access to this repo." });
@@ -144,8 +152,11 @@ export async function checkRepo(
   for (const id of new Set(list.map((r) => r.ruleset_id).filter((x): x is number => typeof x === "number"))) {
     const rs = await github.getJson(`/repos/${repo.name}/rulesets/${id}`);
     const j = rs.json as { name?: unknown; current_user_can_bypass?: unknown } | null;
-    if (rs.status === 200 && j?.current_user_can_bypass !== undefined && j.current_user_can_bypass !== "never") {
-      problems.push({ what: `Forge's token can bypass the ruleset "${String(j.name)}" (${String(j.current_user_can_bypass)})`, fix: "Remove the token's owner or app from the ruleset's bypass list." });
+    if (rs.status !== 200 || typeof j?.current_user_can_bypass !== "string") {
+      // Unknown counts as a failure: a token that can't read the ruleset might be able to bypass it.
+      problems.push({ what: `Forge can't tell whether its token can bypass ruleset ${id} (HTTP ${rs.status})`, fix: "Check that Forge's token or GitHub App can read the repo." });
+    } else if (j.current_user_can_bypass !== "never") {
+      problems.push({ what: `Forge's token can bypass the ruleset "${String(j.name)}" (${j.current_user_can_bypass})`, fix: "Remove the token's owner or app from the ruleset's bypass list." });
     }
   }
 

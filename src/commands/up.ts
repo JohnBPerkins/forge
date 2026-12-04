@@ -14,7 +14,7 @@ import { forgeHome, type Env } from "../core/paths";
 import { CONTROL_POLL_MS, controlToken, controlUrl, syncControl } from "../core/control";
 import { PR_POLL_MS, refreshPrs } from "../core/prs";
 import { FetchGitHubClient } from "../git/github";
-import { readToken, TokenError } from "../git/push";
+import { loadCredentials, TokenError, tokenForUrl } from "../git/credentials";
 import { SbxError, SbxRunner } from "../runner/sbx";
 import { startAdminServer } from "../server/admin";
 
@@ -23,7 +23,7 @@ export type MakeDeps = (home: string, config: Config, db: Db) => Promise<LoopDep
 
 /** The real thing: Docker Sandboxes, Claude Code, GitHub. Fails before any work if the machine isn't ready. */
 export const realDeps: MakeDeps = async (home, config, db) => {
-  const token = readToken(home);
+  const credentials = loadCredentials(home, config);
   const runner = new SbxRunner([home]);
   await runner.preflight();
   const gitleaks = await gitleaksProblem();
@@ -34,8 +34,8 @@ export const realDeps: MakeDeps = async (home, config, db) => {
     config,
     runner,
     agent: new ClaudeCodeAdapter(),
-    github: new FetchGitHubClient(token),
-    token,
+    github: new FetchGitHubClient(credentials),
+    credentials,
     maxAgents: manifestMaxAgents(home),
   };
 };
@@ -117,7 +117,7 @@ export async function up(
   const pull = async () => {
     if (url === null) return;
     try {
-      const r = await syncControl(s.db, s.deps.home, url, controlToken(s.deps.home));
+      const r = await syncControl(s.db, s.deps.home, url, controlToken(s.deps.home) ?? (await tokenForUrl(s.deps.credentials, url)));
       if (r.state === "updated") io.out(`forge up: control repo now at ${r.commit.slice(0, 12)}`);
       if (r.state === "rejected") io.err(`forge up: control repo commit ${r.commit.slice(0, 12)} is invalid, keeping the last good copy: ${r.problems.join("; ")}`);
     } catch (e) {

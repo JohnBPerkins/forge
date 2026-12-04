@@ -62,7 +62,7 @@ describe.skipIf(!ON)("Claude Code in Docker Sandboxes", () => {
     const github = new FakeGitHubClient();
 
     const outcome = await runTicket(
-      { db: forge.db, home: forge.home, config: forge.config, runner, agent: new ClaudeCodeAdapter(), github, token: undefined },
+      { db: forge.db, home: forge.home, config: forge.config, runner, agent: new ClaudeCodeAdapter(), github },
       forge.ticketId,
     );
 

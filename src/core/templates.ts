@@ -2,7 +2,8 @@
 
 export const CONFIG_YAML = `# Forge per-machine settings.
 control: local        # manifests live in ./control (a local git repo); or github:<owner>/forge-control to pull them from GitHub
-token_source: file    # GitHub token in ./secrets/github-token (mode 600)
+token_source: file    # GitHub token in ./secrets/github-token (mode 600); or github-app, see docs/validator.md
+# github_app_id: 123456      # with token_source: github-app; its key goes in ./secrets/github-app.pem (mode 600)
 sandboxes: 3          # sandboxes this machine may run at once
 # runs_dir: ~/.forge-runs   # run working copies; must be outside this folder
 admin_port: 7420      # the app and admin API, on 127.0.0.1 only; publish it with tailscale serve

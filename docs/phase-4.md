@@ -29,6 +29,7 @@ Out: turning off the old pipeline (Phase 5).
 - [ ] **4. GitHub App broker**
   Create the Forge GitHub App. Its private key lives only on the server. Each push and PR uses an installation token scoped to that project's repos, minted when needed. Forge can create a new repo from a template with branch protection on, for projects that come from ideas.
   *Done when:* the personal token is removed from the server and everything still works, including creating a test repo.
+  *Moved:* installation tokens per repo came early, in Phase 2 task 9 (`token_source: github-app`). Left here: creating repos from a template, and making the App the only option on the server.
 
 - [ ] **5. Server hardening**
   Run as a dedicated user with systemd's sandboxing options, back up `state.db` daily (keep the last 14), and give each sandbox CPU and memory caps that leave room for the other services on validator.

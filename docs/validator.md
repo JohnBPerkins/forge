@@ -22,6 +22,43 @@ nano ~/.forge/secrets/github-token           # paste the token: one line, nothin
 
 The token is a fine-grained GitHub token limited to the repos Forge works on, with **Contents: read and write** and **Pull requests: read and write**. Only the Forge process reads it; it never enters a sandbox.
 
+### Or: a GitHub App (needed for the repo check to pass)
+
+With a personal token, Forge's pull requests come from you, and GitHub never lets you approve your own. A ruleset that requires an approval Forge can't bypass then blocks every PR. A GitHub App fixes that: Forge's PRs come from the App, and you approve them.
+
+1. On GitHub: Settings → Developer settings → GitHub Apps → **New GitHub App**.
+   - Name: anything, e.g. `forge-<you>`. Homepage URL: your repo's URL.
+   - Webhook: untick **Active**.
+   - Repository permissions: **Contents: Read and write**, **Pull requests: Read and write**. Metadata stays read-only. Leave **Workflows** at No access: GitHub then refuses any push that changes `.github/workflows/`, on top of Forge's own check.
+   - Where can it be installed: **Only on this account**.
+2. On the App's page, note the **App ID**, then **Generate a private key** (a `.pem` file downloads).
+3. **Install App** → your account → **Only select repositories**: each repo Forge works on, and the control repo if you have one.
+4. On validator, as `forge`:
+
+   ```bash
+   install -m 600 /dev/null ~/.forge/secrets/github-app.pem
+   nano ~/.forge/secrets/github-app.pem       # paste the whole .pem file
+   ```
+
+   and in `~/.forge/config.yaml`:
+
+   ```yaml
+   token_source: github-app
+   github_app_id: 123456                      # the App ID from step 2
+   ```
+
+5. Restart Forge (`sudo systemctl restart forge`). Each clone, push, PR and repo check now uses a token for that one repo, minted when needed and good for an hour. Then delete the `.pem` from your Mac, remove `~/.forge/secrets/github-token`, and revoke that token on GitHub. A control repo with its own `control-token` keeps using it; without one, Forge pulls the control repo with the App.
+
+### The ruleset
+
+For each repo, in Settings → Rules → Rulesets → **New branch ruleset**:
+
+- Enforcement: **Active**. Target: **the default branch**.
+- Bypass list: **Repository admin**, set to **For pull requests only**, so you can merge your own PRs. Never add the Forge App.
+- Rules: **Restrict deletions**, **Block force pushes**, **Require a pull request before merging** with 1 approval and **Require review from Code Owners**, and **Require status checks to pass** with the repo's CI jobs (for Forge itself: `test` and `security-sandboxes`).
+
+CODEOWNERS must cover the manifest's `always_needs_you` paths. `* @you` in `.github/CODEOWNERS` covers everything.
+
 To keep the rules in a GitHub repo instead of `~/.forge/control`, set `control: github:<you>/forge-control` in config.yaml, move `~/.forge/control` aside (or push it to that repo first), and put a token with Contents: read on that repo in `~/.forge/secrets/control-token` (mode 600). `forge up` clones it into `~/.forge/control` and pulls every minute. A commit with an invalid manifest or prompt is refused, the reason shows in the app's history, and the last good copy stays in use. The app shows rule edits as a diff to commit on GitHub.
 
 Before every run Forge checks each github.com repo with its token: a ruleset on the default branch requiring a review and status checks, which the token can't bypass; CODEOWNERS covering `always_needs_you`; no `pull_request_target` workflows; no secrets in workflows that agent branches trigger. A project's page in the app shows what's missing and how to fix it. Until it passes, Forge won't run that project, unless its manifest says `github_check: warn`. Private repos on GitHub Free have no rulesets, so they need `warn`, a public repo, or a paid plan.
@@ -79,9 +116,9 @@ sudo /usr/local/bin/forge uninstall          # stops (draining up to 30 min) and
 To update to a published release (see `.github/workflows/release.yml`; publish the draft first):
 
 ```bash
-sudo /usr/local/bin/forge update v0.1.0
+sudo /usr/local/bin/forge update v0.1.1
 ```
 
-It downloads the Linux binary and `SHA256SUMS` with the GitHub token, checks the checksum and the version, stops the service (draining up to 30 minutes), backs up `state.db` to `state.db.before-<tag>`, keeps the old binary as `/usr/local/bin/forge.<old version>`, installs the new one and starts the service. It prints the command that puts the old binary back.
+It downloads the Linux binary and `SHA256SUMS` (with `secrets/github-token` if there is one; public releases don't need it), checks the checksum and the version, stops the service (draining up to 30 minutes), backs up `state.db` to `state.db.before-<tag>`, keeps the old binary as `/usr/local/bin/forge.<old version>`, installs the new one and starts the service. It prints the command that puts the old binary back.
 
 `forge install --dry-run` prints the unit without writing anything. The unit runs `forge up` as `forge`. A crash restarts it after 10 seconds, and crash recovery then stops leftover sandboxes and fails the tickets that were mid-run. A stop sends SIGTERM to Forge alone, which stops claiming work and waits up to 30 minutes for running tickets.

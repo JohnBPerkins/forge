@@ -108,7 +108,7 @@ describe("control repo on GitHub", () => {
       result: { version: 1, outcome: "success", summary: "Added hello.txt.", proposed_tickets: [] },
     });
     const runner = new FakeRunner([s.home]);
-    const run = runTicket({ db: s.db, home: s.home, config: loadConfig(s.home), runner, agent, github: new FakeGitHubClient(), token: undefined }, t.id);
+    const run = runTicket({ db: s.db, home: s.home, config: loadConfig(s.home), runner, agent, github: new FakeGitHubClient() }, t.id);
     while (runner.started.length === 0) await Bun.sleep(20);
 
     // Mid-run, the check becomes one that would fail.

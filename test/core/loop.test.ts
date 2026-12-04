@@ -48,7 +48,6 @@ async function setup(limits: { sandboxes: number; toy: number; other: number }) 
     runner,
     agent: gatedAgent(gate),
     github,
-    token: undefined,
     maxAgents: (p) => (p === "toy" ? limits.toy : limits.other),
   };
   const add = (project: string, title: string) => addTicket(forge.db, { project, title, accept: 'test "$(cat site/hello.txt)" = hello' }).id;

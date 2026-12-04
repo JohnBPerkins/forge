@@ -151,7 +151,7 @@ describe("spend and time limits in a run", () => {
     const forge = await makeToyForge(opts);
     const runner = new FakeRunner([forge.home]);
     const outcome = await runTicket(
-      { db: forge.db, home: forge.home, config: forge.config, runner, agent, github: new FakeGitHubClient(), token: undefined },
+      { db: forge.db, home: forge.home, config: forge.config, runner, agent, github: new FakeGitHubClient() },
       forge.ticketId,
     );
     return { forge, runner, outcome };
