@@ -3,8 +3,15 @@
 set -u
 W="$RUNNER_TEMP/ws"; mkdir -p "$W"
 hr() { echo; echo "=================== $* ==================="; }
-hr "local registry and images"
-docker run -d --name reg -p 127.0.0.1:5000:5000 registry:2 > /dev/null && echo "registry up"
+hr "a CA-signed cert for 127.0.0.1, trusted by the machine, before sbx starts"
+C="$RUNNER_TEMP/tls"; mkdir -p "$C"
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$C/key.pem" -out "$C/cert.pem" -days 2 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" 2>/dev/null
+sudo cp "$C/cert.pem" /usr/local/share/ca-certificates/forge-test.crt && sudo update-ca-certificates 2>&1 | tail -1
+sudo mkdir -p /etc/docker/certs.d/127.0.0.1:5000 && sudo cp "$C/cert.pem" /etc/docker/certs.d/127.0.0.1:5000/ca.crt
+echo "$DOCKER_TOKEN" | sbx login --username "$DOCKER_USER" --password-stdin > /dev/null && sbx policy init deny-all > /dev/null && echo "sbx signed in"
+hr "local TLS registry and images"
+docker run -d --name reg -p 127.0.0.1:5000:5000 -v "$C:/certs" -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/cert.pem -e REGISTRY_HTTP_TLS_KEY=/certs/key.pem registry:2 > /dev/null && sleep 2 && echo "registry up"
+curl -s https://127.0.0.1:5000/v2/ -o /dev/null -w "https check: %{http_code}\n"
 for t in agent check; do
   docker buildx build -q --load -f exp/$t.dockerfile -t 127.0.0.1:5000/forge-$t:exp exp > /dev/null && echo "built $t"
   docker push -q 127.0.0.1:5000/forge-$t:exp
@@ -12,7 +19,7 @@ done
 AGENT=127.0.0.1:5000/forge-agent@$(docker buildx imagetools inspect 127.0.0.1:5000/forge-agent:exp --format '{{json .Manifest}}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["digest"])')
 CHECK=127.0.0.1:5000/forge-check@$(docker buildx imagetools inspect 127.0.0.1:5000/forge-check:exp --format '{{json .Manifest}}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["digest"])')
 echo "AGENT=$AGENT"; echo "CHECK=$CHECK"
-curl -s http://127.0.0.1:5000/v2/_catalog; echo
+curl -s https://127.0.0.1:5000/v2/_catalog; echo
 hr "block Docker Hub"
 echo "0.0.0.0 registry-1.docker.io auth.docker.io index.docker.io registry.hub.docker.com production.cloudflare.docker.com docker.io hub.docker.com dhi.io" | sudo tee -a /etc/hosts > /dev/null
 curl -sS -m 5 https://registry-1.docker.io/v2/ -o /dev/null && echo "STILL REACHABLE" || echo "docker hub blocked"
@@ -26,11 +33,11 @@ try() { # name, then create args
   echo "exec exit $?"
   sbx rm --force "$n" > /dev/null
 }
-try before-allow "$AGENT" "$W"
 hr "allow the local registry as a kit source"
 sbx settings set kit.allowedSources '["docker.io/","dhi.io/","127.0.0.1:5000/"]'
 try l-agent "$AGENT" "$W"
 try l-check "$CHECK" "$W"
 try l-agent2 "$AGENT" "$W"
+try l-agent-t --pull never -t "$AGENT" "$AGENT" "$W"
 hr "registry log (what sbx asked for)"
 docker logs reg 2>&1 | grep -oE '"(GET|HEAD) [^"]*"' | sort | uniq -c | head -20

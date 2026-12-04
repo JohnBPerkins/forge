@@ -16,13 +16,6 @@ jobs:
           sudo chmod 666 /dev/kvm
           curl -fsSL https://get.docker.com | sudo REPO_ONLY=1 sh
           sudo apt-get install -y "docker-sbx=0.55.0-*"
-      - name: Sign in
-        env:
-          DOCKER_USER: ${{ vars.SBX_DOCKER_USER }}
-          DOCKER_TOKEN: ${{ secrets.SBX_DOCKER_TOKEN }}
-        run: |
-          echo "$DOCKER_TOKEN" | sbx login --username "$DOCKER_USER" --password-stdin
-          sbx policy init deny-all
       - run: bash exp/run.sh
         env:
           DOCKER_USER: ${{ vars.SBX_DOCKER_USER }}
