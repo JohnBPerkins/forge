@@ -27,7 +27,7 @@ concurrency:
   max_agents: 1
 permissions:
   push: "agent/*"
-egress: [api.anthropic.com, github.com, registry.npmjs.org]
+egress: [github.com, registry.npmjs.org]   # the project's own hosts; Forge adds the model API for agents
 # never_touch: [secrets/, "**/*.pem"]   # commits touching these fail the checks
 # always_needs_you: [auth/]             # PRs touching these always wait for your review
 `;

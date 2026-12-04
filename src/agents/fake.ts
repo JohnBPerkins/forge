@@ -18,13 +18,18 @@ export interface FakeAgentScript {
   usage?: Array<{ model: string } & Partial<TokenUsage>>;
   /** Rate-limit readings reported before the script runs. */
   limits?: RateLimitReading[];
+  /** Hosts the fake tool asks for, as a real tool asks for its model API. */
+  hosts?: string[];
 }
 
 export class FakeAgent implements AgentAdapter {
   readonly sandboxKind = "plain" as const;
+  readonly hosts: readonly string[];
   readonly runs: AgentRunInput[] = [];
 
-  constructor(private readonly s: FakeAgentScript = {}) {}
+  constructor(private readonly s: FakeAgentScript = {}) {
+    this.hosts = s.hosts ?? [];
+  }
 
   async run(input: AgentRunInput): Promise<AgentRun> {
     this.runs.push(input);

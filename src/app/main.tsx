@@ -899,7 +899,7 @@ function Rules({ name, reload }: { name: string; reload: () => void }) {
                 ["Change CI workflows", "Never"],
                 ["Reach", m.egress.length > 0 ? m.egress.join(", ") : "Nothing"],
               ]}
-              foot="Enforced by the sandbox's network policy and Forge's checks."
+              foot="Enforced by the sandbox's network policy and Forge's checks. Agents also reach the model API, which Forge adds itself; check sandboxes never do."
             />
           </div>
         )}
