@@ -69,6 +69,8 @@ export interface ToyOptions {
   project?: string;
   egress?: string[];
   model?: string;
+  /** More lines under `limits:`, e.g. "  spend_per_day_usd: 5\n". */
+  limitsExtra?: string;
   /** More manifest lines, appended as written. */
   manifestExtra?: string;
 }
@@ -94,7 +96,7 @@ agents:
 limits:
   spend_per_run_usd: 1
   minutes_per_run: ${opts.minutes ?? 1}
-concurrency:
+${opts.limitsExtra ?? ""}concurrency:
   max_agents: 1
 permissions:
   push: "agent/*"

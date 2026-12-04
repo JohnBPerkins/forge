@@ -51,7 +51,7 @@ describe("parseManifest", () => {
       { name: "you/site", url: "https://github.com/you/site.git", check: "bun test", dir: "site" },
     ]);
     expect(m.agents.implementer).toEqual({ tool: "claude-code", model: "sonnet" });
-    expect(m.limits).toEqual({ spend_per_run_usd: 4, minutes_per_run: 30 });
+    expect(m.limits).toEqual({ spend_per_run_usd: 4, minutes_per_run: 30, spend_per_day_usd: null, spend_per_month_usd: null });
     expect(m.concurrency.max_agents).toBe(1);
     expect(m.permissions.push).toBe("agent/*");
     expect(m.egress).toEqual(["api.anthropic.com", "github.com"]);

@@ -5,6 +5,7 @@
  * start it cleans up after a Forge that crashed.
  */
 import type { Runner } from "../runner/runner";
+import { headroom, MACHINE, pauseAtCap, pauseOf, projectScope, type Headroom } from "./caps";
 import type { Config } from "./config";
 import type { Db } from "./db";
 import { recordEvent } from "./events";
@@ -19,10 +20,18 @@ export const CRASH_REASON = "Forge stopped while this ticket was running (crash 
 
 /**
  * Move the first queued ticket (Run next first, then oldest) that fits both
- * limits to `running`, in one transaction. Returns null when nothing fits.
+ * limits to `running`, in one transaction. Paused projects are skipped, and
+ * nothing is claimed while the machine is paused. A project whose spend cap
+ * is reached is paused here, with the reason. Returns null when nothing fits.
  */
-export function claimNext(db: Db, config: Config, maxAgents: (project: string) => number): Ticket | null {
+export function claimNext(
+  db: Db,
+  config: Config,
+  maxAgents: (project: string) => number,
+  caps: (project: string) => Headroom[] = () => [],
+): Ticket | null {
   return db.transaction(() => {
+    if (pauseOf(db, MACHINE) !== null) return null;
     const running = db.query<{ project: string; n: number }, []>("SELECT project, COUNT(*) AS n FROM tickets WHERE state = 'running' GROUP BY project").all();
     const perProject = new Map(running.map((r) => [r.project, r.n]));
     const total = running.reduce((n, r) => n + r.n, 0);
@@ -30,12 +39,28 @@ export function claimNext(db: Db, config: Config, maxAgents: (project: string) =
     const queued = db.query<Ticket, []>(`SELECT * FROM tickets WHERE state = 'queued' ORDER BY ${QUEUE_ORDER}`).all();
     for (const t of queued) {
       if ((perProject.get(t.project) ?? 0) >= maxAgents(t.project)) continue;
+      if (pauseOf(db, projectScope(t.project)) !== null) continue;
+      if (pauseAtCap(db, caps(t.project)) !== null) {
+        if (pauseOf(db, MACHINE) !== null) return null;
+        continue;
+      }
       const claimed = transition(db, t.id, "running");
       recordEvent(db, { kind: "ticket.claimed", ticketId: t.id });
       return claimed;
     }
     return null;
   })();
+}
+
+/** The spend caps for a project's next run, from its manifest and config. None if the manifest won't load. */
+export function manifestCaps(db: Db, home: string, config: Config): (project: string) => Headroom[] {
+  return (project) => {
+    try {
+      return headroom(db, config, loadManifest(home, project));
+    } catch {
+      return [];
+    }
+  };
 }
 
 /** A project's `max_agents`. A project whose manifest won't load gets 1, so its ticket fails visibly. */
@@ -113,6 +138,17 @@ export class Loop {
     return true;
   }
 
+  /**
+   * Stop all agents: stop every running ticket (each comes back to Needs you)
+   * and then any Forge sandbox still there. The caller pauses the machine
+   * first so nothing new starts.
+   */
+  async stopAll(): Promise<void> {
+    for (const c of this.controllers.values()) c.abort(OWNER_STOP);
+    await Promise.all(this.active.values());
+    for (const name of await this.deps.runner.list()) await this.deps.runner.stop(name);
+  }
+
   /** Look for work now rather than at the next poll. */
   poke(): void {
     this.wake?.();
@@ -125,7 +161,7 @@ export class Loop {
 
   /** Work the oldest queued ticket that fits, if any, and return its outcome. */
   async runOnce(): Promise<FlowOutcome | null> {
-    const t = claimNext(this.deps.db, this.deps.config, this.deps.maxAgents);
+    const t = this.claim();
     if (t === null) return null;
     this.log(`ticket ${t.id}: claimed (${t.project}: ${t.title})`);
     try {
@@ -154,7 +190,7 @@ export class Loop {
   }
 
   private claim(): Ticket | null {
-    return this.stopping ? null : claimNext(this.deps.db, this.deps.config, this.deps.maxAgents);
+    return this.stopping ? null : claimNext(this.deps.db, this.deps.config, this.deps.maxAgents, manifestCaps(this.deps.db, this.deps.home, this.deps.config));
   }
 
   private launch(t: Ticket): void {

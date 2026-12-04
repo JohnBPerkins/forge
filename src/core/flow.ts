@@ -22,6 +22,7 @@ import { buildPrompt, loadPromptTemplate } from "./prompt";
 import { parseResult, RESULT_PATH, type ParseResult } from "./result";
 import { endRun, startRun, type Run, type RunState } from "./runs";
 import { getTicket, transition, type Ticket } from "./tickets";
+import { headroom, pauseAtCap, type Headroom } from "./caps";
 import { RunLog } from "./runlog";
 import { recordLimits, setReportedCost, SpendRecorder } from "./usage";
 
@@ -69,7 +70,9 @@ export interface FlowOutcome {
 interface AgentOutcome {
   code: number;
   /** Why Forge stopped the sandbox early, if it did. */
-  stopped: "time" | "spend" | "shutdown" | null;
+  stopped: "time" | "spend" | "cap" | "shutdown" | null;
+  /** The spend cap that stopped it, when `stopped` is "cap". */
+  cap: Headroom | null;
   /** API-equivalent spend by Forge's count, or the agent's own report when it sent no usage. */
   spendUsd: number | null;
   tail: string[];
@@ -124,6 +127,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
 
     if (agent.stopped === "shutdown") return stopped();
     if (agent.stopped === "time") return end("needs_you", "stopped", `stopped after the ${manifest.limits.minutes_per_run}-minute limit`);
+    if (agent.stopped === "cap") return end("needs_you", "stopped", `stopped at ${agent.cap?.label}; work is paused until you resume it`);
     if (agent.stopped === "spend") {
       return end("needs_you", "stopped", `stopped at the $${manifest.limits.spend_per_run_usd} spend limit ($${agent.spendUsd?.toFixed(2)} so far)`);
     }
@@ -188,13 +192,13 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
   });
   recordEvent(db, { kind: "sandbox.start", ticketId: ws.ticketId, runId: run.id, data: { name } });
 
-  const out: AgentOutcome = { code: -1, stopped: null, spendUsd: null, tail: [] };
+  const out: AgentOutcome = { code: -1, stopped: null, cap: null, spendUsd: null, tail: [] };
   const spend = new SpendRecorder(db, { project: manifest.project, ticketId: ws.ticketId, runId: run.id, stage: run.stage });
   const log = new RunLog(db, run.id);
   let reportedUsd: number | null = null;
   // At a limit, destroy the whole sandbox rather than trusting a kill to reach inside it.
   let stopping: Promise<void> | undefined;
-  const stop = (why: "time" | "spend" | "shutdown") => {
+  const stop = (why: "time" | "spend" | "cap" | "shutdown") => {
     if (stopping !== undefined) return;
     out.stopped = why;
     stopping = runner.stop(name);
@@ -211,6 +215,14 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
       if (e.kind === "usage") {
         spend.usage(e.messageId, e.model, e.usage);
         if (spend.totalUsd >= manifest.limits.spend_per_run_usd) stop("spend");
+        else {
+          // Spend rows are written as calls happen, so this counts the project's other runs too.
+          const reached = headroom(db, deps.config, manifest).find((r) => r.left <= 0);
+          if (reached !== undefined) {
+            out.cap = reached;
+            stop("cap");
+          }
+        }
         continue;
       }
       if (e.kind === "limits") {
@@ -232,6 +244,8 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
     recordEvent(db, { kind: "sandbox.stop", ticketId: ws.ticketId, runId: run.id, data: { name } });
   }
   if (reportedUsd !== null) setReportedCost(db, run.id, reportedUsd);
+  // A cap this run reached pauses what it covers, so no other run starts over it.
+  pauseAtCap(db, headroom(db, deps.config, manifest));
   out.spendUsd = spend.callCount > 0 ? spend.totalUsd : reportedUsd;
   recordEvent(db, {
     kind: "spend",

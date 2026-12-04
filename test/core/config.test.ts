@@ -27,6 +27,7 @@ describe("parseConfig", () => {
       runs_dir: "/srv/forge/.forge-runs",
       admin_port: 7420,
       owners: [],
+      spend_per_month_usd: null,
     });
   });
 

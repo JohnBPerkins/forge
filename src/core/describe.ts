@@ -57,6 +57,10 @@ export function describe(e: ForgeEvent): string[] {
       return [`${s(d.repo)} #${s(d.number)} ${s(d.state)}`];
     case "run.end":
       return [`${s(d.state)}${d.reason !== null && d.reason !== undefined ? `: ${s(d.reason)}` : ""}`];
+    case "pause":
+      return [`${s(d.scope)} paused: ${s(d.reason)}`];
+    case "resume":
+      return [`${s(d.scope)} resumed by ${s(d.by)}`];
     case "cleanup.failed":
       return [`couldn't delete ${s(d.dir)}: ${s(d.error)}`];
     default:

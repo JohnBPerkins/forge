@@ -19,6 +19,8 @@ export interface Config {
   admin_port: number;
   /** Tailscale logins allowed to use the admin API. Empty refuses everyone. */
   owners: string[];
+  /** Machine-wide monthly spend cap in API-equivalent USD, or null for none. */
+  spend_per_month_usd: number | null;
 }
 
 export class ConfigError extends Error {
@@ -31,7 +33,7 @@ export class ConfigError extends Error {
   }
 }
 
-const ALLOWED_KEYS = new Set(["control", "token_source", "sandboxes", "runs_dir", "admin_port", "owners"]);
+const ALLOWED_KEYS = new Set(["control", "token_source", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd"]);
 
 export const DEFAULT_SANDBOXES = 3;
 export const DEFAULT_ADMIN_PORT = 7420;
@@ -96,6 +98,11 @@ export function parseConfig(text: string, file: string, home: string): Config {
     problems.push(`"owners": must be a list of Tailscale logins, such as you@example.com`);
   }
 
+  const cap = data.spend_per_month_usd ?? null;
+  if (cap !== null && (typeof cap !== "number" || !Number.isFinite(cap) || cap <= 0)) {
+    problems.push(`"spend_per_month_usd": must be a positive number of dollars`);
+  }
+
   if (problems.length > 0) throw new ConfigError(file, problems);
   return {
     control: "local",
@@ -104,6 +111,7 @@ export function parseConfig(text: string, file: string, home: string): Config {
     runs_dir: runsDir,
     admin_port: adminPort as number,
     owners: owners as string[],
+    spend_per_month_usd: cap as number | null,
   };
 }
 

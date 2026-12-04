@@ -151,4 +151,17 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX run_log_run ON run_log (run_id, id);
     `,
   },
+  {
+    id: 4,
+    name: "pauses",
+    sql: `
+      -- Paused work: 'machine' or 'project:<name>', by the owner or by Forge at a spend cap.
+      CREATE TABLE pauses (
+        scope  TEXT PRIMARY KEY,
+        reason TEXT NOT NULL,
+        by     TEXT NOT NULL,
+        at     TEXT NOT NULL
+      );
+    `,
+  },
 ];
