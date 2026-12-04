@@ -32,8 +32,8 @@ export interface RepoCheck {
 }
 
 const CODEOWNERS_PATHS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
-/** `secrets.X` for any X but GITHUB_TOKEN, which every workflow gets anyway. */
-const SECRET_REF = /secrets\.(?!GITHUB_TOKEN\b)[A-Za-z_][A-Za-z0-9_]*|secrets\[/;
+/** `secrets.X`. GITHUB_TOKEN is left out: every workflow gets it anyway. */
+const SECRET_REF = /secrets\.([A-Za-z_][A-Za-z0-9_]*)/g;
 
 export const isGitHubRepo = (r: RepoSpec): boolean => URL.parse(r.url)?.host === "github.com";
 
@@ -70,7 +70,7 @@ function triggerBranches(spec: unknown): string[] | null {
 }
 
 /** Problems with one workflow file's text. */
-export function workflowProblems(file: string, text: string): RepoProblem[] {
+export function workflowProblems(file: string, text: string, readable: readonly string[] = []): RepoProblem[] {
   let doc: unknown;
   try {
     doc = Bun.YAML.parse(text);
@@ -96,16 +96,23 @@ export function workflowProblems(file: string, text: string): RepoProblem[] {
     if (key === "pull_request") return branches === null || branches.some((b) => new Bun.Glob(b).match("main"));
     return branches === null || branches.some((b) => new Bun.Glob(b).match("agent/1"));
   };
-  if ((onAgent("pull_request") || onAgent("push")) && SECRET_REF.test(text)) {
+  // `secrets[...]` names its secret at run time, so it can't be allowed by name.
+  const used = [...new Set([...text.matchAll(SECRET_REF)].map((m) => m[1] as string))].filter((n) => n !== "GITHUB_TOKEN");
+  const risky = [...used.filter((n) => !readable.includes(n)), ...(/secrets\[/.test(text) ? ["secrets[…]"] : [])];
+  if ((onAgent("pull_request") || onAgent("push")) && risky.length > 0) {
     out.push({
-      what: `${file} uses secrets and runs on agent branches, so an agent's code could read them`,
-      fix: "Move the secrets into an environment with required reviewers, or don't run that workflow for agent/* branches.",
+      what: `${file} uses secrets (${risky.join(", ")}) and runs on agent branches, so an agent's code could read them`,
+      fix: "Move the secrets into an environment with required reviewers, or don't run that workflow for agent/* branches. If a secret is harmless when leaked, list it in the manifest's agent_readable_ci_secrets.",
     });
   }
   return out;
 }
 
-export async function checkRepo(github: GitHubClient, repo: RepoSpec, manifest: Pick<Manifest, "always_needs_you">): Promise<RepoCheck> {
+export async function checkRepo(
+  github: GitHubClient,
+  repo: RepoSpec,
+  manifest: Pick<Manifest, "always_needs_you"> & Partial<Pick<Manifest, "agent_readable_ci_secrets">>,
+): Promise<RepoCheck> {
   const problems: RepoProblem[] = [];
   const done = () => ({ repo: repo.name, ok: problems.length === 0, problems });
 
@@ -175,7 +182,7 @@ export async function checkRepo(github: GitHubClient, repo: RepoSpec, manifest: 
     const got = await github.getJson(`/repos/${repo.name}/contents/${f.path}?ref=${encodeURIComponent(branch)}`);
     const text = got.status === 200 ? decode(got.json) : null;
     if (text === null) problems.push({ what: `Forge couldn't read ${f.path}`, fix: "Give the token Contents: read on this repo." });
-    else problems.push(...workflowProblems(f.path, text));
+    else problems.push(...workflowProblems(f.path, text, manifest.agent_readable_ci_secrets ?? []));
   }
   return done();
 }

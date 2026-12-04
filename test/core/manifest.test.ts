@@ -85,6 +85,8 @@ describe("parseManifest", () => {
     ["never_touch", ["infra/"], ["../outside"], "without .."],
     ["always_needs_you", ["auth/"], ["/etc/passwd"], "relative to the repo"],
     ["always_needs_you", ["billing/**"], [""], "non-empty path"],
+    ["agent_readable_ci_secrets", ["SBX_DOCKER_TOKEN"], "SBX_DOCKER_TOKEN", "list of secret names"],
+    ["agent_readable_ci_secrets", ["PUBLIC_PULL"], ["not a name"], "secret name"],
   ];
 
   for (const [field, good, bad, problem] of cases) {
