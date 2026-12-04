@@ -2,7 +2,7 @@
  * The last step of a run: push each changed repo's `agent/<ticket-id>` branch
  * and open its PR. Only ever called after every check passed.
  */
-import { checkLine, type ChecksOutcome } from "../checks/index";
+import { checkLine, needsReview, type ChecksOutcome } from "../checks/index";
 import type { Db } from "../core/db";
 import { recordEvent } from "../core/events";
 import { recordPr } from "../core/prs";
@@ -73,7 +73,16 @@ export interface PrBodyInput {
 }
 
 export function prBody(i: PrBodyInput): string {
-  const lines: string[] = [i.result.summary, ""];
+  const review = needsReview(i.checks);
+  const lines: string[] = [];
+  if (review.length > 0) {
+    lines.push(
+      "> [!IMPORTANT]",
+      `> **Needs your review.** This changes paths the manifest lists under \`always_needs_you\`: ${review.map((p) => `\`${p}\``).join(", ")}. Never merge it automatically.`,
+      "",
+    );
+  }
+  lines.push(i.result.summary, "");
   if (i.result.notes !== undefined && i.result.notes.trim() !== "") {
     lines.push("## Notes from the agent", "", i.result.notes.trim(), "");
   }

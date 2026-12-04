@@ -142,6 +142,7 @@ describe("publish", () => {
     expect(req.body).toContain("- ✅ **check** (site): passed · 1 min 12 s");
     expect(req.body).toContain("- ✅ **accept**: passed · 3.1 s");
     expect(req.body).toContain("add feed.ts");
+    expect(req.body).not.toContain("Needs your review");
     expect(req.body).toContain("spend $1.23");
     expect(ticketEvents(db, ticket.id).map((e) => e.kind).slice(-2)).toEqual(["push", "pr"]);
   });
@@ -223,4 +224,18 @@ describe("FetchGitHubClient", () => {
       new GitHubError("opening a PR on you/site failed: HTTP 403 Resource not accessible by personal access token"),
     );
   });
+});
+
+test("a PR touching always_needs_you paths says so first", async () => {
+  const w = await makeWorkspace();
+  await agentCommits(w.ws, "site", { "auth/x.ts": "x" });
+  const commits = await collectCommits(w.ws);
+  const checks: ChecksOutcome = {
+    ok: true,
+    results: [...passed.results, { name: "paths", repo: "site", ok: true, summary: "needs your review: touches auth/x.ts", needsReview: ["auth/x.ts"] }],
+  };
+  const ticket = { id: 42, project: "site", title: "t", body: "", accept: null, state: "running" as const, reason: null, note: null, priority: 0, created_at: "", updated_at: "" };
+  const body = prBody({ ticket, ws: w.ws, result, checks, spendUsd: null, commits: commits.get("site")!, others: [] });
+  expect(body).toStartWith("> [!IMPORTANT]\n> **Needs your review.**");
+  expect(body).toContain("`site/auth/x.ts`");
 });

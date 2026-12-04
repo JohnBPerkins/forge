@@ -69,6 +69,8 @@ export interface ToyOptions {
   project?: string;
   egress?: string[];
   model?: string;
+  /** More manifest lines, appended as written. */
+  manifestExtra?: string;
 }
 
 /** A Forge home with a "toy" project over a local origin, and one claimed ticket. */
@@ -97,7 +99,7 @@ concurrency:
 permissions:
   push: "agent/*"
 egress: [${(opts.egress ?? ["github.com"]).join(", ")}]
-`,
+${opts.manifestExtra ?? ""}`,
   );
   const db = openState(home);
   const t = addTicket(db, {

@@ -10,7 +10,7 @@ const WORKFLOWS = ".github/workflows/";
  * `-m` diffs merge commits against each parent; without it git lists no files
  * for a merge, so a workflow file added in a merge commit would go unseen.
  */
-async function touchedPaths(repo: WorkspaceRepo, ref: string): Promise<string[]> {
+export async function touchedPaths(repo: WorkspaceRepo, ref: string): Promise<string[]> {
   const out = await git(repo.trusted, ["log", "-m", "--no-renames", "--name-only", "--format=", `${repo.baseSha}..${ref}`]);
   return [...new Set(out.split("\n").filter((l) => l !== ""))];
 }

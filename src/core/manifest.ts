@@ -25,6 +25,10 @@ export interface Manifest {
   concurrency: { max_agents: number };
   permissions: { push: "agent/*" };
   egress: string[];
+  /** Paths agents may never change: commits touching them fail the checks. */
+  never_touch: string[];
+  /** Paths whose changes always wait for the owner's review. */
+  always_needs_you: string[];
 }
 
 export class ManifestError extends Error {
@@ -87,7 +91,7 @@ class Checker {
   }
 }
 
-const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress"] as const;
+const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress", "never_touch", "always_needs_you"] as const;
 
 /** Validate a manifest's text. `file` names it in errors and must be `<project>.yaml`. */
 export function parseManifest(text: string, file: string): Manifest {
@@ -172,6 +176,9 @@ export function parseManifest(text: string, file: string): Manifest {
     });
   }
 
+  const neverTouch = pathList(c, top.never_touch, "never_touch");
+  const alwaysNeedsYou = pathList(c, top.always_needs_you, "always_needs_you");
+
   if (c.problems.length > 0) throw new ManifestError(file, c.problems);
   return {
     project: project as string,
@@ -181,7 +188,25 @@ export function parseManifest(text: string, file: string): Manifest {
     concurrency: { max_agents: maxAgents as number },
     permissions: { push: "agent/*" },
     egress,
+    never_touch: neverTouch,
+    always_needs_you: alwaysNeedsYou,
   };
+}
+
+/** An optional list of repo paths: a folder ending in `/` or a glob, relative, without `..`. */
+function pathList(c: Checker, v: unknown, field: string): string[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) {
+    c.fail(field, "must be a list of paths such as auth/ or **/*.sql");
+    return [];
+  }
+  const out: string[] = [];
+  v.forEach((p, i) => {
+    if (typeof p !== "string" || p.trim() === "") c.fail(`${field}[${i}]`, "must be a non-empty path");
+    else if (p.startsWith("/") || p.split("/").includes("..")) c.fail(`${field}[${i}]`, "must be relative to the repo, without ..");
+    else out.push(p.trim());
+  });
+  return out;
 }
 
 function checkUrl(c: Checker, url: string, field: string): void {

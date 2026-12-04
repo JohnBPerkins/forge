@@ -100,13 +100,13 @@ describe("end to end", () => {
     expect(r.kinds).toEqual([
       "ticket.added", "ticket.state", "ticket.claimed", "run.start", "workspace",
       "sandbox.start", "agent.start", "sandbox.stop", "spend", "agent.exit",
-      "commits", "result", "check", "check",
+      "commits", "result", "check", "check", "check",
       "sandbox.start", "check", "check", "sandbox.stop",
       "push", "pr", "run.end", "ticket.state",
     ]);
     expect(r.detail.ticket.state).toBe("done");
     expect(r.detail.result).toEqual({ outcome: "success", summary: "Added hello.txt saying hello.", notes: "Nothing else to flag." });
-    expect(r.detail.checks.map((c) => [c.name, c.ok])).toEqual([["ci-guard", true], ["secret-scan", true], ["check", true], ["accept", true]]);
+    expect(r.detail.checks.map((c) => [c.name, c.ok])).toEqual([["ci-guard", true], ["paths", true], ["secret-scan", true], ["check", true], ["accept", true]]);
     expect(r.text).toContain("queued -> running");
     expect(r.text).toContain("forge-run-1");
     expect(r.text).toContain("1 model call, $0.08 API-equivalent");
@@ -129,7 +129,7 @@ describe("end to end", () => {
     expect(r.kinds).toEqual([
       "ticket.added", "ticket.state", "ticket.claimed", "run.start", "workspace",
       "sandbox.start", "agent.start", "sandbox.stop", "spend", "agent.exit",
-      "commits", "result", "check", "check",
+      "commits", "result", "check", "check", "check",
       "run.end", "ticket.state",
     ]);
     expect(r.detail.ticket.reason).toContain("check failed: secret-scan (site)");

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ciGuard } from "../../src/checks/ci-guard";
+import { matchesAny, pathPolicy } from "../../src/checks/path-policy";
 import { commandChecks } from "../../src/checks/command";
 import { runChecks, type CheckResult } from "../../src/checks/index";
 import { GITLEAKS_VERSION, secretScan } from "../../src/checks/secret-scan";
@@ -74,6 +75,48 @@ describe("CI-file guard", () => {
   test("fails on a different case too", async () => {
     const { repo, ws } = await worked({ ".GitHub/Workflows/x.yml": "on: push" });
     expect((await ciGuard(repo, ws.branch)).ok).toBe(false);
+  });
+});
+
+describe("path policy", () => {
+  const policy = { never_touch: ["secrets/", "**/*.pem"], always_needs_you: ["auth/", "site/billing/**"] };
+
+  test("folders cover everything under them; globs and repo-prefixed patterns work; case is ignored", () => {
+    expect(matchesAny(["auth/"], "auth/login.ts", "site")).toEqual(["auth/"]);
+    expect(matchesAny(["auth/"], "src/auth.ts", "site")).toEqual([]);
+    expect(matchesAny(["**/*.pem"], "deep/dir/key.PEM", "site")).toEqual(["**/*.pem"]);
+    expect(matchesAny(["site/billing/**"], "billing/plan.ts", "site")).toEqual(["site/billing/**"]);
+    expect(matchesAny(["site/billing/**"], "billing/plan.ts", "api")).toEqual([]);
+    expect(matchesAny(["Auth/"], "AUTH/x.ts", "site")).toEqual(["Auth/"]);
+  });
+
+  test("commits touching a never_touch path fail", async () => {
+    const { repo, ws } = await worked({ "src/a.ts": "x", "deploy/server.pem": "key" });
+    const r = await pathPolicy(repo, ws.branch, policy);
+    expect(r).toMatchObject({ name: "paths", ok: false, detail: "deploy/server.pem" });
+  });
+
+  test("commits touching an always_needs_you path pass, flagged for review", async () => {
+    const { repo, ws } = await worked({ "auth/session.ts": "x", "billing/plan.ts": "y", "README.md": "z" });
+    const r = await pathPolicy(repo, ws.branch, policy);
+    expect(r).toMatchObject({ ok: true, needsReview: ["auth/session.ts", "billing/plan.ts"] });
+    expect(r.summary).toBe("needs your review: touches auth/session.ts, billing/plan.ts");
+  });
+
+  test("other commits pass with nothing flagged", async () => {
+    const { repo, ws } = await worked({ "src/a.ts": "x" });
+    const r = await pathPolicy(repo, ws.branch, policy);
+    expect(r).toEqual({ name: "paths", repo: "site", ok: true, summary: "no protected paths touched" });
+  });
+
+  test("a never_touch file removed again by a later commit still fails", async () => {
+    const w = await makeWorkspace();
+    await agentCommits(w.ws, "site", { "secrets/token.txt": "x" });
+    const repo = w.ws.repos[0]!;
+    await git(repo.workspace, ["rm", "--quiet", "secrets/token.txt"]);
+    await git(repo.workspace, ["commit", "--quiet", "-m", "undo"]);
+    await collectCommits(w.ws);
+    expect((await pathPolicy(repo, w.ws.branch, policy)).ok).toBe(false);
   });
 });
 
@@ -253,7 +296,7 @@ describe("runChecks", () => {
   test("runs every check in order and logs each one", async () => {
     const { outcome, events } = await run({ "a.txt": "a" }, "true", "true");
     expect(outcome.ok).toBe(true);
-    expect(events.map((e) => e.name)).toEqual(["ci-guard", "secret-scan", "check", "accept"]);
+    expect(events.map((e) => e.name)).toEqual(["ci-guard", "paths", "secret-scan", "check", "accept"]);
     expect(events).toEqual(outcome.results);
   });
 
@@ -262,6 +305,7 @@ describe("runChecks", () => {
     expect(outcome.ok).toBe(false);
     expect(events.map((e) => [e.name, e.ok])).toEqual([
       ["ci-guard", true],
+      ["paths", true],
       ["secret-scan", false],
     ]);
     expect(runner.started).toEqual([]);
