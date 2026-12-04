@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChecksOutcome } from "../../src/checks/index";
 import { openState } from "../../src/core/db";
 import { ticketEvents } from "../../src/core/events";
 import { addTicket, transition } from "../../src/core/tickets";
+import { staticCredentials } from "../../src/git/credentials";
 import { git, GitError } from "../../src/git/git";
 import { FakeGitHubClient, FetchGitHubClient, GitHubError } from "../../src/git/github";
 import { prBody, publish } from "../../src/git/publish";
-import { assertAgentBranch, pushBranch, PushRefusedError, readToken, TokenError } from "../../src/git/push";
+import { assertAgentBranch, pushBranch, PushRefusedError } from "../../src/git/push";
 import { collectCommits } from "../../src/git/workspace";
 import { agentCommits, makeWorkspace } from "../fixtures";
 import { tempDir } from "../helpers";
@@ -77,42 +77,6 @@ describe("pushBranch", () => {
   });
 });
 
-describe("readToken", () => {
-  function home(): string {
-    const h = join(tempDir(), ".forge");
-    mkdirSync(join(h, "secrets"), { recursive: true });
-    return h;
-  }
-
-  test("reads a mode-600 token", () => {
-    const h = home();
-    writeFileSync(join(h, "secrets", "github-token"), "github_pat_x\n", { mode: 0o600 });
-    expect(readToken(h)).toBe("github_pat_x");
-  });
-
-  test("refuses a token others can read", () => {
-    const h = home();
-    const f = join(h, "secrets", "github-token");
-    writeFileSync(f, "github_pat_x\n");
-    chmodSync(f, 0o644);
-    expect(() => readToken(h)).toThrow("must be mode 600");
-  });
-
-  test("refuses a missing, empty or symlinked token", () => {
-    const h = home();
-    expect(() => readToken(h)).toThrow(TokenError);
-    const f = join(h, "secrets", "github-token");
-    writeFileSync(f, "\n", { mode: 0o600 });
-    expect(() => readToken(h)).toThrow("is empty");
-
-    const h2 = home();
-    const target = join(tempDir(), "t");
-    writeFileSync(target, "x", { mode: 0o600 });
-    symlinkSync(target, join(h2, "secrets", "github-token"));
-    expect(() => readToken(h2)).toThrow("regular file");
-  });
-});
-
 describe("publish", () => {
   async function ready() {
     const w = await worked();
@@ -127,7 +91,7 @@ describe("publish", () => {
     const { db, ticket, ws, commits, bare } = await ready();
     const github = new FakeGitHubClient();
 
-    const out = await publish({ db, ticket, ws, commits, result, checks: passed, spendUsd: 1.234, token: undefined, github });
+    const out = await publish({ db, ticket, ws, commits, result, checks: passed, spendUsd: 1.234, github });
 
     expect(out).toEqual([{ repo: "you/site", pr: { number: 1, url: "https://github.com/you/site/pull/1" } }]);
     expect((await git(bare, ["branch", "--list", "agent/42"])).trim()).toBe("agent/42");
@@ -151,7 +115,7 @@ describe("publish", () => {
     const { db, ticket, ws, commits, bare } = await ready();
     const github = new FakeGitHubClient();
     const failed: ChecksOutcome = { ok: false, results: [{ name: "secret-scan", ok: false, summary: "1 possible secret" }] };
-    await expect(publish({ db, ticket, ws, commits, result, checks: failed, spendUsd: null, token: undefined, github })).rejects.toThrow(
+    await expect(publish({ db, ticket, ws, commits, result, checks: failed, spendUsd: null, github })).rejects.toThrow(
       "not every check passed",
     );
     expect((await git(bare, ["branch", "--list", "agent/42"])).trim()).toBe("");
@@ -168,7 +132,7 @@ describe("publish", () => {
     db.run("INSERT INTO runs (id, ticket_id, stage, state, started_at) VALUES (7, ?, 'implement', 'running', 'x')", [ticket.id]);
     const github = new FakeGitHubClient();
 
-    await publish({ db, ticket, ws: w.ws, commits, result, checks: passed, spendUsd: null, token: undefined, github });
+    await publish({ db, ticket, ws: w.ws, commits, result, checks: passed, spendUsd: null, github });
     expect(github.requests.map((r) => r.repo)).toEqual(["you/api", "you/web"]);
     expect(github.requests[0]?.body).toContain("also changes `you/web` on `agent/42`");
     expect(github.requests[0]?.body).toContain("spend not recorded");
@@ -197,7 +161,7 @@ describe("FetchGitHubClient", () => {
 
   test("POSTs to the pulls endpoint with the token and returns the PR", async () => {
     const { seen, api } = serve(() => Response.json({ number: 12, html_url: "https://github.com/you/site/pull/12" }, { status: 201 }));
-    const pr = await new FetchGitHubClient("tok", api).createPullRequest(input);
+    const pr = await new FetchGitHubClient(staticCredentials("tok"), api).createPullRequest(input);
     expect(pr).toEqual({ number: 12, url: "https://github.com/you/site/pull/12" });
     expect(seen[0]).toEqual({
       method: "POST",
@@ -214,13 +178,13 @@ describe("FetchGitHubClient", () => {
         ? Response.json({ message: "Validation Failed" }, { status: 422 })
         : Response.json([{ number: 3, html_url: "https://github.com/you/site/pull/3" }]),
     );
-    expect(await new FetchGitHubClient("tok", api).createPullRequest(input)).toEqual({ number: 3, url: "https://github.com/you/site/pull/3" });
+    expect(await new FetchGitHubClient(staticCredentials("tok"), api).createPullRequest(input)).toEqual({ number: 3, url: "https://github.com/you/site/pull/3" });
     expect(seen[1]?.path).toBe("/repos/you/site/pulls?head=you%3Aagent%2F42&base=main&state=open");
   });
 
   test("other failures throw with GitHub's message", async () => {
     const { api } = serve(() => Response.json({ message: "Resource not accessible by personal access token" }, { status: 403 }));
-    await expect(new FetchGitHubClient("tok", api).createPullRequest(input)).rejects.toThrow(
+    await expect(new FetchGitHubClient(staticCredentials("tok"), api).createPullRequest(input)).rejects.toThrow(
       new GitHubError("opening a PR on you/site failed: HTTP 403 Resource not accessible by personal access token"),
     );
   });

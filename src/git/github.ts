@@ -1,4 +1,5 @@
 /** Opening pull requests. Behind an interface so tests use a fake. */
+import type { Credentials } from "./credentials";
 
 export interface PullRequestInput {
   /** `owner/repo`. */
@@ -33,15 +34,18 @@ export class GitHubError extends Error {
 
 export class FetchGitHubClient implements GitHubClient {
   constructor(
-    private readonly token: string,
+    private readonly credentials: Credentials,
     private readonly api = "https://api.github.com",
   ) {}
 
+  /** Every call is about one repo, `/repos/<owner>/<repo>/...`, and uses that repo's token. */
   private async call(method: string, path: string, body?: unknown): Promise<{ status: number; json: unknown }> {
+    const repo = /^\/repos\/([^/]+\/[^/?]+)/.exec(path)?.[1];
+    if (repo === undefined) throw new GitHubError(`${path} isn't about a repo`);
     const res = await fetch(`${this.api}${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${this.token}`,
+        Authorization: `Bearer ${await this.credentials.token(repo)}`,
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "forge",

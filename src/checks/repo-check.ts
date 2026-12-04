@@ -16,6 +16,7 @@
  * experiments) have nothing to check.
  */
 import type { Manifest, RepoSpec } from "../core/manifest";
+import { TokenError } from "../git/credentials";
 import type { GitHubClient } from "../git/github";
 
 export interface RepoProblem {
@@ -116,7 +117,14 @@ export async function checkRepo(
   const problems: RepoProblem[] = [];
   const done = () => ({ repo: repo.name, ok: problems.length === 0, problems });
 
-  const info = await github.getJson(`/repos/${repo.name}`);
+  let info: { status: number; json: unknown };
+  try {
+    info = await github.getJson(`/repos/${repo.name}`);
+  } catch (e) {
+    if (!(e instanceof TokenError)) throw e;
+    problems.push({ what: `Forge has no token for ${repo.name}: ${e.message}`, fix: "Install Forge's GitHub App on this repo, or check secrets/ on the server." });
+    return done();
+  }
   const branch = (info.json as { default_branch?: unknown } | null)?.default_branch;
   if (info.status !== 200 || typeof branch !== "string") {
     problems.push({ what: `Forge's token can't read ${repo.name} (HTTP ${info.status})`, fix: "Give the token access to this repo." });

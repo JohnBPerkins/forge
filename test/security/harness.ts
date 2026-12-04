@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { AgentAdapter } from "../../src/agents/adapter";
 import { FakeAgent, type FakeAgentScript } from "../../src/agents/fake";
 import { runTicket } from "../../src/core/flow";
+import { staticCredentials } from "../../src/git/credentials";
 import { git } from "../../src/git/git";
 import { FakeGitHubClient } from "../../src/git/github";
 import { FakeRunner, type FakeExec } from "../../src/runner/fake";
@@ -74,7 +75,7 @@ export async function runWith(script: FakeAgentScript, opts: ToyOptions & { agen
   const runner = new RecordingRunner(INTEGRATION && opts.fake !== true ? new SbxRunner([forge.home]) : new FakeRunner([forge.home]));
   const github = new FakeGitHubClient();
   const outcome = await runTicket(
-    { db: forge.db, home: forge.home, config: forge.config, runner, agent: opts.agent ?? new FakeAgent(script), github, token: TOKEN },
+    { db: forge.db, home: forge.home, config: forge.config, runner, agent: opts.agent ?? new FakeAgent(script), github, credentials: staticCredentials(TOKEN) },
     forge.ticketId,
   );
   // On real sandboxes, say how each run ended, so a CI failure shows why.

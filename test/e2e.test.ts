@@ -73,7 +73,7 @@ egress: [registry.npmjs.org]
 
   const runner = new FakeRunner([home]);
   const github = new FakeGitHubClient();
-  const loop = new Loop({ db, home, config, runner, agent: new FakeAgent(script), github, token: undefined, maxAgents: () => 1 });
+  const loop = new Loop({ db, home, config, runner, agent: new FakeAgent(script), github, maxAgents: () => 1 });
   const outcome = await loop.runOnce();
 
   const detail = await call<TicketDetail>("GET", `/api/tickets/${id}`);

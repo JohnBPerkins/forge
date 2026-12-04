@@ -6,6 +6,7 @@ import { ticketEvents } from "../../src/core/events";
 import { runTicket } from "../../src/core/flow";
 import { paths } from "../../src/core/paths";
 import { FakeAgent } from "../../src/agents/fake";
+import { TokenError } from "../../src/git/credentials";
 import { FakeGitHubClient } from "../../src/git/github";
 import { FakeRunner } from "../../src/runner/fake";
 import { makeToyForge } from "../fixtures";
@@ -76,6 +77,16 @@ describe("GitHub repo check", () => {
     expect(await whats(github({ "/repos/you/site": undefined }))).toEqual(["Forge's token can't read you/site (HTTP 404)"]);
   });
 
+  test("a repo the GitHub App isn't installed on fails, saying so", async () => {
+    const gh = github();
+    gh.getJson = async () => {
+      throw new TokenError("the GitHub App isn't installed on you/site (HTTP 404); install it on that repo in the App's settings");
+    };
+    const r = await checkRepo(gh, REPO, { always_needs_you: [] });
+    expect(r.ok).toBe(false);
+    expect(r.problems[0]!.what).toContain("the GitHub App isn't installed on you/site");
+  });
+
   test("CODEOWNERS patterns cover folders, globs and everything", () => {
     expect(codeownersCovers("/auth/", "auth/")).toBe(true);
     expect(codeownersCovers("auth/**", "auth/")).toBe(true);
@@ -131,7 +142,7 @@ describe("before a run", () => {
     writeFileSync(file, readFileSync(file, "utf8").replace(/url: file:\/\/\S+/, "url: https://github.com/you/site.git"));
     const runner = new FakeRunner([s.home]);
     const gh = github({ "/repos/you/site/rules/branches/main": [] });
-    const o = await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent: new FakeAgent({}), github: gh, token: undefined }, s.ticketId);
+    const o = await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent: new FakeAgent({}), github: gh }, s.ticketId);
     expect(o.state).toBe("needs_you");
     expect(o.reason).toStartWith("GitHub repo check failed for you/site: main doesn't require an approving review before merging");
     expect(runner.started).toEqual([]);

@@ -15,6 +15,7 @@ import { lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RepoSpec } from "../core/manifest";
 import { paths } from "../core/paths";
+import { tokenForUrl, type Credentials } from "./credentials";
 import { git, tokenEnv } from "./git";
 
 export interface WorkspaceRepo {
@@ -53,8 +54,8 @@ export interface WorkspaceInput {
   runId: number;
   ticketId: number;
   repos: RepoSpec[];
-  /** GitHub token for cloning private repos. Used by the clone into the trusted copy only. */
-  token?: string;
+  /** GitHub tokens for cloning private repos. Used by the clone into the trusted copy only. */
+  credentials?: Credentials;
 }
 
 export function agentBranch(ticketId: number): string {
@@ -95,7 +96,7 @@ export async function prepareWorkspace(input: WorkspaceInput): Promise<Workspace
     const trusted = join(trustedRoot, `${spec.dir}.git`);
     const workspace = join(root, spec.dir);
 
-    await git(trustedRoot, ["clone", "--quiet", "--bare", spec.url, trusted], tokenEnv(spec.url, input.token));
+    await git(trustedRoot, ["clone", "--quiet", "--bare", spec.url, trusted], tokenEnv(spec.url, await tokenForUrl(input.credentials, spec.url)));
     const defaultBranch = (await git(trusted, ["symbolic-ref", "--short", "HEAD"])).trim();
     const baseSha = (await git(trusted, ["rev-parse", "HEAD"])).trim();
 

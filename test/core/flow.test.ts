@@ -23,7 +23,7 @@ async function run(script: FakeAgentScript, opts: ToyOptions = {}) {
   const runner = new FakeRunner([s.home]);
   const github = new FakeGitHubClient();
   const agent = new FakeAgent(script);
-  const outcome = await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent, github, token: undefined }, s.ticketId);
+  const outcome = await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent, github }, s.ticketId);
   const kinds = ticketEvents(s.db, s.ticketId).map((e) => e.kind);
   const pushed = async () => (await git(s.origin, ["for-each-ref", "--format=%(refname)", "refs/heads/agent/"])).trim();
   return { ...s, runner, github, agent, outcome, kinds, pushed };
@@ -75,7 +75,7 @@ describe("a passing run", () => {
     s.db.run("UPDATE tickets SET note = ? WHERE id = ?", ["Keep the file to one line.", s.ticketId]);
     const runner = new FakeRunner([s.home]);
     const agent = new FakeAgent({ script: `cp .forge/prompt.md site/seen.md && git -C site add seen.md && ${COMMIT_HELLO}`, result: SUCCESS });
-    await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent, github: new FakeGitHubClient(), token: undefined }, s.ticketId);
+    await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent, github: new FakeGitHubClient() }, s.ticketId);
     const seen = await git(s.origin, ["show", `agent/${s.ticketId}:seen.md`]);
     expect(seen).toContain("## Note from the owner");
     expect(seen).toContain("Keep the file to one line.");
@@ -202,7 +202,7 @@ describe("Forge errors", () => {
   test("refuses a ticket that isn't running", async () => {
     const s = await makeToyForge();
     const t = addTicket(s.db, { project: "toy", title: "queued" });
-    const deps = { db: s.db, home: s.home, config: s.config, runner: new FakeRunner([s.home]), agent: new FakeAgent(), github: new FakeGitHubClient(), token: undefined };
+    const deps = { db: s.db, home: s.home, config: s.config, runner: new FakeRunner([s.home]), agent: new FakeAgent(), github: new FakeGitHubClient() };
     await expect(runTicket(deps, t.id)).rejects.toThrow("isn't running");
   });
 });

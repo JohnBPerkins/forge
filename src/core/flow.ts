@@ -9,6 +9,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFi
 import { join } from "node:path";
 import type { AgentAdapter } from "../agents/adapter";
 import { runChecks } from "../checks/index";
+import type { Credentials } from "../git/credentials";
 import type { GitHubClient } from "../git/github";
 import { publish, type Published } from "../git/publish";
 import { collectCommits, prepareWorkspace, type Workspace } from "../git/workspace";
@@ -43,8 +44,8 @@ export interface FlowDeps {
   runner: Runner;
   agent: AgentAdapter;
   github: GitHubClient;
-  /** For cloning private repos and the push. Never enters a sandbox. */
-  token: string | undefined;
+  /** GitHub tokens for cloning private repos and the push. Never enter a sandbox. */
+  credentials?: Credentials;
   gitleaks?: string;
   /**
    * Aborted to stop the run: its sandbox is stopped. With reason OWNER_STOP
@@ -123,7 +124,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       runId: run.id,
       ticketId,
       repos: manifest.repos,
-      ...(deps.token !== undefined && { token: deps.token }),
+      ...(deps.credentials !== undefined && { credentials: deps.credentials }),
     });
     recordEvent(db, { kind: "workspace", ticketId, runId: run.id, data: { branch: ws.branch, repos: ws.repos.map((r) => r.name) } });
 
@@ -172,7 +173,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       return end("needs_you", "failed", `check failed: ${failed?.name}${failed?.repo !== undefined ? ` (${failed.repo})` : ""}: ${failed?.summary}`);
     }
 
-    const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.spendUsd, token: deps.token, github: deps.github });
+    const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.spendUsd, credentials: deps.credentials, github: deps.github });
     // The PRs exist now, so a folder that won't delete is logged, not a failed ticket.
     for (const dir of [ws.root, join(paths(deps.home).repos, String(run.id))]) {
       try {

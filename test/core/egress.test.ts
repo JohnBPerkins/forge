@@ -56,7 +56,7 @@ describe("egress", () => {
       result: { version: 1, outcome: "success", summary: "Added hello.txt.", proposed_tickets: [] },
       hosts: [...MODEL_HOSTS],
     });
-    await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent, github: new FakeGitHubClient(), token: undefined }, s.ticketId);
+    await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent, github: new FakeGitHubClient() }, s.ticketId);
     expect(runner.started.map((b) => [b.name.replace(/\d+$/, "N"), b.egress])).toEqual([
       ["forge-run-N", ["api.anthropic.com", "github.com"]],
       ["forge-check-N", ["github.com"]],

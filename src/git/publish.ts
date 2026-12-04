@@ -8,6 +8,7 @@ import { recordEvent } from "../core/events";
 import { recordPr } from "../core/prs";
 import type { ForgeResult } from "../core/result";
 import type { Ticket } from "../core/tickets";
+import { tokenForUrl, type Credentials } from "./credentials";
 import type { GitHubClient, PullRequest } from "./github";
 import { pushBranch } from "./push";
 import type { Commit, Workspace } from "./workspace";
@@ -21,7 +22,7 @@ export interface PublishInput {
   checks: ChecksOutcome;
   /** Spend for this run in USD, or null when it isn't known. */
   spendUsd: number | null;
-  token: string | undefined;
+  credentials?: Credentials | undefined;
   github: GitHubClient;
 }
 
@@ -38,7 +39,7 @@ export async function publish(input: PublishInput): Promise<Published[]> {
 
   const out: Published[] = [];
   for (const repo of changed) {
-    await pushBranch(repo, ws.branch, input.token);
+    await pushBranch(repo, ws.branch, await tokenForUrl(input.credentials, repo.url));
     recordEvent(db, { kind: "push", ticketId: ticket.id, runId: ws.runId, data: { repo: repo.name, branch: ws.branch } });
 
     const pr = await input.github.createPullRequest({

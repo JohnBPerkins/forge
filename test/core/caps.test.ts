@@ -82,7 +82,7 @@ describe("spend caps", () => {
     s.forge.db.run("UPDATE tickets SET state = 'running' WHERE id = ?", [s.forge.ticketId]);
     const runner = new FakeRunner([s.forge.home]);
     const agent = new FakeAgent({ script: COMMIT_HELLO, result: SUCCESS, usage: [{ model: "claude-sonnet-5-5", input: 20_000, output: 3_000, cacheRead: 100_000 }] });
-    const o = await runTicket({ db: s.forge.db, home: s.forge.home, config: s.config, runner, agent, github: new FakeGitHubClient(), token: undefined }, s.forge.ticketId);
+    const o = await runTicket({ db: s.forge.db, home: s.forge.home, config: s.config, runner, agent, github: new FakeGitHubClient() }, s.forge.ticketId);
     expect(o).toMatchObject({ state: "needs_you", reason: "stopped at toy's daily spend cap ($0.05); work is paused until you resume it" });
     expect(pauseOf(s.forge.db, projectScope("toy"))).not.toBeNull();
     expect(await runner.list()).toEqual([]);
@@ -112,7 +112,6 @@ describe("pausing", () => {
       runner,
       agent: new FakeAgent({ script: `while [ ! -e '${gate}' ]; do sleep 0.05; done; ${COMMIT_HELLO}`, result: SUCCESS }),
       github: new FakeGitHubClient(),
-      token: undefined,
       maxAgents: () => 3,
     };
     const loop = new Loop(deps, { pollMs: 50 });
