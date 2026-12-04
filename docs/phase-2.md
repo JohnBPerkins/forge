@@ -65,7 +65,7 @@ Out:
   *Done when:* integration tests show, for two projects with different `egress` lists, each project's hosts reachable from its sandboxes and the other project's blocked, and the model API unreachable from a check sandbox.
   *Changed:* the model API's hosts come from the agent adapter (`hosts`), so a check sandbox never gets them, even when a manifest lists them.
 
-- [ ] **7. Sandbox templates and Claude Code lockdown**
+- [x] **7. Sandbox templates and Claude Code lockdown**
   Replace sbx's unpinned `claude:latest` and `shell:latest` kits with Forge's own versioned templates: one for agent runs and one for check sandboxes.
   - **Tools:** both templates include Bun and gitleaks at Forge's pinned versions, so a project check no longer downloads them on every run. In Phase 1 the `forge` project's check downloads both on each run.
   - **Agent template:** pins the Claude Code version and bakes in a managed settings file the agent can't edit. The settings confine writes to the workspace, add hooks that block `git push`, edits under `.github/workflows/` and reads of credential paths, and turn self-update off.
@@ -74,6 +74,8 @@ Out:
   *Done when:*
   - a test inside a real sandbox attempts each blocked action and each one fails, including `sudo`;
   - the `forge` project's check runs without downloading anything.
+  *Changed:* the templates are Docker's kit images (`sbx/claude`, `sbx/shell`) pinned by digest, which pins Claude Code (2.1.335), with sudo removed (the package, not just the rule), Bun and gitleaks added, and for agents the managed settings and a guard hook (`templates/guard.sh`) baked in root-owned. They're loaded with `sbx template load` and used with `-t`, and named by a hash of their files. `forge up` fetches missing ones from its own release. The adapter no longer writes the settings at run time; it refuses to start Claude Code unless they're exactly Forge's. The settings also allow only managed hooks. sbx still fetches the kit's manifest from Docker Hub on every create, even pinned by digest; CI puts a caching mirror in front so each job costs about two pulls (`docs/sbx-notes.md`, "Templates"). `test/security/sandbox-lockdown.test.ts` attempts each blocked action in real sandboxes in CI. The guard's blocks are tested by feeding it each tool call as Claude Code would, not by a live model run. "Without downloading anything" covers Bun and gitleaks; `bun install` still fetches the project's packages.
+
 
 - [x] **8. Spend caps and the kill switch**
   Add per-project daily and monthly caps and one machine-wide monthly cap, all in config or manifests. In the app, Pause on a project stops new work for it, and Stop all agents on the main window stops every sandbox and pauses everything. Phase 4's Settings window gets the same control. Both go through the admin API. Reaching any cap pauses the affected work and records why.
@@ -108,6 +110,7 @@ Out:
 - [ ] **13. Release build**
   Pushing a version tag builds the Linux and macOS binaries and the sandbox templates, with checksums, as a draft release.
   *Done when:* a tag produces the binaries, the templates and their checksums.
+  *Status:* `bun run release --templates` adds `forge-agent-<hash>.tar.gz` and `forge-check-<hash>.tar.gz` to the release and to `SHA256SUMS`, and the release workflow passes it. Ticks once a tag has produced them.
 
 - [x] **14. Deploy to validator**
   `forge update <tag>` installs a release from task 13 on the server, in this order:
