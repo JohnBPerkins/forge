@@ -32,7 +32,16 @@ export interface Manifest {
   always_needs_you: string[];
   /** What a failing GitHub repo check does: refuse to run (default) or only warn. */
   github_check: "enforce" | "warn";
+  /**
+   * CI secrets the owner accepts an agent's code could read, because a workflow
+   * that runs on agent branches uses them. Only for secrets that are harmless if
+   * they leak, such as a read-only token for public images.
+   */
+  agent_readable_ci_secrets: string[];
 }
+
+/** A GitHub Actions secret name. */
+const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export class ManifestError extends Error {
   constructor(
@@ -94,7 +103,7 @@ class Checker {
   }
 }
 
-const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress", "never_touch", "always_needs_you", "github_check"] as const;
+const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress", "never_touch", "always_needs_you", "github_check", "agent_readable_ci_secrets"] as const;
 
 /** Validate a manifest's text. `file` names it in errors and must be `<project>.yaml`. */
 export function parseManifest(text: string, file: string): Manifest {
@@ -185,6 +194,15 @@ export function parseManifest(text: string, file: string): Manifest {
   const alwaysNeedsYou = pathList(c, top.always_needs_you, "always_needs_you");
   const githubCheck = top.github_check ?? "enforce";
   if (githubCheck !== "enforce" && githubCheck !== "warn") c.fail("github_check", `must be "enforce" or "warn"`);
+  const ciSecrets: string[] = [];
+  if (top.agent_readable_ci_secrets !== undefined) {
+    if (!Array.isArray(top.agent_readable_ci_secrets)) c.fail("agent_readable_ci_secrets", "must be a list of secret names");
+    else
+      top.agent_readable_ci_secrets.forEach((n, i) => {
+        if (typeof n !== "string" || !SECRET_NAME.test(n)) c.fail(`agent_readable_ci_secrets[${i}]`, "must be a secret name such as DOCKER_TOKEN");
+        else ciSecrets.push(n);
+      });
+  }
 
   if (c.problems.length > 0) throw new ManifestError(file, c.problems);
   return {
@@ -198,6 +216,7 @@ export function parseManifest(text: string, file: string): Manifest {
     never_touch: neverTouch,
     always_needs_you: alwaysNeedsYou,
     github_check: githubCheck as "enforce" | "warn",
+    agent_readable_ci_secrets: ciSecrets,
   };
 }
 

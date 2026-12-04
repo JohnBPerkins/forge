@@ -103,9 +103,19 @@ describe("workflows", () => {
     expect(workflowProblems("w.yml", "on: pull_request\njobs:\n  d:\n    steps:\n      - run: x ${{ secrets.GITHUB_TOKEN }}\n")).toEqual([]);
   });
 
-  test("Forge's own workflows pass", () => {
+  test("a secret the manifest lists in agent_readable_ci_secrets is allowed; any other still isn't", () => {
+    const two = "on: pull_request\njobs:\n  d:\n    steps:\n      - run: x ${{ secrets.PUBLIC_PULL }} ${{ secrets.DEPLOY_KEY }}\n";
+    expect(workflowProblems("w.yml", two, ["PUBLIC_PULL"]).map((p) => p.what)).toEqual([
+      "w.yml uses secrets (DEPLOY_KEY) and runs on agent branches, so an agent's code could read them",
+    ]);
+    expect(workflowProblems("w.yml", two, ["PUBLIC_PULL", "DEPLOY_KEY"])).toEqual([]);
+    const dynamic = "on: pull_request\njobs:\n  d:\n    steps:\n      - run: x ${{ secrets[matrix.name] }}\n";
+    expect(workflowProblems("w.yml", dynamic, ["PUBLIC_PULL"])).toHaveLength(1);
+  });
+
+  test("Forge's own workflows pass, with the Docker token its forge manifest lists", () => {
     for (const f of ["ci.yml", "release.yml"]) {
-      expect(workflowProblems(f, readFileSync(join(import.meta.dir, "../../.github/workflows", f), "utf8"))).toEqual([]);
+      expect(workflowProblems(f, readFileSync(join(import.meta.dir, "../../.github/workflows", f), "utf8"), ["SBX_DOCKER_TOKEN"])).toEqual([]);
     }
   });
 

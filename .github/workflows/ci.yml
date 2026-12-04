@@ -27,3 +27,43 @@ jobs:
       - run: bun test
       - run: bun run build
       - run: ./dist/forge version
+
+  security-sandboxes:
+    # AGENTS.md's rules tested on real Docker Sandboxes (Phase 2, task 12).
+    # Agent PRs run this job too, so their code could read SBX_DOCKER_TOKEN. The forge
+    # manifest lists it in agent_readable_ci_secrets: keep it a "Public Repo Read-only" token.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Install gitleaks (pinned; must match GITLEAKS_VERSION in src/checks/secret-scan.ts)
+        run: |
+          curl -sSfL -o /tmp/gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tgz" | sha256sum -c -
+          sudo tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks
+      - name: Install Docker Sandboxes
+        run: |
+          sudo chmod 666 /dev/kvm
+          curl -fsSL https://get.docker.com | sudo REPO_ONLY=1 sh
+          sudo apt-get install -y "docker-sbx=0.55.0-*"
+          sbx version
+      - name: Sign in to Docker, and deny all network by default
+        env:
+          DOCKER_USER: ${{ vars.SBX_DOCKER_USER }}
+          DOCKER_TOKEN: ${{ secrets.SBX_DOCKER_TOKEN }}
+        run: |
+          echo "$DOCKER_TOKEN" | sbx login --username "$DOCKER_USER" --password-stdin
+          sbx policy init deny-all
+      - name: Fetch the sandbox image once, outside the tests' timeouts
+        run: |
+          mkdir -p "$RUNNER_TEMP/warm"
+          sbx create --name forge-warm --no-progress shell "$RUNNER_TEMP/warm"
+          sbx rm --force forge-warm
+      # A full run starts two real sandboxes, which takes longer than bun's 5-second default.
+      - run: bun test --timeout 300000 test/security
+        env:
+          FORGE_INTEGRATION: "1"

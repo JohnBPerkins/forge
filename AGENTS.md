@@ -32,6 +32,7 @@ bun run typecheck    # tsc --noEmit
 bun run build        # compile ./dist/forge
 bun run forge -- help
 FORGE_INTEGRATION=1 bun test test/integration   # real Docker Sandboxes, on validator only
+FORGE_INTEGRATION=1 bun test --timeout 300000 test/security   # the security suite on real sandboxes; CI runs it on every PR
 ```
 
 ## Layout
