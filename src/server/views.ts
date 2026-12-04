@@ -4,6 +4,7 @@
  */
 import { hostname } from "node:os";
 import type { CheckResult } from "../checks/types";
+import { MACHINE, pauses, type Pause } from "../core/caps";
 import type { Db } from "../core/db";
 import { describe } from "../core/describe";
 import { ticketEvents } from "../core/events";
@@ -41,8 +42,8 @@ export interface Item extends Ticket {
 }
 
 export interface Board {
-  machine: { name: string; sandboxes: number; running: number };
-  projects: { name: string; needs_you: number; problem: string | null }[];
+  machine: { name: string; sandboxes: number; running: number; paused: Pause | null };
+  projects: { name: string; needs_you: number; problem: string | null; paused: Pause | null }[];
   items: Item[];
 }
 
@@ -122,9 +123,15 @@ export function board(db: Db, home: string, sandboxes: number): Board {
 
   const needs = new Map<string, number>();
   for (const i of items) if (i.kind === "needs_you" || i.kind === "pr") needs.set(i.project, (needs.get(i.project) ?? 0) + 1);
+  const paused = new Map(pauses(db).map((p) => [p.scope, p]));
   return {
-    machine: { name: hostname(), sandboxes, running: items.filter((i) => i.kind === "running").length },
-    projects: listProjects(home).map((p) => ({ name: p.name, needs_you: needs.get(p.name) ?? 0, problem: p.problem })),
+    machine: { name: hostname(), sandboxes, running: items.filter((i) => i.kind === "running").length, paused: paused.get(MACHINE) ?? null },
+    projects: listProjects(home).map((p) => ({
+      name: p.name,
+      needs_you: needs.get(p.name) ?? 0,
+      problem: p.problem,
+      paused: paused.get(`project:${p.name}`) ?? null,
+    })),
     items,
   };
 }

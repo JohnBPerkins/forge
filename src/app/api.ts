@@ -1,10 +1,12 @@
 /** The app's side of the admin API. */
 import type { LogLine } from "../core/runlog";
 import type { Ticket } from "../core/tickets";
-import type { DiffLine, ProjectDetail } from "../server/projects";
+import type { Pause, Spent } from "../core/caps";
+import type { DiffLine, ProjectDetail as ProjectFile } from "../server/projects";
 import type { Board, Item, TicketDetail } from "../server/views";
 
-export type { Board, DiffLine, Item, LogLine, ProjectDetail, Ticket, TicketDetail };
+export type { Board, DiffLine, Item, LogLine, Pause, Ticket, TicketDetail };
+export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
 export class ApiError extends Error {
   constructor(
@@ -46,6 +48,9 @@ export const reject = (id: number) => post(`/api/tickets/${id}/reject`);
 export const remove = (id: number) => post(`/api/tickets/${id}/remove`);
 export const runNext = (id: number) => post(`/api/tickets/${id}/run-next`);
 export const stop = (id: number) => post(`/api/tickets/${id}/stop`);
+export const stopAll = () => post("/api/stop-all");
+export const resumeAll = () => post("/api/resume");
+export const pauseProject = (name: string, on: boolean) => post(`/api/projects/${encodeURIComponent(name)}/${on ? "pause" : "resume"}`);
 
 export const previewProject = (name: string, text: string) =>
   post<{ diff: DiffLine[]; problems: string[]; hash: string }>(`/api/projects/${encodeURIComponent(name)}/preview`, { text });

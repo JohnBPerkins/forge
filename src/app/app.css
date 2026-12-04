@@ -52,7 +52,7 @@ a:hover { color: #7db5ff; }
 
 /* Sidebar */
 .sidebar {
-  flex: 1 1 210px;
+  flex: 0 0 210px;
   max-width: 100%;
   background: var(--sidebar);
   border-right: 1px solid var(--divider);
@@ -60,6 +60,12 @@ a:hover { color: #7db5ff; }
   display: flex;
   flex-direction: column;
   gap: 14px;
+  /* Stays in view, so Stop all agents is always one click away. */
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100vh;
+  overflow-y: auto;
 }
 .nav-group { display: flex; flex-direction: column; gap: 2px; }
 .nav-heading { padding: 0 8px 3px; font-size: 11px; font-weight: 600; color: var(--text-3); }
@@ -97,6 +103,10 @@ a:hover { color: #7db5ff; }
 .machine-line > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bar { height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
 .bar > div { height: 3px; background: rgba(255, 255, 255, 0.62); }
+.link-button { align-self: flex-start; padding: 0; border: 0; background: transparent; color: var(--text-2); font-size: 12px; }
+.link-button:hover { color: var(--text); }
+.link-button.stop { color: var(--stop); }
+.paused { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--stop); }
 
 /* List */
 .list {

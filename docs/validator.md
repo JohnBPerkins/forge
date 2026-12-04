@@ -49,6 +49,10 @@ Then open `https://<validator's tailnet name>/`. Everything happens there:
 - **Queued** runs top to bottom. Run next moves a ticket to the top; Remove closes it.
 - **Projects** show each manifest's rules. Edit rules shows the change as a diff and commits it to `~/.forge/control` once you confirm; runs that start afterwards use it.
 - Every ticket's **History** is its audit log, step by step.
+- **Stop all agents** (bottom of the sidebar) stops every sandbox at once and starts nothing new until you click Resume. Running tickets come back to Needs you.
+- **Pause project** on a project's rules stops new work for it; running tickets finish.
+
+Spend caps pause work by themselves: `limits.spend_per_day_usd` and `limits.spend_per_month_usd` in a manifest, and `spend_per_month_usd` in config.yaml for the whole machine. They count API-equivalent spend, in UTC days and months. A run that reaches a cap is stopped and comes back to Needs you, and the project (or the machine) stays paused until you resume it.
 
 `forge usage` still prints tokens and API-equivalent cost, until the Usage screen arrives in Phase 4.
 

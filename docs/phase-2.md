@@ -69,9 +69,10 @@ Out:
   - a test inside a real sandbox attempts each blocked action and each one fails, including `sudo`;
   - the `forge` project's check runs without downloading anything.
 
-- [ ] **8. Spend caps and the kill switch**
+- [x] **8. Spend caps and the kill switch**
   Add per-project daily and monthly caps and one machine-wide monthly cap, all in config or manifests. In the app, Pause on a project stops new work for it, and Stop all agents on the main window stops every sandbox and pauses everything. Phase 4's Settings window gets the same control. Both go through the admin API. Reaching any cap pauses the affected work and records why.
   *Done when:* tests show each cap pausing work, and Stop all agents leaving no sandbox running.
+  *Changed:* caps count Forge's API-equivalent spend in UTC days and months: `limits.spend_per_day_usd` and `limits.spend_per_month_usd` in manifests, `spend_per_month_usd` in config.yaml, all optional. They're checked when a ticket is claimed and on every model call during a run, against live spend, so a project's concurrent runs can't jointly overshoot. A run stopped at a cap comes back to Needs you. Stop all agents also sends running tickets back to Needs you, and Resume undoes the pause. Stop all sits at the bottom of the sidebar, which stays in view.
 
 - [ ] **9. GitHub repo check**
   When a project is added and before each run, Forge checks each of its repos:
