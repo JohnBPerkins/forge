@@ -240,9 +240,9 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
         continue;
       }
       if (e.kind === "result") reportedUsd = e.costUsd;
-      const line = e.kind === "text" ? e.text : e.kind === "tool" ? `[${e.name}]` : e.kind === "output" ? e.line : undefined;
+      const line = e.kind === "text" ? e.text : e.kind === "tool" ? `[${e.name}]${e.detail !== undefined ? ` ${e.detail}` : ""}` : e.kind === "output" ? e.line : undefined;
       if (line === undefined) continue;
-      log.add(e.kind === "text" ? "text" : e.kind === "tool" ? "tool" : "output", e.kind === "tool" ? e.name : line);
+      log.add(e.kind === "text" ? "text" : e.kind === "tool" ? "tool" : "output", line);
       out.tail.push(line);
       if (out.tail.length > TAIL_LINES) out.tail.shift();
     }

@@ -36,7 +36,16 @@ describe("parseStreamLine", () => {
 
   test("tool calls", () => {
     const line = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "ls" } }] } });
-    expect(parseStreamLine(line)).toEqual([{ kind: "tool", name: "Bash" }]);
+    expect(parseStreamLine(line)).toEqual([{ kind: "tool", name: "Bash", detail: "ls" }]);
+  });
+
+  test("a tool call's detail is one line, cut short, and absent when there's nothing to show", () => {
+    const call = (input: unknown) => parseStreamLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "T", input }] } }));
+    expect(call({ file_path: "src/cli.ts" })).toEqual([{ kind: "tool", name: "T", detail: "src/cli.ts" }]);
+    expect(call({ command: "git status\n  && ls" })).toEqual([{ kind: "tool", name: "T", detail: "git status && ls" }]);
+    const long = call({ command: "x".repeat(500) })[0];
+    expect(long?.kind === "tool" && long.detail?.length).toBe(200);
+    expect(call({ todos: [] })).toEqual([{ kind: "tool", name: "T" }]);
   });
 
   test("an error result is not ok", () => {

@@ -579,7 +579,7 @@ function NeedsYou({ item, d, note, setNote }: { item: Item; d: TicketDetail | nu
         <h3>Why it's waiting for you</h3>
         <p>{item.reason ?? "Forge stopped on it."}</p>
       </section>
-      {d?.result?.notes != null && (
+      {d?.result?.notes != null && !(item.reason ?? "").includes(d.result.notes) && (
         <section class="block">
           <h3>Notes from the agent</h3>
           <p class="pre">{d.result.notes}</p>
@@ -666,7 +666,7 @@ function Running({ item }: { item: Item }) {
         {lines.map((l) => (
           <div class="log-line">
             <span class="log-time">{clock(l.at)}</span>
-            <span class={`log-text ${l.kind}`}>{l.kind === "tool" ? `[${l.line}]` : l.line}</span>
+            <span class={`log-text ${l.kind}`}>{l.kind === "tool" && !l.line.startsWith("[") ? `[${l.line}]` : l.line}</span>
           </div>
         ))}
       </div>
@@ -679,7 +679,13 @@ function Queued({ item }: { item: Item }) {
   const ahead = (item.position ?? 1) - 1;
   return (
     <div class="stack">
-      <p class="lead">{ahead === 0 ? "Starts as soon as a sandbox frees up." : `Starts after ${ahead} ${ahead === 1 ? "ticket" : "tickets"} ahead of it.`}</p>
+      <p class="lead">
+        {item.held !== null
+          ? `On hold: ${item.held.reason}. It starts once you resume ${item.held.scope === "machine" ? "Forge" : "the project"}.`
+          : ahead === 0
+            ? "Starts as soon as a sandbox frees up."
+            : `Starts after ${ahead} ${ahead === 1 ? "ticket" : "tickets"} ahead of it.`}
+      </p>
       {item.note !== null && (
         <section class="block">
           <h3>Your note for the next agent</h3>
@@ -897,7 +903,7 @@ function Rules({ name, reload, control }: { name: string; reload: () => void; co
         <h2>{p.exists ? "Rules and limits" : `New project: ${name}`}</h2>
         <Meta rows={meta} />
         {error !== null && <p class="error">{error}</p>}
-        {p.paused !== null && <p class="error">Paused: {p.paused.reason}. Its queued tickets wait until you resume it.</p>}
+        {p.paused !== null && <p class="error">Paused: {p.paused.reason}. Running tickets finish; queued ones wait until you resume it. To stop running ones too, use Stop on each, or Stop all agents.</p>}
         <div class="rule" />
         {editing !== null && review === null && (
           <div class="stack wide">

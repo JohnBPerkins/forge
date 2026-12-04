@@ -4,7 +4,7 @@
  */
 import { hostname } from "node:os";
 import type { CheckResult } from "../checks/types";
-import { MACHINE, pauses, type Pause } from "../core/caps";
+import { MACHINE, pauseOf, pauses, projectScope, type Pause } from "../core/caps";
 import type { Db } from "../core/db";
 import { describe } from "../core/describe";
 import { ticketEvents } from "../core/events";
@@ -39,6 +39,8 @@ export interface Item extends Ticket {
   run: RunInfo | null;
   /** 1-based place in the queue, for Queued items. */
   position: number | null;
+  /** For Queued items: the pause holding it back (Stop all, a cap, or its project's), if any. */
+  held: Pause | null;
 }
 
 export interface Board {
@@ -107,7 +109,8 @@ function kindOf(t: Ticket, prs: PrRow[]): ItemKind | null {
 function toItem(db: Db, t: Ticket, prs: PrRow[], manifest: (p: string) => Manifest | null, position: number | null): Item | null {
   const kind = kindOf(t, prs);
   if (kind === null) return null;
-  return { ...t, kind, prs, run: kind === "running" ? runInfo(db, t, manifest(t.project)) : null, position };
+  const held = kind === "queued" ? (pauseOf(db, MACHINE) ?? pauseOf(db, projectScope(t.project))) : null;
+  return { ...t, kind, prs, run: kind === "running" ? runInfo(db, t, manifest(t.project)) : null, position, held };
 }
 
 export function board(db: Db, home: string, sandboxes: number, control = "local"): Board {

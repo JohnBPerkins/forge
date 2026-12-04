@@ -35,13 +35,13 @@ Add a project in the app (New project in the sidebar), or copy `~/.forge/control
 `forge up` serves the app's admin API on `127.0.0.1:7420` (`admin_port` in config.yaml). Tailscale publishes it to your tailnet and tells Forge who is asking. Forge answers only the logins listed in `owners`.
 
 ```bash
-sudo tailscale serve --bg http://127.0.0.1:7420    # once; it survives reboots
-tailscale serve status                             # shows https://<validator's tailnet name>/
+sudo tailscale serve --bg --https=8443 http://127.0.0.1:7420    # once; it survives reboots
+tailscale serve status    # shows https://<validator's tailnet name>:8443
 ```
 
-On validator, run `tailscale serve` with `--https=8443`, because another service holds ports 80 and 443.
+Port 8443 because another service already holds 80 and 443 on validator. Without `:8443` you reach that service, not Forge. If the page is a blank `502`, Tailscale is fine but `forge up` isn't running.
 
-From your Mac, open `https://<validator's tailnet name>/api/me`. The first time, the reply names your login and says it isn't an owner. Add that login to `~/.forge/config.yaml`, then restart Forge:
+From your Mac, open `https://<validator's tailnet name>:8443/api/me`. The first time, the reply names your login and says it isn't an owner. Add that login to `~/.forge/config.yaml`, then restart Forge:
 
 ```yaml
 owners: [you@example.com]
@@ -49,7 +49,7 @@ owners: [you@example.com]
 
 Requests from tagged devices carry no login, so they're refused.
 
-Then open `https://<validator's tailnet name>/`. Everything happens there:
+Then open `https://<validator's tailnet name>:8443/`. Everything happens there:
 
 - **Quick entry** (the pencil above the list, or ⌘N) adds a ticket: the first line is its title, the rest is what the agent reads, and an optional acceptance command must pass before Forge pushes.
 - **Needs you** holds tickets Forge stopped on, each saying why, with the checks it ran. Send back queues the ticket again with your note for the next agent; Reject closes it. Pull requests whose checks passed wait here too, linking to GitHub, until they're merged or closed.
