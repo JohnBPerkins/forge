@@ -76,6 +76,9 @@ describe("parseManifest", () => {
     ["permissions.push", "agent/*", "main", `"agent/*"`],
     ["egress", [], "github.com", "list of host names"],
     ["egress", ["*.npmjs.org"], ["https://github.com"], "host name"],
+    ["egress", ["registry.npmjs.org"], ["host.docker.internal"], "public host"],
+    ["egress", ["github.com"], ["validator.tail1234.ts.net"], "public host"],
+    ["egress", ["github.com"], ["printer.local"], "public host"],
   ];
 
   for (const [field, good, bad, problem] of cases) {

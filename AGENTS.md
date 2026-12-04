@@ -43,6 +43,7 @@ src/runner/         sandbox runners (Docker Sandboxes, fake)
 src/agents/         agent adapters (Claude Code, fake)
 src/checks/         acceptance tests, project checks, secret scan, CI-file guard
 src/git/            cloning, committing, pushing, opening PRs
+src/server/         the admin API the app calls
 test/               mirrors src/; integration tests live in test/integration/
 docs/               phase specs and notes; docs/design/ holds the app mockups
 ```

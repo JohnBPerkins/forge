@@ -40,6 +40,11 @@ export class ManifestError extends Error {
 const PROJECT_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
 const HOST = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+/**
+ * Names that point at this machine or its private networks, where the admin
+ * API lives. IP addresses and bare names like `localhost` already fail HOST.
+ */
+const PRIVATE_SUFFIXES = [".internal", ".localhost", ".local", ".home.arpa", ".ts.net"];
 const AGENT = /^claude-code\/([A-Za-z0-9._-]+)$/;
 
 type Obj = Record<string, unknown>;
@@ -162,6 +167,7 @@ export function parseManifest(text: string, file: string): Manifest {
   else {
     top.egress.forEach((h, i) => {
       if (typeof h !== "string" || !HOST.test(h)) c.fail(`egress[${i}]`, `must be a host name such as github.com`);
+      else if (PRIVATE_SUFFIXES.some((s) => h.endsWith(s))) c.fail(`egress[${i}]`, `must be a public host: "${h}" could reach this machine or its tailnet`);
       else egress.push(h);
     });
   }

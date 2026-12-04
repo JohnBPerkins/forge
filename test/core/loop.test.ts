@@ -187,9 +187,15 @@ describe("forge up and run-once", () => {
     let stop: () => void = () => {};
     const done = up([], io, s.env, s.make, (fn) => (stop = fn), 10_000);
     await waitFor(() => io.stdout.some((l) => l.startsWith(`ticket ${s.forge.ticketId}: done`)), 20_000);
+    // The admin API is up while Forge runs, and refuses a caller with no Tailscale identity.
+    const url = io.stdout.find((l) => l.startsWith("forge up: admin API on "))?.slice("forge up: admin API on ".length);
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect((await fetch(`${url}/api/me`)).status).toBe(403);
+    expect(io.stdout).toContain("forge up: config.yaml lists no owners, so the admin API refuses every request");
     stop();
     expect(await done).toBe(0);
     expect(io.stdout.at(-1)).toBe("forge up: stopped");
+    await expect(fetch(`${url}/api/me`)).rejects.toThrow();
     expect(existsSync(join(s.forge.home, "forge.pid"))).toBe(false);
   }, 30_000);
 

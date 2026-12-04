@@ -1,5 +1,5 @@
 /** Shared test fixtures: local bare "origins", run workspaces and a scripted agent's commits. */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { init } from "../src/commands/init";
 import { loadConfig } from "../src/core/config";
@@ -76,6 +76,9 @@ export async function makeToyForge(opts: ToyOptions = {}) {
   const root = tempDir();
   const home = join(root, ".forge");
   await init(capture(), { FORGE_HOME: home });
+  // A free port, so a test's forge up never collides with a real Forge.
+  const config = paths(home).config;
+  writeFileSync(config, readFileSync(config, "utf8").replace("admin_port: 7420", "admin_port: 0"));
   const origin = await makeOrigin(root, "site");
   writeFileSync(
     join(paths(home).projects, "toy.yaml"),

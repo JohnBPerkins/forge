@@ -5,6 +5,8 @@ control: local        # manifests live in ./control (a local git repo, never pus
 token_source: file    # GitHub token in ./secrets/github-token (mode 600)
 sandboxes: 3          # sandboxes this machine may run at once
 # runs_dir: ~/.forge-runs   # run working copies; must be outside this folder
+admin_port: 7420      # the app and admin API, on 127.0.0.1 only; publish it with tailscale serve
+owners: []            # Tailscale logins allowed to use the app, e.g. [you@example.com]
 `;
 
 export const EXAMPLE_MANIFEST = `# Example project. Copy this file to projects/<name>.yaml and edit it.
