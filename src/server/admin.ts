@@ -4,25 +4,61 @@
  * adds the caller's Tailscale login, which must be one of config's `owners`.
  * Sandboxes can't reach it: their egress is deny-all plus their manifest's
  * hosts, and manifests can't name this machine (see manifest.ts).
+ *
+ * Tailscale vouches for the device, not the page, so any web page the owner
+ * opens could send requests here with the owner's identity attached. Writes
+ * therefore need a JSON body, a custom header (which a cross-site page can't
+ * send without a CORS preflight this API never grants) and, when the browser
+ * sends one, an Origin matching the host.
  */
 import type { Server } from "bun";
 import app from "../app/index.html";
 import type { Db } from "../core/db";
-import { eventsAfter, latestEventId } from "../core/events";
-import { listTickets } from "../core/tickets";
+import { eventsAfter, latestEventId, recordEvent } from "../core/events";
+import { ManifestError, loadManifest } from "../core/manifest";
+import { runLogAfter } from "../core/runlog";
+import { addTicket, getTicket, listTickets, runNext, sendBack, transition, TransitionError } from "../core/tickets";
+import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
+import { board, ticketDetail } from "./views";
 
 /** The header `tailscale serve` sets to the caller's login. */
 export const OWNER_HEADER = "Tailscale-User-Login";
+/** Every write must carry it; see the file comment. */
+export const WRITE_HEADER = "X-Forge-Request";
+const MAX_BODY = 256 * 1024;
+
+/** What the running loop lets the app do. Absent when no loop runs in this process. */
+export interface LoopControl {
+  /** Stop one running ticket; false if it isn't running here. */
+  stopTicket(ticketId: number): boolean;
+  /** Look for queued work now. */
+  poke(): void;
+}
 
 export interface AdminDeps {
   db: Db;
+  /** The control folder, for manifests. */
+  home: string;
   owners: readonly string[];
+  /** config.yaml's `sandboxes`, shown in the sidebar. */
+  sandboxes: number;
+  control?: LoopControl;
   /** How often the event stream looks for new events. */
   pollMs?: number;
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
-const refuse = (status: number, error: string) => json({ error }, status);
+const refuse = (status: number, error: string, problems?: string[]) => json({ error, ...(problems !== undefined && { problems }) }, status);
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly problems?: string[],
+  ) {
+    super(message);
+  }
+}
 
 /** The request's owner login, or null if it has none or it isn't an owner. */
 export function ownerOf(req: Request, owners: readonly string[]): string | null {
@@ -30,8 +66,164 @@ export function ownerOf(req: Request, owners: readonly string[]): string | null 
   return login !== null && owners.includes(login) ? login : null;
 }
 
-export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<undefined>) => Response {
-  return (req, server) => {
+/** Refuses a write that a page on another site could have sent. */
+function checkWrite(req: Request): void {
+  if (req.headers.get(WRITE_HEADER) !== "1") throw new HttpError(403, `writes need the ${WRITE_HEADER} header`);
+  if (!(req.headers.get("Content-Type") ?? "").startsWith("application/json")) throw new HttpError(415, "writes take a JSON body");
+  const origin = req.headers.get("Origin");
+  if (origin === null) return;
+  // tailscale serve passes on the host the browser asked for, as Host and X-Forwarded-Host.
+  const hosts = [req.headers.get("Host"), req.headers.get("X-Forwarded-Host"), new URL(req.url).host];
+  if (!hosts.includes(URL.parse(origin)?.host ?? "")) throw new HttpError(403, `requests from ${origin} aren't allowed`);
+}
+
+async function body(req: Request): Promise<Record<string, unknown>> {
+  const text = await req.text();
+  if (text.length > MAX_BODY) throw new HttpError(413, "request body is too large");
+  if (text.trim() === "") return {};
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "the body isn't valid JSON");
+  }
+  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new HttpError(400, "the body must be a JSON object");
+  return v as Record<string, unknown>;
+}
+
+/** A string field. Optional fields may be absent, null or blank. */
+function str(b: Record<string, unknown>, key: string, required: boolean): string | undefined {
+  const v = b[key];
+  if (v === undefined || v === null || (!required && typeof v === "string" && v.trim() === "")) {
+    if (required) throw new HttpError(400, `"${key}" is required`);
+    return undefined;
+  }
+  if (typeof v !== "string" || v.trim() === "") throw new HttpError(400, `"${key}" must be a non-empty string`);
+  return v;
+}
+
+type Handler = (req: Request, url: URL, login: string, m: RegExpExecArray, server?: Server<undefined>) => Response | Promise<Response>;
+
+export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<undefined>) => Promise<Response> {
+  const { db } = deps;
+  const ticketOr404 = (id: string) => {
+    const t = getTicket(db, Number(id));
+    if (t === null) throw new HttpError(404, `no ticket ${id}`);
+    return t;
+  };
+  const closeTicket = (id: string, why: string) => {
+    const t = ticketOr404(id);
+    return json({ ticket: transition(db, t.id, "closed", why) });
+  };
+
+  const routes: [string, RegExp, Handler][] = [
+    ["GET", /^\/api\/me$/, (_r, _u, login) => json({ login })],
+    ["GET", /^\/api\/board$/, () => json(board(db, deps.home, deps.sandboxes))],
+    ["GET", /^\/api\/tickets$/, () => json({ tickets: listTickets(db) })],
+    [
+      "GET",
+      /^\/api\/tickets\/(\d+)$/,
+      (_r, _u, _l, m) => {
+        const d = ticketDetail(db, deps.home, Number(m[1]));
+        return d === null ? refuse(404, `no ticket ${m[1]}`) : json(d);
+      },
+    ],
+    [
+      "GET",
+      /^\/api\/runs\/(\d+)\/log$/,
+      (_r, url, _l, m) => {
+        const after = Number(url.searchParams.get("after") ?? "0");
+        return json({ lines: runLogAfter(db, Number(m[1]), Number.isInteger(after) ? after : 0) });
+      },
+    ],
+    [
+      "GET",
+      /^\/api\/events$/,
+      (req, url, _l, _m, server) => {
+        server?.timeout(req, 0);
+        return eventStream(deps, req, url);
+      },
+    ],
+    ["GET", /^\/api\/projects\/([^/]+)$/, async (_r, _u, _l, m) => json(await readProject(deps.home, decodeURIComponent(m[1]!)))],
+    [
+      "POST",
+      /^\/api\/tickets$/,
+      async (req) => {
+        const b = await body(req);
+        const project = str(b, "project", true)!;
+        const title = str(b, "title", true)!;
+        if (title.includes("\n")) throw new HttpError(400, "the title is one line");
+        loadManifest(deps.home, project);
+        const text = str(b, "body", false);
+        const accept = str(b, "accept", false);
+        const t = addTicket(db, {
+          project,
+          title: title.trim(),
+          ...(text !== undefined && { body: text.trim() }),
+          ...(accept !== undefined && { accept: accept.trim() }),
+        });
+        deps.control?.poke();
+        return json({ ticket: t }, 201);
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/tickets\/(\d+)\/send-back$/,
+      async (req, _u, _l, m) => {
+        const b = await body(req);
+        const t = ticketOr404(m[1]!);
+        const note = b.note ?? "";
+        if (typeof note !== "string") throw new HttpError(400, `"note" must be a string`);
+        const sent = sendBack(db, t.id, note);
+        deps.control?.poke();
+        return json({ ticket: sent });
+      },
+    ],
+    ["POST", /^\/api\/tickets\/(\d+)\/reject$/, async (req, _u, login, m) => (await body(req), closeTicket(m[1]!, `Rejected by ${login}`))],
+    ["POST", /^\/api\/tickets\/(\d+)\/remove$/, async (req, _u, login, m) => (await body(req), closeTicket(m[1]!, `Removed from the queue by ${login}`))],
+    [
+      "POST",
+      /^\/api\/tickets\/(\d+)\/run-next$/,
+      async (req, _u, _l, m) => {
+        await body(req);
+        const t = runNext(db, ticketOr404(m[1]!).id);
+        deps.control?.poke();
+        return json({ ticket: t });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/tickets\/(\d+)\/stop$/,
+      async (req, _u, login, m) => {
+        await body(req);
+        const t = ticketOr404(m[1]!);
+        if (t.state !== "running") throw new HttpError(409, `ticket ${t.id} isn't running`);
+        if (deps.control?.stopTicket(t.id) !== true) throw new HttpError(409, `ticket ${t.id} isn't running in this Forge`);
+        recordEvent(db, { kind: "ticket.stop", ticketId: t.id, data: { by: login } });
+        return json({ stopping: true }, 202);
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/projects\/([^/]+)\/preview$/,
+      async (req, _u, _l, m) => {
+        const text = str(await body(req), "text", true)!;
+        return json(previewEdit(deps.home, decodeURIComponent(m[1]!), text));
+      },
+    ],
+    [
+      "PUT",
+      /^\/api\/projects\/([^/]+)$/,
+      async (req, _u, login, m) => {
+        const b = await body(req);
+        const text = str(b, "text", true)!;
+        const base = typeof b.base === "string" ? b.base : "";
+        return json(await saveProject(deps.home, decodeURIComponent(m[1]!), text, base, login));
+      },
+    ],
+  ];
+
+  return async (req, server) => {
     const login = ownerOf(req, deps.owners);
     if (login === null) {
       const who = req.headers.get(OWNER_HEADER);
@@ -39,17 +231,19 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       return refuse(403, why);
     }
     const url = new URL(req.url);
-    if (req.method !== "GET") return refuse(405, `${req.method} isn't allowed here`);
-    switch (url.pathname) {
-      case "/api/me":
-        return json({ login });
-      case "/api/tickets":
-        return json({ tickets: listTickets(deps.db) });
-      case "/api/events":
-        server?.timeout(req, 0);
-        return eventStream(deps, req, url);
-      default:
-        return refuse(404, `no route ${url.pathname}`);
+    const matching = routes.map(([method, re, h]) => [method, re.exec(url.pathname), h] as const).filter(([, m]) => m !== null);
+    if (matching.length === 0) return refuse(404, `no route ${url.pathname}`);
+    const route = matching.find(([method]) => method === req.method);
+    if (route === undefined) return refuse(405, `${req.method} isn't allowed here`);
+    try {
+      if (req.method !== "GET") checkWrite(req);
+      return await route[2](req, url, login, route[1]!, server);
+    } catch (e) {
+      if (e instanceof HttpError) return refuse(e.status, e.message, e.problems);
+      if (e instanceof ProjectEditError) return refuse(e.status, e.message, e.problems);
+      if (e instanceof TransitionError) return refuse(409, e.message);
+      if (e instanceof ManifestError) return refuse(422, e.message, e.problems);
+      return refuse(500, `Forge error: ${(e as Error).message}`);
     }
   };
 }

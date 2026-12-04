@@ -108,7 +108,8 @@ describe.skipIf(!ON)("the admin API from inside a sandbox", () => {
   const owner = "owner@example.com";
   let admin: AdminServer;
   beforeAll(() => {
-    admin = startAdminServer({ db: openState(tempDir()), owners: [owner] }, 0);
+    const home = tempDir();
+    admin = startAdminServer({ db: openState(home), home, owners: [owner], sandboxes: 1 }, 0);
   });
   afterAll(async () => {
     await runner.stop(name);

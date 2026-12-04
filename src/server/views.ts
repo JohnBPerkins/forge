@@ -1,0 +1,159 @@
+/**
+ * What the main window shows, built from state.db and the manifests. These
+ * types are the admin API's response shapes; the app imports them.
+ */
+import { hostname } from "node:os";
+import type { CheckResult } from "../checks/types";
+import type { Db } from "../core/db";
+import { describe } from "../core/describe";
+import { ticketEvents } from "../core/events";
+import { loadManifest, type Manifest } from "../core/manifest";
+import { allPrs, ticketPrs, type PrRow } from "../core/prs";
+import type { Run } from "../core/runs";
+import { getTicket, listTickets, QUEUE_ORDER, type Ticket } from "../core/tickets";
+import { listProjects } from "./projects";
+
+/**
+ * Where an item shows in the main window. `needs_you` covers tickets Forge
+ * stopped on (needs_you or failed); `pr` is a done ticket whose pull request
+ * is still open, which you review on GitHub.
+ */
+export type ItemKind = "needs_you" | "pr" | "running" | "queued";
+
+export interface RunInfo {
+  id: number;
+  started_at: string;
+  /** API-equivalent spend so far, by Forge's count. */
+  spend_usd: number;
+  /** From the manifest, or null if it no longer loads. */
+  spend_limit_usd: number | null;
+  minutes_limit: number | null;
+  model: string | null;
+}
+
+export interface Item extends Ticket {
+  kind: ItemKind;
+  prs: PrRow[];
+  /** The running run, for Running items. */
+  run: RunInfo | null;
+  /** 1-based place in the queue, for Queued items. */
+  position: number | null;
+}
+
+export interface Board {
+  machine: { name: string; sandboxes: number; running: number };
+  projects: { name: string; needs_you: number; problem: string | null }[];
+  items: Item[];
+}
+
+export interface TicketDetail {
+  item: Item | null;
+  ticket: Ticket;
+  runs: Run[];
+  /** The checks from the latest run that ran any, one line each. */
+  checks: CheckResult[];
+  /** The agent's report from the latest run that wrote one. */
+  result: { outcome: string; summary: string; notes: string | null } | null;
+  /** The audit log, oldest first, as lines. */
+  history: { id: number; at: string; run_id: number | null; kind: string; text: string[] }[];
+}
+
+/** Loads each project's manifest once per request; null when it won't load. */
+function manifests(home: string): (project: string) => Manifest | null {
+  const cache = new Map<string, Manifest | null>();
+  return (project) => {
+    if (!cache.has(project)) {
+      try {
+        cache.set(project, loadManifest(home, project));
+      } catch {
+        cache.set(project, null);
+      }
+    }
+    return cache.get(project) ?? null;
+  };
+}
+
+function runInfo(db: Db, ticket: Ticket, manifest: Manifest | null): RunInfo | null {
+  const run = db.query<Run, [number]>("SELECT * FROM runs WHERE ticket_id = ? AND state = 'running' ORDER BY id DESC LIMIT 1").get(ticket.id);
+  if (run === null) return null;
+  const spend = db.query<{ usd: number | null }, [number]>("SELECT SUM(api_cost_usd) AS usd FROM spend WHERE run_id = ?").get(run.id)?.usd ?? 0;
+  return {
+    id: run.id,
+    started_at: run.started_at,
+    spend_usd: spend,
+    spend_limit_usd: manifest?.limits.spend_per_run_usd ?? null,
+    minutes_limit: manifest?.limits.minutes_per_run ?? null,
+    model: manifest?.agents.implementer.model ?? null,
+  };
+}
+
+function kindOf(t: Ticket, prs: PrRow[]): ItemKind | null {
+  switch (t.state) {
+    case "needs_you":
+    case "failed":
+      return "needs_you";
+    case "running":
+      return "running";
+    case "queued":
+      return "queued";
+    case "done":
+      return prs.some((p) => p.state === "open") ? "pr" : null;
+    case "closed":
+      return null;
+  }
+}
+
+function toItem(db: Db, t: Ticket, prs: PrRow[], manifest: (p: string) => Manifest | null, position: number | null): Item | null {
+  const kind = kindOf(t, prs);
+  if (kind === null) return null;
+  return { ...t, kind, prs, run: kind === "running" ? runInfo(db, t, manifest(t.project)) : null, position };
+}
+
+export function board(db: Db, home: string, sandboxes: number): Board {
+  const manifest = manifests(home);
+  const prsByTicket = new Map<number, PrRow[]>();
+  for (const pr of allPrs(db)) prsByTicket.set(pr.ticket_id, [...(prsByTicket.get(pr.ticket_id) ?? []), pr]);
+
+  const queued = db.query<Ticket, []>(`SELECT * FROM tickets WHERE state = 'queued' ORDER BY ${QUEUE_ORDER}`).all();
+  const position = new Map(queued.map((t, i) => [t.id, i + 1]));
+  const items = [...listTickets(db).filter((t) => t.state !== "queued"), ...queued]
+    .map((t) => toItem(db, t, prsByTicket.get(t.id) ?? [], manifest, position.get(t.id) ?? null))
+    .filter((i): i is Item => i !== null);
+
+  const needs = new Map<string, number>();
+  for (const i of items) if (i.kind === "needs_you" || i.kind === "pr") needs.set(i.project, (needs.get(i.project) ?? 0) + 1);
+  return {
+    machine: { name: hostname(), sandboxes, running: items.filter((i) => i.kind === "running").length },
+    projects: listProjects(home).map((p) => ({ name: p.name, needs_you: needs.get(p.name) ?? 0, problem: p.problem })),
+    items,
+  };
+}
+
+export function ticketDetail(db: Db, home: string, id: number): TicketDetail | null {
+  const ticket = getTicket(db, id);
+  if (ticket === null) return null;
+  const events = ticketEvents(db, id);
+  const position =
+    ticket.state === "queued"
+      ? db.query<{ n: number }, [number, number, number]>(
+          "SELECT COUNT(*) AS n FROM tickets WHERE state = 'queued' AND (priority > ? OR (priority = ? AND id <= ?))",
+        ).get(ticket.priority, ticket.priority, ticket.id)?.n ?? null
+      : null;
+  const item = toItem(db, ticket, ticketPrs(db, id), manifests(home), position);
+  const runs = db.query<Run, [number]>("SELECT * FROM runs WHERE ticket_id = ? ORDER BY id").all(id);
+
+  const checkRun = events.filter((e) => e.kind === "check").at(-1)?.run_id;
+  const checks = events.filter((e) => e.kind === "check" && e.run_id === checkRun).map((e) => e.data as unknown as CheckResult);
+  const r = events.filter((e) => e.kind === "result" && typeof e.data.summary === "string").at(-1)?.data;
+  const result =
+    r === undefined ? null : { outcome: String(r.outcome), summary: String(r.summary), notes: typeof r.notes === "string" && r.notes.trim() !== "" ? r.notes : null };
+
+  return {
+    item,
+    ticket,
+    runs,
+    checks,
+    result,
+    history: events.map((e) => ({ id: e.id, at: e.at, run_id: e.run_id, kind: e.kind, text: describe(e) })),
+  };
+}

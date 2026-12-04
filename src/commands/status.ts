@@ -4,7 +4,7 @@ import { ConfigError, loadConfig } from "../core/config";
 import { openState } from "../core/db";
 import type { ForgeEvent } from "../core/events";
 import { forgeHome, type Env } from "../core/paths";
-import { formatEvent } from "./log";
+import { formatEvent } from "../core/describe";
 import { UNIT_NAME } from "./service";
 
 export const RECENT_EVENTS = 15;

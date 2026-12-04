@@ -11,6 +11,7 @@ import { openState, type Db } from "../core/db";
 import { acquireLock, LockError } from "../core/lock";
 import { DRAIN_MS, Loop, manifestMaxAgents, recover, type LoopDeps } from "../core/loop";
 import { forgeHome, type Env } from "../core/paths";
+import { PR_POLL_MS, refreshPrs } from "../core/prs";
 import { FetchGitHubClient } from "../git/github";
 import { readToken, TokenError } from "../git/push";
 import { SbxError, SbxRunner } from "../runner/sbx";
@@ -94,7 +95,15 @@ async function start(name: string, io: Io, env: Env, make: MakeDeps): Promise<St
   }
 }
 
-export async function up(args: string[], io: Io, env: Env, make: MakeDeps = realDeps, onStop: OnStop = processSignals, graceMs = DRAIN_MS): Promise<number> {
+export async function up(
+  args: string[],
+  io: Io,
+  env: Env,
+  make: MakeDeps = realDeps,
+  onStop: OnStop = processSignals,
+  graceMs = DRAIN_MS,
+  prPollMs = PR_POLL_MS,
+): Promise<number> {
   if (args.length > 0) {
     io.err("Usage: forge up");
     return 1;
@@ -102,9 +111,10 @@ export async function up(args: string[], io: Io, env: Env, make: MakeDeps = real
   const s = await start("up", io, env, make);
   if (typeof s === "number") return s;
   const { config } = s.deps;
+  const loop = new Loop(s.deps, { log: (l) => io.out(l) });
   let admin;
   try {
-    admin = startAdminServer({ db: s.db, owners: config.owners }, config.admin_port);
+    admin = startAdminServer({ db: s.db, home: s.deps.home, owners: config.owners, sandboxes: config.sandboxes, control: loop }, config.admin_port);
   } catch (e) {
     s.db.close();
     s.release();
@@ -113,7 +123,13 @@ export async function up(args: string[], io: Io, env: Env, make: MakeDeps = real
   }
   io.out(`forge up: admin API on ${admin.url}`);
   if (config.owners.length === 0) io.out(`forge up: config.yaml lists no owners, so the admin API refuses every request`);
-  const loop = new Loop(s.deps, { log: (l) => io.out(l) });
+  // Merged or closed PRs drop out of Needs you.
+  const prs = setInterval(() => {
+    refreshPrs(s.db, s.deps.github).then(
+      (r) => r.errors.forEach((e) => io.err(`forge up: checking PR ${e}`)),
+      (e: unknown) => io.err(`forge up: checking PRs: ${(e as Error).message}`),
+    );
+  }, prPollMs);
   let stopping: Promise<void> | undefined;
   onStop(() => {
     io.out("forge up: stopping, no new tickets will be claimed");
@@ -126,6 +142,7 @@ export async function up(args: string[], io: Io, env: Env, make: MakeDeps = real
     io.out("forge up: stopped");
     return 0;
   } finally {
+    clearInterval(prs);
     await admin.stop();
     s.db.close();
     s.release();
