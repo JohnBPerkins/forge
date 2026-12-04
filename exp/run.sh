@@ -16,8 +16,9 @@ for t in agent check; do
   docker buildx build -q --load -f exp/$t.dockerfile -t 127.0.0.1:5000/forge-$t:exp exp > /dev/null && echo "built $t"
   docker push -q 127.0.0.1:5000/forge-$t:exp
 done
-AGENT=127.0.0.1:5000/forge-agent@$(docker buildx imagetools inspect 127.0.0.1:5000/forge-agent:exp --format '{{json .Manifest}}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["digest"])')
-CHECK=127.0.0.1:5000/forge-check@$(docker buildx imagetools inspect 127.0.0.1:5000/forge-check:exp --format '{{json .Manifest}}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["digest"])')
+dig() { curl -sI -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json' "https://127.0.0.1:5000/v2/$1/manifests/exp" | tr -d '\r' | awk 'tolower($1)=="docker-content-digest:"{print $2}'; }
+AGENT=127.0.0.1:5000/forge-agent@$(dig forge-agent)
+CHECK=127.0.0.1:5000/forge-check@$(dig forge-check)
 echo "AGENT=$AGENT"; echo "CHECK=$CHECK"
 curl -s https://127.0.0.1:5000/v2/_catalog; echo
 hr "block Docker Hub"
