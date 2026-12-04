@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { FakeAgent } from "../../src/agents/fake";
 import { runOnce, up, type MakeDeps } from "../../src/commands/up";
 import { ticketEvents } from "../../src/core/events";
-import { SHUTDOWN_REASON } from "../../src/core/flow";
+import { OWNER_STOP_REASON, SHUTDOWN_REASON } from "../../src/core/flow";
 import { acquireLock, LockError } from "../../src/core/lock";
 import { claimNext, CRASH_REASON, Loop, recover, type LoopDeps } from "../../src/core/loop";
 import { paths } from "../../src/core/paths";
@@ -111,6 +111,27 @@ describe("the loop", () => {
     await running;
     expect(s.state(s.forge.ticketId)).toBe("done");
     expect(s.state(late)).toBe("queued");
+  }, 20_000);
+
+  test("Stop on one ticket stops its sandbox and leaves it waiting for you; the others carry on", async () => {
+    const s = await setup({ sandboxes: 3, toy: 3, other: 3 });
+    s.forge.db.run("UPDATE tickets SET state = 'queued' WHERE id = ?", [s.forge.ticketId]);
+    const other = s.add("other", "other 1");
+    const loop = new Loop(s.deps, { pollMs: 50 });
+    const running = loop.run();
+    await waitFor(() => s.runner.started.length === 2);
+
+    expect(loop.stopTicket(s.forge.ticketId)).toBe(true);
+    await waitFor(() => s.state(s.forge.ticketId) === "needs_you");
+    expect(getTicket(s.forge.db, s.forge.ticketId)?.reason).toBe(OWNER_STOP_REASON);
+    expect(s.state(other)).toBe("running");
+    expect(loop.stopTicket(s.forge.ticketId)).toBe(false); // no longer running here
+
+    s.open();
+    await waitFor(() => s.state(other) === "done");
+    await loop.stop();
+    await running;
+    expect(await s.runner.list()).toEqual([]);
   }, 20_000);
 
   test("past the grace period, running tickets are stopped and fail with the reason", async () => {

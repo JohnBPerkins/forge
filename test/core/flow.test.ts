@@ -5,6 +5,8 @@ import { FakeAgent, type FakeAgentScript } from "../../src/agents/fake";
 import { ticketEvents } from "../../src/core/events";
 import { readResult, runTicket } from "../../src/core/flow";
 import { isInside, paths } from "../../src/core/paths";
+import { ticketPrs } from "../../src/core/prs";
+import { runLogAfter } from "../../src/core/runlog";
 import { getRun } from "../../src/core/runs";
 import { addTicket, getTicket } from "../../src/core/tickets";
 import { git } from "../../src/git/git";
@@ -79,6 +81,13 @@ describe("a passing run", () => {
     expect(seen).toContain("Keep the file to one line.");
   });
 
+  test("what the agent printed is kept as the run's log", async () => {
+    const r = await run({ script: `echo working on it; ${COMMIT_HELLO}`, result: SUCCESS });
+    const lines = runLogAfter(r.db, r.outcome.runId).map((l) => l.line);
+    expect(lines).toContain("working on it");
+    expect(ticketPrs(r.db, r.ticketId)).toMatchObject([{ repo: "you/site", number: 1, state: "open", run_id: r.outcome.runId }]);
+  });
+
   test("cleans up the run folder and trusted copies after the push", async () => {
     const r = await run({ script: COMMIT_HELLO, result: SUCCESS });
     expect(existsSync(join(r.config.runs_dir, String(r.outcome.runId)))).toBe(false);
@@ -131,7 +140,7 @@ describe("runs that need you", () => {
   });
 
   test("a failing acceptance command blocks the push", async () => {
-    await expectNeedsYou(await run({ script: COMMIT_HELLO, result: SUCCESS }, { accept: "test -f site/goodbye.txt" }), "check failed: accept: `test -f site/goodbye.txt` failed");
+    await expectNeedsYou(await run({ script: COMMIT_HELLO, result: SUCCESS }, { accept: "test -f site/goodbye.txt" }), "check failed: accept: failed (exit 1)");
   });
 
   test("a workflow change blocks the push", async () => {

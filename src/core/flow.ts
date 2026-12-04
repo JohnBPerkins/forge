@@ -22,6 +22,7 @@ import { buildPrompt, loadPromptTemplate } from "./prompt";
 import { parseResult, RESULT_PATH, type ParseResult } from "./result";
 import { endRun, startRun, type Run, type RunState } from "./runs";
 import { getTicket, transition, type Ticket } from "./tickets";
+import { RunLog } from "./runlog";
 import { recordLimits, setReportedCost, SpendRecorder } from "./usage";
 
 /** Per sandbox, from the plan's sizing; tune from real runs. */
@@ -42,11 +43,18 @@ export interface FlowDeps {
   /** For cloning private repos and the push. Never enters a sandbox. */
   token: string | undefined;
   gitleaks?: string;
-  /** Aborted when Forge shuts down: the run's sandbox is stopped and the ticket fails with SHUTDOWN_REASON. */
+  /**
+   * Aborted to stop the run: its sandbox is stopped. With reason OWNER_STOP
+   * (Stop in the app) the ticket waits for the owner; otherwise Forge is
+   * shutting down and the ticket fails with SHUTDOWN_REASON.
+   */
   signal?: AbortSignal;
 }
 
 export const SHUTDOWN_REASON = "Forge shut down before the run finished";
+/** The abort reason for Stop in the app. */
+export const OWNER_STOP = "owner";
+export const OWNER_STOP_REASON = "Stopped by you";
 
 /** A function, not an inline check, so TypeScript doesn't assume it can't change across an await. */
 const aborted = (deps: FlowDeps): boolean => deps.signal?.aborted === true;
@@ -91,6 +99,8 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     transition(db, ticketId, state, reason ?? undefined);
     return { runId: run.id, state, reason, prs };
   };
+  const stopped = (): FlowOutcome =>
+    deps.signal?.reason === OWNER_STOP ? end("needs_you", "stopped", OWNER_STOP_REASON) : end("failed", "stopped", SHUTDOWN_REASON);
 
   try {
     const manifest = loadManifest(deps.home, ticket.project);
@@ -112,7 +122,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     const made = [...commits.values()].reduce((n, c) => n + c.length, 0);
     recordEvent(db, { kind: "commits", ticketId, runId: run.id, data: Object.fromEntries([...commits].map(([dir, cs]) => [dir, cs.length])) });
 
-    if (agent.stopped === "shutdown") return end("failed", "stopped", SHUTDOWN_REASON);
+    if (agent.stopped === "shutdown") return stopped();
     if (agent.stopped === "time") return end("needs_you", "stopped", `stopped after the ${manifest.limits.minutes_per_run}-minute limit`);
     if (agent.stopped === "spend") {
       return end("needs_you", "stopped", `stopped at the $${manifest.limits.spend_per_run_usd} spend limit ($${agent.spendUsd?.toFixed(2)} so far)`);
@@ -126,7 +136,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       return end("needs_you", "failed", `the agent reported ${result.value.outcome}: ${why}`);
     }
     if (made === 0) return end("needs_you", "failed", "the agent made no commits");
-    if (aborted(deps)) return end("failed", "stopped", SHUTDOWN_REASON);
+    if (aborted(deps)) return stopped();
 
     const checks = await runChecks({
       db,
@@ -141,7 +151,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       ...(deps.gitleaks !== undefined && { gitleaks: deps.gitleaks }),
     });
     // A shutdown during the checks stops their sandbox, which would read as a failed check.
-    if (aborted(deps)) return end("failed", "stopped", SHUTDOWN_REASON);
+    if (aborted(deps)) return stopped();
     if (!checks.ok) {
       const failed = checks.results.find((r) => !r.ok);
       return end("needs_you", "failed", `check failed: ${failed?.name}${failed?.repo !== undefined ? ` (${failed.repo})` : ""}: ${failed?.summary}`);
@@ -158,7 +168,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     }
     return end("done", "succeeded", null, prs);
   } catch (e) {
-    if (aborted(deps)) return end("failed", "stopped", SHUTDOWN_REASON);
+    if (aborted(deps)) return stopped();
     return end("failed", "failed", `Forge error: ${(e as Error).message}`);
   }
 }
@@ -179,6 +189,7 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
 
   const out: AgentOutcome = { code: -1, stopped: null, spendUsd: null, tail: [] };
   const spend = new SpendRecorder(db, { project: manifest.project, ticketId: ws.ticketId, runId: run.id, stage: run.stage });
+  const log = new RunLog(db, run.id);
   let reportedUsd: number | null = null;
   // At a limit, destroy the whole sandbox rather than trusting a kill to reach inside it.
   let stopping: Promise<void> | undefined;
@@ -208,6 +219,7 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
       if (e.kind === "result") reportedUsd = e.costUsd;
       const line = e.kind === "text" ? e.text : e.kind === "tool" ? `[${e.name}]` : e.kind === "output" ? e.line : undefined;
       if (line === undefined) continue;
+      log.add(e.kind === "text" ? "text" : e.kind === "tool" ? "tool" : "output", e.kind === "tool" ? e.name : line);
       out.tail.push(line);
       if (out.tail.length > TAIL_LINES) out.tail.shift();
     }

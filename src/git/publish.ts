@@ -5,6 +5,7 @@
 import { checkLine, type ChecksOutcome } from "../checks/index";
 import type { Db } from "../core/db";
 import { recordEvent } from "../core/events";
+import { recordPr } from "../core/prs";
 import type { ForgeResult } from "../core/result";
 import type { Ticket } from "../core/tickets";
 import type { GitHubClient, PullRequest } from "./github";
@@ -51,7 +52,10 @@ export async function publish(input: PublishInput): Promise<Published[]> {
         others: changed.filter((r) => r !== repo).map((r) => r.name),
       }),
     });
-    recordEvent(db, { kind: "pr", ticketId: ticket.id, runId: ws.runId, data: { repo: repo.name, number: pr.number, url: pr.url } });
+    db.transaction(() => {
+      recordPr(db, { ticketId: ticket.id, runId: ws.runId, repo: repo.name, number: pr.number, url: pr.url });
+      recordEvent(db, { kind: "pr", ticketId: ticket.id, runId: ws.runId, data: { repo: repo.name, number: pr.number, url: pr.url } });
+    })();
     out.push({ repo: repo.name, pr });
   }
   return out;
