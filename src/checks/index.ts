@@ -10,7 +10,7 @@ import { commandChecks, type CommandCheckInput } from "./command";
 import { secretScan } from "./secret-scan";
 import type { CheckResult } from "./types";
 
-export type { CheckResult } from "./types";
+export { checkLine, type CheckResult } from "./types";
 
 export interface ChecksInput extends CommandCheckInput {
   db: Db;
@@ -34,13 +34,17 @@ export async function runChecks(input: ChecksInput): Promise<ChecksOutcome> {
   const onSandbox = (kind: string, name: string) =>
     recordEvent(input.db, { kind, ticketId: input.ticketId, runId: input.ws.runId, data: { name } });
 
+  const timed = async (check: Promise<CheckResult>, started = performance.now()): Promise<CheckResult> => {
+    const r = await check;
+    return { ...r, ms: Math.round(performance.now() - started) };
+  };
   for (const repo of changed) {
-    const r = await ciGuard(repo, input.ws.branch);
+    const r = await timed(ciGuard(repo, input.ws.branch));
     record(r);
     if (!r.ok) return { ok: false, results };
   }
   for (const repo of changed) {
-    const r = await secretScan(repo, input.ws.branch, input.gitleaks);
+    const r = await timed(secretScan(repo, input.ws.branch, input.gitleaks));
     record(r);
     if (!r.ok) return { ok: false, results };
   }

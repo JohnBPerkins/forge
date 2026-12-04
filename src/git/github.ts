@@ -16,9 +16,13 @@ export interface PullRequest {
   url: string;
 }
 
+export type PrState = "open" | "merged" | "closed";
+
 export interface GitHubClient {
   /** Open a PR, or return the open one for the same head if there already is one. */
   createPullRequest(input: PullRequestInput): Promise<PullRequest>;
+  /** Whether a PR is open, merged, or closed without merging. */
+  pullRequestState(repo: string, number: number): Promise<PrState>;
 }
 
 export class GitHubError extends Error {
@@ -64,6 +68,13 @@ export class FetchGitHubClient implements GitHubClient {
     const message = (created.json as { message?: unknown } | null)?.message;
     throw new GitHubError(`opening a PR on ${input.repo} failed: HTTP ${created.status}${typeof message === "string" ? ` ${message}` : ""}`);
   }
+
+  async pullRequestState(repo: string, number: number): Promise<PrState> {
+    const r = await this.call("GET", `/repos/${repo}/pulls/${number}`);
+    const pr = r.json as { state?: unknown; merged?: unknown } | null;
+    if (r.status !== 200 || pr === null) throw new GitHubError(`reading ${repo}#${number} failed: HTTP ${r.status}`);
+    return pr.merged === true ? "merged" : pr.state === "closed" ? "closed" : "open";
+  }
 }
 
 function toPr(json: unknown): PullRequest {
@@ -77,6 +88,12 @@ function toPr(json: unknown): PullRequest {
 /** Records requests and hands out PR numbers, for tests. */
 export class FakeGitHubClient implements GitHubClient {
   readonly requests: PullRequestInput[] = [];
+  /** PR states by `repo#number`; anything not listed is open. */
+  readonly states = new Map<string, PrState>();
+
+  async pullRequestState(repo: string, number: number): Promise<PrState> {
+    return this.states.get(`${repo}#${number}`) ?? "open";
+  }
 
   async createPullRequest(input: PullRequestInput): Promise<PullRequest> {
     this.requests.push(input);

@@ -7,6 +7,11 @@ export interface Migration {
   id: number;
   name: string;
   sql: string;
+  /**
+   * Rebuilds a table other tables reference, so it runs with foreign keys
+   * off, as SQLite's docs prescribe, and checks them before committing.
+   */
+  rebuilds?: boolean;
 }
 
 export const MIGRATIONS: Migration[] = [
@@ -92,6 +97,58 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE spend ADD COLUMN message_id TEXT;
       -- What the agent tool itself says the run cost, from its final report.
       ALTER TABLE runs ADD COLUMN reported_cost_usd REAL;
+    `,
+  },
+  {
+    id: 3,
+    name: "closed tickets, notes, queue order, pull requests, run logs",
+    rebuilds: true,
+    sql: `
+      -- A new state, 'closed' (rejected or removed by the owner), means rebuilding the table for its CHECK.
+      CREATE TABLE tickets_new (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        project    TEXT NOT NULL,
+        title      TEXT NOT NULL,
+        body       TEXT NOT NULL DEFAULT '',
+        accept     TEXT,
+        state      TEXT NOT NULL CHECK (state IN ('queued', 'running', 'needs_you', 'done', 'failed', 'closed')),
+        reason     TEXT,
+        -- The owner's note for the next agent, from Send back.
+        note       TEXT,
+        -- Run next raises it; the queue runs highest first, then oldest.
+        priority   INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO tickets_new (id, project, title, body, accept, state, reason, created_at, updated_at)
+        SELECT id, project, title, body, accept, state, reason, created_at, updated_at FROM tickets;
+      DROP TABLE tickets;
+      ALTER TABLE tickets_new RENAME TO tickets;
+      CREATE INDEX tickets_state ON tickets (state, id);
+
+      -- Pull requests Forge opened, and whether they are still open on GitHub.
+      CREATE TABLE prs (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        ticket_id  INTEGER NOT NULL REFERENCES tickets (id),
+        run_id     INTEGER NOT NULL REFERENCES runs (id),
+        repo       TEXT NOT NULL,
+        number     INTEGER NOT NULL,
+        url        TEXT NOT NULL,
+        state      TEXT NOT NULL CHECK (state IN ('open', 'merged', 'closed')),
+        checked_at TEXT,
+        UNIQUE (repo, number)
+      );
+      CREATE INDEX prs_state ON prs (state);
+
+      -- What the agent printed, for the app's live log. Capped per run.
+      CREATE TABLE run_log (
+        id     INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id INTEGER NOT NULL REFERENCES runs (id),
+        at     TEXT NOT NULL,
+        kind   TEXT NOT NULL,
+        line   TEXT NOT NULL
+      );
+      CREATE INDEX run_log_run ON run_log (run_id, id);
     `,
   },
 ];

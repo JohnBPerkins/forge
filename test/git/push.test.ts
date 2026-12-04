@@ -18,8 +18,8 @@ const passed: ChecksOutcome = {
   results: [
     { name: "ci-guard", repo: "site", ok: true, summary: "no changes to .github/workflows/" },
     { name: "secret-scan", repo: "site", ok: true, summary: "no secrets found" },
-    { name: "check", repo: "site", ok: true, summary: "`bun test` passed" },
-    { name: "accept", ok: true, summary: "`bun test feed` passed" },
+    { name: "check", repo: "site", ok: true, summary: "passed", ms: 72_400 },
+    { name: "accept", ok: true, summary: "passed", ms: 3_100 },
   ],
 };
 const result = { version: 1 as const, outcome: "success" as const, summary: "Added an RSS feed at /feed.xml.", proposed_tickets: [], notes: "Didn't add icons." };
@@ -139,7 +139,8 @@ describe("publish", () => {
     expect(req.body).toStartWith("Added an RSS feed at /feed.xml.");
     expect(req.body).toContain("## Notes from the agent\n\nDidn't add icons.");
     expect(req.body).toContain("- ✅ **secret-scan** (site): no secrets found");
-    expect(req.body).toContain("- ✅ **accept**: `bun test feed` passed");
+    expect(req.body).toContain("- ✅ **check** (site): passed · 1 min 12 s");
+    expect(req.body).toContain("- ✅ **accept**: passed · 3.1 s");
     expect(req.body).toContain("add feed.ts");
     expect(req.body).toContain("spend $1.23");
     expect(ticketEvents(db, ticket.id).map((e) => e.kind).slice(-2)).toEqual(["push", "pr"]);

@@ -1,32 +1,136 @@
 /**
- * The app's scaffold: the main window's three panes, filled from the admin
- * API and refreshed on every audit event. Task 3 builds out the real window
- * from docs/design/main.dc.html.
+ * The main window, built to docs/design/main.dc.html: a sidebar (Needs you,
+ * Running, Queued, the projects), a list, and the selected item. Everything
+ * comes from the admin API and refreshes on each audit event.
  */
-import { render } from "preact";
-import { useEffect, useState } from "preact/hooks";
-import { ApiError, me, tickets as fetchTickets, watchEvents, type Ticket } from "./api";
+import { render, type ComponentChildren } from "preact";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { checkLine, type CheckResult } from "../checks/types";
+import * as api from "./api";
+import type { Board, DiffLine, Item, LogLine, ProjectDetail, TicketDetail } from "./api";
 
-type View = "needs_you" | "running" | "queued";
+type View = "needs_you" | "running" | "queued" | `p:${string}`;
+/** A ticket id, or "rules" for a project's rules. */
+type Pick = number | "rules" | null;
 
-const VIEWS: { id: View; label: string; empty: string }[] = [
-  { id: "needs_you", label: "Needs you", empty: "Nothing needs you." },
-  { id: "running", label: "Running", empty: "No agent is running." },
-  { id: "queued", label: "Queued", empty: "Nothing is queued." },
+const ICONS = {
+  needs_you: "M2 9.5l1.8-5.6c.1-.4.5-.7 1-.7h6.4c.5 0 .9.3 1 .7L14 9.5v3.3c0 .5-.4.9-.9.9H2.9c-.5 0-.9-.4-.9-.9zM2 9.5h3.6l.8 1.6h3.2l.8-1.6H14",
+  running: "M13.2 6.3A5.4 5.4 0 0 0 3.4 4.6M2.8 9.7a5.4 5.4 0 0 0 9.8 1.7M3.2 2.2v2.6h2.6M12.8 13.8v-2.6h-2.6",
+  queued: "M8 2.4a5.6 5.6 0 1 1 0 11.2A5.6 5.6 0 0 1 8 2.4zM8 5v3.2l2.1 1.3",
+  folder: "M1.8 4.2c0-.6.4-1 1-1h3.3l1.4 1.5h5.7c.6 0 1 .4 1 1v6.6c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1z",
+  plus: "M8 4v8M4 8h8",
+  compose: "M9.5 2.5h-6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-6M12.2 1.8l2 2L8 10H6V8z",
+};
+
+const BOARD_VIEWS: { id: "needs_you" | "running" | "queued"; label: string }[] = [
+  { id: "needs_you", label: "Needs you" },
+  { id: "running", label: "Running" },
+  { id: "queued", label: "Queued" },
 ];
+
+const EMPTY: Record<string, string> = {
+  needs_you: "Nothing needs you. Forge brings tickets here when it stops on them, and pull requests once their checks pass.",
+  running: "No agent is running. Queued tickets start as soon as a sandbox is free.",
+  queued: "Nothing is queued. Add a ticket with the button above.",
+};
+
+function Icon({ d, color = "currentColor", size = 16 }: { d: string; color?: string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke={color} stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** "now", "4 min", "2 h", "3 d". */
+function ago(iso: string, now = Date.now()): string {
+  const min = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
+  if (min < 1) return "now";
+  if (min < 60) return `${min} min`;
+  if (min < 48 * 60) return `${Math.floor(min / 60)} h`;
+  return `${Math.floor(min / 1440)} d`;
+}
+
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+const money = (n: number) => `$${n.toFixed(2)}`;
+
+function inView(i: Item, view: View): boolean {
+  if (view.startsWith("p:")) return i.project === view.slice(2);
+  return view === "needs_you" ? i.kind === "needs_you" || i.kind === "pr" : i.kind === view;
+}
+
+/** Needs you shows the newest first, so the oldest is at the bottom; queues run top to bottom. */
+function listFor(b: Board, view: View): Item[] {
+  const items = b.items.filter((i) => inView(i, view));
+  if (view === "queued") return items.sort((a, c) => (a.position ?? 0) - (c.position ?? 0));
+  return items.sort((a, c) => c.updated_at.localeCompare(a.updated_at));
+}
+
+function subline(i: Item): string {
+  if (i.kind === "pr") return `${i.prs.filter((p) => p.state === "open").map((p) => `Pull request #${p.number}`).join(", ")} in ${i.project}`;
+  return `#${i.id} in ${i.project}`;
+}
+
+function timeOf(i: Item): string {
+  if (i.kind === "queued") return i.position === 1 ? "Next" : `#${i.position}`;
+  if (i.kind === "running" && i.run !== null) return ago(i.run.started_at);
+  return ago(i.updated_at);
+}
+
+const spendPct = (i: Item) =>
+  i.run !== null && i.run.spend_limit_usd !== null && i.run.spend_limit_usd > 0 ? Math.min(100, Math.round((i.run.spend_usd / i.run.spend_limit_usd) * 100)) : 0;
 
 function App() {
   const [refused, setRefused] = useState<string | null>(null);
-  const [all, setAll] = useState<Ticket[] | null>(null);
+  const [b, setBoard] = useState<Board | null>(null);
   const [view, setView] = useState<View>("needs_you");
+  const [pick, setPick] = useState<Pick>(null);
+  const [tick, setTick] = useState(0);
+  const [entry, setEntry] = useState(false);
+  const [newProject, setNewProject] = useState(false);
+
+  const load = useCallback(() => {
+    api.board().then(
+      (x) => {
+        setBoard(x);
+        setTick((n) => n + 1);
+      },
+      (e: unknown) => {
+        if (e instanceof api.ApiError && e.status === 403) setRefused(e.message);
+      },
+    );
+  }, []);
 
   useEffect(() => {
-    const load = () =>
-      fetchTickets().then(setAll, (e: unknown) => {
-        if (e instanceof ApiError && e.status === 403) setRefused(e.message);
-      });
-    me().then(load, (e: unknown) => setRefused(e instanceof Error ? e.message : String(e)));
-    return watchEvents(() => void load());
+    api.me().then(load, (e: unknown) => setRefused(e instanceof Error ? e.message : String(e)));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stopWatching = api.watchEvents(() => {
+      clearTimeout(timer);
+      timer = setTimeout(load, 150);
+    });
+    // Times like "4 min" move on without events.
+    const every = setInterval(() => setTick((n) => n + 1), 30_000);
+    return () => {
+      stopWatching();
+      clearInterval(every);
+    };
+  }, [load]);
+
+  const list = useMemo(() => (b === null ? [] : listFor(b, view)), [b, view]);
+  const isProject = view.startsWith("p:");
+
+  // Keep a selection: the picked item if it's still in the list, else the first.
+  const current: Pick = isProject && pick === "rules" ? "rules" : list.some((i) => i.id === pick) ? pick : isProject ? "rules" : (list[0]?.id ?? null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        setEntry(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   if (refused !== null) {
@@ -38,39 +142,709 @@ function App() {
     );
   }
 
-  const current = VIEWS.find((v) => v.id === view)!;
-  const shown = (all ?? []).filter((t) => t.state === view);
+  const choose = (v: View) => {
+    setView(v);
+    setPick(v.startsWith("p:") ? "rules" : null);
+    setNewProject(false);
+  };
+  const projectName = isProject ? view.slice(2) : null;
+  const title = projectName ?? BOARD_VIEWS.find((v) => v.id === view)?.label ?? "";
+  const n = list.length;
+  const sub =
+    b === null
+      ? "Loading…"
+      : isProject
+        ? `${n} open ${n === 1 ? "item" : "items"}`
+        : view === "needs_you"
+          ? `${n} ${n === 1 ? "decision" : "decisions"}, oldest at the bottom`
+          : view === "running"
+            ? `${n} of ${b.machine.sandboxes} sandboxes busy`
+            : `${n} ${n === 1 ? "ticket" : "tickets"}, run in this order`;
+  const selected = typeof current === "number" ? (list.find((i) => i.id === current) ?? null) : null;
+
   return (
     <div class="window">
-      <nav class="sidebar" aria-label="Sidebar">
-        {VIEWS.map((v) => {
-          const n = (all ?? []).filter((t) => t.state === v.id).length;
+      <Sidebar
+        board={b}
+        view={view}
+        choose={choose}
+        newProject={newProject}
+        setNewProject={setNewProject}
+        create={(name) => {
+          setView(`p:${name}`);
+          setPick("rules");
+          setNewProject(false);
+        }}
+      />
+      <div class="panes">
+        <section class="list" aria-label={title}>
+          <header class="list-head">
+            <div class="list-titles">
+              <h1>{title}</h1>
+              <span class="sub">{sub}</span>
+            </div>
+            <button type="button" class="icon-button hov" aria-expanded={entry} aria-label="New ticket" title="New ticket (⌘N)" onClick={() => setEntry(!entry)}>
+              <Icon d={ICONS.compose} size={17} />
+            </button>
+          </header>
+          {entry && b !== null && (
+            <QuickEntry
+              projects={b.projects.map((p) => p.name)}
+              initial={projectName}
+              close={() => setEntry(false)}
+              added={(id, project) => {
+                setEntry(false);
+                load();
+                if (isProject && project === projectName) setPick(id);
+              }}
+            />
+          )}
+          <div class="rows">
+            {isProject && (
+              <Row on={current === "rules"} next={list[0]?.id === current} onClick={() => setPick("rules")} title="Rules and limits" time="" sub="Repos, limits, what agents can do" />
+            )}
+            {list.map((i, k) => (
+              <Row
+                key={i.id}
+                on={i.id === current}
+                next={list[k + 1]?.id === current}
+                onClick={() => setPick(i.id)}
+                title={i.title}
+                time={timeOf(i)}
+                sub={subline(i)}
+                {...(i.kind === "needs_you" && i.reason !== null && { preview: i.reason })}
+                {...(i.kind === "running" && { running: true, pct: spendPct(i) })}
+              />
+            ))}
+            {b !== null && n === 0 && !isProject && <p class="empty">{EMPTY[view]}</p>}
+          </div>
+        </section>
+        <section class="detail" aria-label="Detail">
+          {current === "rules" && projectName !== null ? (
+            <Rules key={projectName} name={projectName} reload={load} />
+          ) : selected !== null ? (
+            <Detail key={selected.id} item={selected} tick={tick} reload={load} />
+          ) : (
+            <div class="detail-empty">{b === null ? "" : "Nothing selected"}</div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function Sidebar(p: {
+  board: Board | null;
+  view: View;
+  choose: (v: View) => void;
+  newProject: boolean;
+  setNewProject: (on: boolean) => void;
+  create: (name: string) => void;
+}) {
+  const b = p.board;
+  const count = (v: View) => (b === null ? 0 : b.items.filter((i) => inView(i, v)).length);
+  const busy = b === null ? 0 : b.machine.running;
+  const total = b?.machine.sandboxes ?? 0;
+  return (
+    <nav class="sidebar" aria-label="Sidebar">
+      <div class="nav-group">
+        {BOARD_VIEWS.map((v) => {
+          const c = count(v.id);
           return (
-            <button type="button" class="nav" aria-current={v.id === view ? "page" : undefined} onClick={() => setView(v.id)}>
+            <button type="button" class="nav" aria-current={p.view === v.id ? "page" : undefined} onClick={() => p.choose(v.id)}>
+              <Icon d={ICONS[v.id]} color={v.id === "needs_you" && c > 0 ? "var(--accent-icon)" : "#B0B0B0"} />
               <span class="label">{v.label}</span>
-              <span class="count">{n > 0 ? n : ""}</span>
+              <span class={v.id === "needs_you" ? "count strong" : "count"}>{c > 0 ? c : ""}</span>
             </button>
           );
         })}
-      </nav>
-      <section class="list" aria-label={current.label}>
-        <header>
-          <h1>{current.label}</h1>
-          <span class="sub">{all === null ? "Loading…" : `${shown.length} ${shown.length === 1 ? "ticket" : "tickets"}`}</span>
-        </header>
-        {all !== null && shown.length === 0 && <p class="empty">{current.empty}</p>}
-        {shown.map((t) => (
-          <div class="row">
-            <span class="title">{t.title}</span>
-            <span class="meta">
-              #{t.id} in {t.project}
-            </span>
-            {t.reason !== null && <span class="meta">{t.reason}</span>}
+      </div>
+      <div class="nav-group">
+        <span class="nav-heading">Projects</span>
+        {(b?.projects ?? []).map((proj) => {
+          const v: View = `p:${proj.name}`;
+          return (
+            <button type="button" class="nav" aria-current={p.view === v ? "page" : undefined} onClick={() => p.choose(v)} title={proj.problem ?? undefined}>
+              <Icon d={ICONS.folder} color="#B0B0B0" />
+              <span class="label">{proj.name}</span>
+              <span class="count">{proj.problem !== null ? "invalid" : proj.needs_you > 0 ? proj.needs_you : ""}</span>
+            </button>
+          );
+        })}
+        {p.newProject ? (
+          <NewProject cancel={() => p.setNewProject(false)} create={p.create} taken={(b?.projects ?? []).map((x) => x.name)} />
+        ) : (
+          <button type="button" class="nav dim" onClick={() => p.setNewProject(true)}>
+            <Icon d={ICONS.plus} />
+            New project
+          </button>
+        )}
+      </div>
+      <div class="machine">
+        <div class="machine-line">
+          <span>{b?.machine.name ?? ""}</span>
+          <span>
+            {busy} of {total} sandboxes
+          </span>
+        </div>
+        <div class="bar" aria-hidden="true">
+          <div style={{ width: `${total > 0 ? (busy / total) * 100 : 0}%` }} />
+        </div>
+      </div>
+    </nav>
+  );
+}
+
+function NewProject(p: { cancel: () => void; create: (name: string) => void; taken: string[] }) {
+  const [name, setName] = useState("");
+  const input = useFocus<HTMLInputElement>();
+  const valid = /^[a-z0-9][a-z0-9-]{0,62}$/.test(name);
+  const problem = name === "" ? null : !valid ? "Lowercase letters, digits and dashes" : p.taken.includes(name) ? "That project exists" : null;
+  return (
+    <form
+      class="new-project"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid && problem === null) p.create(name);
+      }}
+    >
+      <input
+        aria-label="New project name"
+        placeholder="project-name"
+        value={name}
+        ref={input}
+        onInput={(e) => setName((e.target as HTMLInputElement).value.trim())}
+        onKeyDown={(e) => e.key === "Escape" && p.cancel()}
+      />
+      {problem !== null && <span class="field-problem">{problem}</span>}
+    </form>
+  );
+}
+
+/** Focuses the element once it's shown; `autoFocus` only works on page load. */
+function useFocus<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return ref;
+}
+
+function Row(p: { on: boolean; next: boolean; onClick: () => void; title: string; time: string; sub: string; preview?: string; running?: boolean; pct?: number }) {
+  return (
+    <button type="button" class={`row${p.on ? " on" : " hov"}${p.on || p.next ? " no-line" : ""}`} aria-pressed={p.on} onClick={p.onClick}>
+      <span class="row-top">
+        {p.running === true && <span class="spin" aria-hidden="true" />}
+        <span class="row-title">{p.title}</span>
+        <span class="row-dim row-time">{p.time}</span>
+      </span>
+      <span class="row-dim">{p.sub}</span>
+      {p.preview !== undefined && <span class="row-dim row-preview">{p.preview}</span>}
+      {p.running === true && (
+        <span class="row-bar">
+          <span style={{ width: `${p.pct ?? 0}%` }} />
+        </span>
+      )}
+    </button>
+  );
+}
+
+function QuickEntry(p: { projects: string[]; initial: string | null; close: () => void; added: (id: number, project: string) => void }) {
+  const [project, setProject] = useState(p.initial !== null && p.projects.includes(p.initial) ? p.initial : (p.projects.find((x) => x !== "example") ?? p.projects[0] ?? ""));
+  const [text, setText] = useState("");
+  const [accept, setAccept] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const box = useFocus<HTMLTextAreaElement>();
+  const [title = "", ...rest] = text.split("\n");
+  const submit = () => {
+    if (title.trim() === "" || busy) return;
+    setBusy(true);
+    api.addTicket({ project, title: title.trim(), body: rest.join("\n").trim(), accept: accept.trim() }).then(
+      (r) => p.added(r.ticket.id, project),
+      (e: unknown) => {
+        setBusy(false);
+        setError((e as Error).message);
+      },
+    );
+  };
+  const keys = (e: KeyboardEvent) => {
+    if (e.key === "Escape") p.close();
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      submit();
+    }
+  };
+  return (
+    <form
+      class="entry"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <label class="sr-only" for="entry-text">
+        New ticket
+      </label>
+      <textarea
+        id="entry-text"
+        rows={3}
+        ref={box}
+        placeholder="What should get built? The first line is the title; anything below is the detail the agent reads."
+        value={text}
+        onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
+        onKeyDown={keys}
+      />
+      <input
+        class="mono-input"
+        aria-label="Acceptance command"
+        placeholder="Acceptance command (optional), e.g. bun test feed"
+        value={accept}
+        onInput={(e) => setAccept((e.target as HTMLInputElement).value)}
+        onKeyDown={keys}
+      />
+      {error !== null && <span class="field-problem">{error}</span>}
+      <div class="entry-foot">
+        <select aria-label="Project" value={project} onChange={(e) => setProject((e.target as HTMLSelectElement).value)}>
+          {p.projects.map((x) => (
+            <option value={x}>{x}</option>
+          ))}
+        </select>
+        <span class="hint">⌘↩ to add, Esc to cancel</span>
+        <button type="submit" class="btn primary" disabled={title.trim() === "" || busy}>
+          Add ticket
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Toolbar({ children }: { children: ComponentChildren }) {
+  return <div class="toolbar">{children}</div>;
+}
+
+function Meta({ rows }: { rows: [string, ComponentChildren][] }) {
+  return (
+    <dl class="meta">
+      {rows.map(([k, v]) => (
+        <>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </>
+      ))}
+    </dl>
+  );
+}
+
+/** Runs an action, showing what went wrong if it fails. */
+function useAction(done: () => void = () => {}): [string | null, boolean, (f: () => Promise<unknown>) => void] {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = (f: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    f().then(
+      () => {
+        setBusy(false);
+        done();
+      },
+      (e: unknown) => {
+        setBusy(false);
+        setError((e as Error).message);
+      },
+    );
+  };
+  return [error, busy, run];
+}
+
+function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () => void }) {
+  const [d, setDetail] = useState<TicketDetail | null>(null);
+  useEffect(() => {
+    api.ticket(item.id).then(setDetail, () => {});
+  }, [item.id, item.updated_at, item.state, tick]);
+  const [error, busy, act] = useAction(reload);
+  const [note, setNote] = useState("");
+
+  let actions: ComponentChildren = null;
+  if (item.kind === "needs_you") {
+    actions = (
+      <>
+        <button type="button" class="btn primary" disabled={busy} title="Queue it again for a new agent, with your note" onClick={() => act(() => api.sendBack(item.id, note))}>
+          Send back
+        </button>
+        <button type="button" class="btn" disabled={busy} title="Close the ticket without doing it" onClick={() => act(() => api.reject(item.id))}>
+          Reject
+        </button>
+      </>
+    );
+  } else if (item.kind === "pr") {
+    actions = item.prs
+      .filter((p) => p.state === "open")
+      .map((p, k) => (
+        <a class={k === 0 ? "btn primary" : "btn"} href={p.url} target="_blank" rel="noreferrer">
+          Review #{p.number} on GitHub
+        </a>
+      ));
+  } else if (item.kind === "running") {
+    actions = (
+      <button type="button" class="btn stop" disabled={busy} title="Stop the agent's sandbox; the ticket comes back to Needs you" onClick={() => act(() => api.stop(item.id))}>
+        Stop
+      </button>
+    );
+  } else {
+    actions = (
+      <>
+        <button type="button" class="btn" disabled={busy || item.position === 1} onClick={() => act(() => api.runNext(item.id))}>
+          Run next
+        </button>
+        <button type="button" class="btn" disabled={busy} onClick={() => act(() => api.remove(item.id))}>
+          Remove
+        </button>
+      </>
+    );
+  }
+
+  const meta: [string, ComponentChildren][] = [
+    ["Ticket", `#${item.id}`],
+    ["Project", item.project],
+  ];
+  if (item.kind === "needs_you" || item.kind === "pr") meta.push(["Waiting", ago(item.updated_at)]);
+  if (item.kind === "running" && item.run !== null) meta.push(["Started", clock(item.run.started_at)]);
+  if (item.kind === "queued") meta.push(["Position", item.position === 1 ? "Next" : String(item.position)]);
+  const runs = d?.runs.length ?? 0;
+  if (runs > 0 && item.kind !== "running") meta.push(["Runs", String(runs)]);
+
+  return (
+    <>
+      <Toolbar>{actions}</Toolbar>
+      <div class="detail-body">
+        <h2>{item.title}</h2>
+        <Meta rows={meta} />
+        {error !== null && <p class="error">{error}</p>}
+        <div class="rule" />
+        {item.kind === "needs_you" && <NeedsYou item={item} d={d} note={note} setNote={setNote} />}
+        {item.kind === "pr" && <PullRequest item={item} d={d} />}
+        {item.kind === "running" && <Running item={item} />}
+        {item.kind === "queued" && <Queued item={item} />}
+        {d !== null && <History d={d} />}
+      </div>
+    </>
+  );
+}
+
+function Checks({ checks }: { checks: CheckResult[] }) {
+  if (checks.length === 0) return null;
+  const failed = checks.find((c) => !c.ok);
+  return (
+    <section class="block">
+      <h3>Checks Forge ran</h3>
+      <ul class="checks">
+        {checks.map((c) => (
+          <li>
+            <span class={c.ok ? "pass" : "fail"}>{c.ok ? "Passed" : "Failed"}</span> {checkLine(c)}
+          </li>
+        ))}
+      </ul>
+      {failed?.detail !== undefined && failed.detail.trim() !== "" && <pre class="log">{failed.detail}</pre>}
+    </section>
+  );
+}
+
+function NeedsYou({ item, d, note, setNote }: { item: Item; d: TicketDetail | null; note: string; setNote: (s: string) => void }) {
+  const body = d?.result?.summary ?? item.body;
+  return (
+    <div class="stack">
+      {body.trim() !== "" && <p class="lead">{body}</p>}
+      <section class="block">
+        <h3>Why it's waiting for you</h3>
+        <p>{item.reason ?? "Forge stopped on it."}</p>
+      </section>
+      {d?.result?.notes != null && (
+        <section class="block">
+          <h3>Notes from the agent</h3>
+          <p class="pre">{d.result.notes}</p>
+        </section>
+      )}
+      {d !== null && <Checks checks={d.checks} />}
+      <div class="note-box">
+        <label for="note">Note for the next agent</label>
+        <textarea id="note" rows={2} placeholder="Optional. Read before it starts." value={note} onInput={(e) => setNote((e.target as HTMLTextAreaElement).value)} />
+      </div>
+    </div>
+  );
+}
+
+function PullRequest({ item, d }: { item: Item; d: TicketDetail | null }) {
+  return (
+    <div class="stack">
+      {d?.result !== null && d?.result !== undefined && <p class="lead">{d.result.summary}</p>}
+      <section class="block">
+        <h3>Why it's waiting for you</h3>
+        <p>Every check passed and Forge opened the pull request. Review and merge it on GitHub; it leaves this list once it's merged or closed.</p>
+      </section>
+      <ul class="links">
+        {item.prs.map((p) => (
+          <li>
+            <a href={p.url} target="_blank" rel="noreferrer">
+              {p.repo} #{p.number}
+            </a>{" "}
+            <span class="dim">{p.state}</span>
+          </li>
+        ))}
+      </ul>
+      {d !== null && <Checks checks={d.checks} />}
+    </div>
+  );
+}
+
+function Running({ item }: { item: Item }) {
+  const run = item.run;
+  const [lines, setLines] = useState<LogLine[]>([]);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (run === null) return;
+    let last = 0;
+    let alive = true;
+    setLines([]);
+    const poll = () =>
+      api.runLog(run.id, last).then(
+        (more) => {
+          if (!alive || more.length === 0) return;
+          last = more.at(-1)!.id;
+          setLines((ls) => [...ls, ...more].slice(-500));
+        },
+        () => {},
+      );
+    void poll();
+    const t = setInterval(poll, 1500);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [run?.id]);
+  useEffect(() => {
+    const el = box.current;
+    if (el !== null) el.scrollTop = el.scrollHeight;
+  }, [lines.length]);
+
+  if (run === null) return <p class="lead">Setting up the sandbox…</p>;
+  const facts: [string, string][] = [];
+  if (run.spend_limit_usd !== null) facts.push(["Budget", `${spendPct(item)}% of ${money(run.spend_limit_usd)} used (${money(run.spend_usd)})`]);
+  if (run.minutes_limit !== null) facts.push(["Time", `${Math.round((Date.now() - Date.parse(run.started_at)) / 60_000)} of ${run.minutes_limit} min`]);
+  if (run.model !== null) facts.push(["Model", run.model]);
+  facts.push(["Pushes to", `agent/${item.id} only, by Forge after its checks`]);
+  return (
+    <div class="stack wide">
+      <div class="log" role="log" aria-label="Agent output" ref={box}>
+        {lines.length === 0 && <div class="log-line dim">Waiting for the agent's first output…</div>}
+        {lines.map((l) => (
+          <div class="log-line">
+            <span class="log-time">{clock(l.at)}</span>
+            <span class={`log-text ${l.kind}`}>{l.kind === "tool" ? `[${l.line}]` : l.line}</span>
           </div>
         ))}
-      </section>
-      <section class="detail" aria-label="Detail" />
+      </div>
+      <Meta rows={facts} />
     </div>
+  );
+}
+
+function Queued({ item }: { item: Item }) {
+  const ahead = (item.position ?? 1) - 1;
+  return (
+    <div class="stack">
+      <p class="lead">{ahead === 0 ? "Starts as soon as a sandbox frees up." : `Starts after ${ahead} ${ahead === 1 ? "ticket" : "tickets"} ahead of it.`}</p>
+      {item.note !== null && (
+        <section class="block">
+          <h3>Your note for the next agent</h3>
+          <p class="pre">{item.note}</p>
+        </section>
+      )}
+      {item.body.trim() !== "" && (
+        <section class="block">
+          <h3>What the agent reads</h3>
+          <p class="pre">{item.body}</p>
+        </section>
+      )}
+      {item.accept !== null && (
+        <section class="block">
+          <h3>Acceptance command</h3>
+          <pre class="log">{item.accept}</pre>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function History({ d }: { d: TicketDetail }) {
+  return (
+    <details class="history">
+      <summary>History ({d.history.length} events)</summary>
+      <div class="log">
+        {d.history.map((h) => (
+          <div class="log-line">
+            <span class="log-time">{clock(h.at)}</span>
+            <span class="log-text">
+              <span class="dim">{h.kind}</span> {h.text.map((t) => t.trim()).join("\n")}
+            </span>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function Group({ name, rows, foot }: { name: string; rows: [string, string][]; foot?: string }) {
+  return (
+    <div class="group">
+      <h3>{name}</h3>
+      <div class="group-box">
+        {rows.map(([k, v]) => (
+          <div class="group-row">
+            <span>{k}</span>
+            <span class="dim">{v}</span>
+          </div>
+        ))}
+      </div>
+      {foot !== undefined && <span class="group-foot">{foot}</span>}
+    </div>
+  );
+}
+
+function Rules({ name, reload }: { name: string; reload: () => void }) {
+  const [p, setProject] = useState<ProjectDetail | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [review, setReview] = useState<{ diff: DiffLine[]; problems: string[] } | null>(null);
+  const [error, busy, act] = useAction();
+  const fetchProject = useCallback(
+    () =>
+      api.project(name).then((x) => {
+        setProject(x);
+        if (!x.exists) setEditing(x.text);
+      }),
+    [name],
+  );
+  useEffect(() => {
+    void fetchProject();
+  }, [fetchProject]);
+  if (p === null) return null;
+  const m = p.manifest;
+
+  const actions =
+    editing === null ? (
+      <button type="button" class="btn" onClick={() => setEditing(p.text)}>
+        Edit rules
+      </button>
+    ) : review === null ? (
+      <>
+        <button type="button" class="btn primary" disabled={busy} onClick={() => act(() => api.previewProject(name, editing).then(setReview))}>
+          Review change
+        </button>
+        {p.exists && (
+          <button type="button" class="btn" onClick={() => setEditing(null)}>
+            Cancel
+          </button>
+        )}
+      </>
+    ) : (
+      <>
+        <button
+          type="button"
+          class="btn primary"
+          disabled={busy || review.problems.length > 0 || !review.diff.some((l) => l.op !== " ")}
+          title="Commit the change to the control folder. Runs that start afterwards use it."
+          onClick={() =>
+            act(() =>
+              api.saveProject(name, editing, p.hash).then(() => {
+                setEditing(null);
+                setReview(null);
+                reload();
+                return fetchProject();
+              }),
+            )
+          }
+        >
+          Commit change
+        </button>
+        <button type="button" class="btn" onClick={() => setReview(null)}>
+          Keep editing
+        </button>
+      </>
+    );
+
+  const meta: [string, ComponentChildren][] = [["File", `control/${p.file}`]];
+  if (p.last_change !== null) meta.push(["Changed", `${new Date(p.last_change.at).toLocaleDateString([], { month: "short", day: "numeric" })} by ${p.last_change.author}`]);
+
+  return (
+    <>
+      <Toolbar>{actions}</Toolbar>
+      <div class="detail-body">
+        <h2>{p.exists ? "Rules and limits" : `New project: ${name}`}</h2>
+        <Meta rows={meta} />
+        {error !== null && <p class="error">{error}</p>}
+        <div class="rule" />
+        {editing !== null && review === null && (
+          <div class="stack wide">
+            <textarea class="yaml" aria-label={`control/${p.file}`} spellcheck={false} value={editing} onInput={(e) => setEditing((e.target as HTMLTextAreaElement).value)} />
+            <span class="group-foot">Forge checks the file before it's saved. Changes apply to runs that start afterwards.</span>
+          </div>
+        )}
+        {review !== null && (
+          <div class="stack wide">
+            {review.problems.length > 0 && (
+              <section class="block">
+                <h3>Forge can't save this</h3>
+                <ul class="problems">
+                  {review.problems.map((x) => (
+                    <li>{x}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {!review.diff.some((l) => l.op !== " ") && <p>Nothing changed.</p>}
+            <pre class="log diff">
+              {review.diff.map((l) => (
+                <div class={l.op === "+" ? "add" : l.op === "-" ? "del" : "same"}>
+                  {l.op} {l.text}
+                </div>
+              ))}
+            </pre>
+          </div>
+        )}
+        {editing === null && p.problems.length > 0 && (
+          <section class="block">
+            <h3>This manifest doesn't load, so its tickets can't run</h3>
+            <ul class="problems">
+              {p.problems.map((x) => (
+                <li>{x}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {editing === null && m !== null && (
+          <div class="groups">
+            <Group name="Repos" rows={m.repos.map((r) => [r.name, r.check.split("\n")[0]!.slice(0, 60)])} foot={m.repos.length > 1 ? "Agents get every repo in one workspace." : "The command Forge runs before it pushes."} />
+            <Group
+              name="Limits"
+              rows={[
+                ["Spend per run", money(m.limits.spend_per_run_usd)],
+                ["Time per run", `${m.limits.minutes_per_run} min`],
+                ["Agents at once", String(m.concurrency.max_agents)],
+              ]}
+            />
+            <Group name="Agent" rows={[["Implementer", `Claude Code, ${m.agents.implementer.model}`]]} />
+            <Group
+              name="Agents can"
+              rows={[
+                ["Push", "Nothing; Forge pushes agent/* branches"],
+                ["Merge", "Never"],
+                ["Change CI workflows", "Never"],
+                ["Reach", m.egress.length > 0 ? m.egress.join(", ") : "Nothing"],
+              ]}
+              foot="Enforced by the sandbox's network policy and Forge's checks."
+            />
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 

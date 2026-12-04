@@ -26,7 +26,7 @@ describe("state store", () => {
   test("a new state.db gets every table and records its migrations", () => {
     const home = tempDir();
     const db = openState(home);
-    expect(tables(db)).toEqual(["events", "limits", "migrations", "runs", "spend", "tickets"]);
+    expect(tables(db)).toEqual(["events", "limits", "migrations", "prs", "run_log", "runs", "spend", "tickets"]);
     expect(appliedIds(db)).toEqual(MIGRATIONS.map((m) => m.id));
     expect(db.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode).toBe("wal");
     db.close();
@@ -80,6 +80,30 @@ describe("state store", () => {
     const file = join(tempDir(), "state.db");
     const db = openDb(file, [extra, ...[...MIGRATIONS].reverse()]);
     expect(appliedIds(db)).toEqual([...ALL, LAST + 1]);
+    db.close();
+  });
+
+  test("migration 3 rebuilds tickets keeping every row, id and reference", () => {
+    const file = join(tempDir(), "state.db");
+    const v2 = openDb(file, MIGRATIONS.filter((m) => m.id <= 2));
+    v2.run("INSERT INTO tickets (project, title, state, reason, created_at, updated_at) VALUES ('p', 'a', 'needs_you', 'why', 'x', 'x')");
+    v2.run("INSERT INTO tickets (project, title, state, created_at, updated_at) VALUES ('p', 'b', 'queued', 'x', 'x')");
+    v2.run("INSERT INTO runs (ticket_id, stage, state, started_at) VALUES (1, 'implement', 'failed', 'x')");
+    v2.run("INSERT INTO events (at, ticket_id, run_id, kind) VALUES ('x', 1, 1, 'run.start')");
+    v2.close();
+
+    const db = openDb(file);
+    expect(appliedIds(db)).toEqual(ALL);
+    expect(db.query("SELECT id, title, state, reason, note, priority FROM tickets ORDER BY id").all()).toEqual([
+      { id: 1, title: "a", state: "needs_you", reason: "why", note: null, priority: 0 },
+      { id: 2, title: "b", state: "queued", reason: null, note: null, priority: 0 },
+    ]);
+    expect(db.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get()?.foreign_keys).toBe(1);
+    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+    // References still point at the rebuilt table, and new ids carry on.
+    expect(() => db.run("INSERT INTO runs (ticket_id, stage, state, started_at) VALUES (99, 'implement', 'running', 'x')")).toThrow();
+    db.run("INSERT INTO tickets (project, title, state, created_at, updated_at) VALUES ('p', 'c', 'closed', 'x', 'x')");
+    expect(db.query<{ id: number }, []>("SELECT MAX(id) AS id FROM tickets").get()?.id).toBe(3);
     db.close();
   });
 });

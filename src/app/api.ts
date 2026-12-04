@@ -1,30 +1,66 @@
 /** The app's side of the admin API. */
+import type { LogLine } from "../core/runlog";
 import type { Ticket } from "../core/tickets";
+import type { DiffLine, ProjectDetail } from "../server/projects";
+import type { Board, Item, TicketDetail } from "../server/views";
 
-export type { Ticket };
+export type { Board, DiffLine, Item, LogLine, ProjectDetail, Ticket, TicketDetail };
 
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly problems: string[] = [],
   ) {
     super(message);
   }
 }
 
-async function get<T>(path: string): Promise<T> {
-  const r = await fetch(path, { headers: { Accept: "application/json" } });
-  const body = (await r.json().catch(() => ({}))) as T & { error?: string };
-  if (!r.ok) throw new ApiError(r.status, body.error ?? `${path} answered ${r.status}`);
-  return body;
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const r = await fetch(path, {
+    method,
+    headers: {
+      Accept: "application/json",
+      // Writes must carry this header; a page on another site can't send it (see src/server/admin.ts).
+      ...(method !== "GET" && { "X-Forge-Request": "1", "Content-Type": "application/json" }),
+    },
+    ...(method !== "GET" && { body: JSON.stringify(body ?? {}) }),
+  });
+  const json = (await r.json().catch(() => ({}))) as T & { error?: string; problems?: string[] };
+  if (!r.ok) throw new ApiError(r.status, json.error ?? `${path} answered ${r.status}`, json.problems ?? []);
+  return json;
 }
 
-export const me = () => get<{ login: string }>("/api/me");
-export const tickets = async () => (await get<{ tickets: Ticket[] }>("/api/tickets")).tickets;
+const get = <T,>(path: string) => call<T>("GET", path);
+const post = <T,>(path: string, body?: unknown) => call<T>("POST", path, body);
 
-/** Calls `onEvent` for each new audit event. The browser reconnects by itself, resuming after the last one. */
-export function watchEvents(onEvent: () => void): () => void {
+export const me = () => get<{ login: string }>("/api/me");
+export const board = () => get<Board>("/api/board");
+export const ticket = (id: number) => get<TicketDetail>(`/api/tickets/${id}`);
+export const runLog = async (runId: number, after: number) => (await get<{ lines: LogLine[] }>(`/api/runs/${runId}/log?after=${after}`)).lines;
+export const project = (name: string) => get<ProjectDetail>(`/api/projects/${encodeURIComponent(name)}`);
+
+export const addTicket = (t: { project: string; title: string; body?: string; accept?: string }) => post<{ ticket: Ticket }>("/api/tickets", t);
+export const sendBack = (id: number, note: string) => post(`/api/tickets/${id}/send-back`, { note });
+export const reject = (id: number) => post(`/api/tickets/${id}/reject`);
+export const remove = (id: number) => post(`/api/tickets/${id}/remove`);
+export const runNext = (id: number) => post(`/api/tickets/${id}/run-next`);
+export const stop = (id: number) => post(`/api/tickets/${id}/stop`);
+
+export const previewProject = (name: string, text: string) =>
+  post<{ diff: DiffLine[]; problems: string[]; hash: string }>(`/api/projects/${encodeURIComponent(name)}/preview`, { text });
+export const saveProject = (name: string, text: string, base: string) =>
+  call<{ hash: string }>("PUT", `/api/projects/${encodeURIComponent(name)}`, { text, base });
+
+/** Calls `onEvent` with each new audit event's ticket id. The browser reconnects by itself, resuming after the last one. */
+export function watchEvents(onEvent: (ticketId: number | null) => void): () => void {
   const source = new EventSource("/api/events");
-  source.addEventListener("forge", onEvent);
+  source.addEventListener("forge", (e) => {
+    try {
+      onEvent((JSON.parse((e as MessageEvent<string>).data) as { ticket_id: number | null }).ticket_id);
+    } catch {
+      onEvent(null);
+    }
+  });
   return () => source.close();
 }

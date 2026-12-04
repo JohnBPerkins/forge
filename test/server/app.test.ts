@@ -28,7 +28,8 @@ describe("the app", () => {
   });
 
   test("is served at / with its script and stylesheet, without an owner identity", async () => {
-    server = startAdminServer({ db: openState(tempDir()), owners: [] }, 0);
+    const home = tempDir();
+    server = startAdminServer({ db: openState(home), home, owners: [], sandboxes: 1 }, 0);
     const { html, assets } = await loadApp(server.url);
     expect(html).toContain('<div id="root">');
     expect(assets.some((a) => a.type?.startsWith("text/javascript"))).toBe(true);

@@ -6,6 +6,7 @@
   "scripts": {
     "forge": "bun run src/cli.ts",
     "typecheck": "tsc --noEmit",
+    "demo": "bun test/fixtures/demo.ts",
     "build": "bun build --compile --minify ./src/cli.ts --outfile dist/forge"
   },
   "devDependencies": {

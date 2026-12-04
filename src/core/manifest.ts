@@ -37,7 +37,7 @@ export class ManifestError extends Error {
   }
 }
 
-const PROJECT_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+export const PROJECT_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
 const HOST = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 /**

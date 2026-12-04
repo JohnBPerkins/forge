@@ -8,18 +8,18 @@ import type { Runner } from "../runner/runner";
 import type { Config } from "./config";
 import type { Db } from "./db";
 import { recordEvent } from "./events";
-import { runTicket, type FlowDeps, type FlowOutcome } from "./flow";
+import { OWNER_STOP, runTicket, type FlowDeps, type FlowOutcome } from "./flow";
 import { loadManifest } from "./manifest";
 import { endRun, type Run } from "./runs";
-import { transition, type Ticket } from "./tickets";
+import { QUEUE_ORDER, transition, type Ticket } from "./tickets";
 
 /** How long a shutdown waits for running tickets before stopping them. */
 export const DRAIN_MS = 30 * 60_000;
 export const CRASH_REASON = "Forge stopped while this ticket was running (crash or restart)";
 
 /**
- * Move the oldest queued ticket that fits both limits to `running`, in one
- * transaction. Returns null when nothing fits.
+ * Move the first queued ticket (Run next first, then oldest) that fits both
+ * limits to `running`, in one transaction. Returns null when nothing fits.
  */
 export function claimNext(db: Db, config: Config, maxAgents: (project: string) => number): Ticket | null {
   return db.transaction(() => {
@@ -27,7 +27,7 @@ export function claimNext(db: Db, config: Config, maxAgents: (project: string) =
     const perProject = new Map(running.map((r) => [r.project, r.n]));
     const total = running.reduce((n, r) => n + r.n, 0);
     if (total >= config.sandboxes) return null;
-    const queued = db.query<Ticket, []>("SELECT * FROM tickets WHERE state = 'queued' ORDER BY id").all();
+    const queued = db.query<Ticket, []>(`SELECT * FROM tickets WHERE state = 'queued' ORDER BY ${QUEUE_ORDER}`).all();
     for (const t of queued) {
       if ((perProject.get(t.project) ?? 0) >= maxAgents(t.project)) continue;
       const claimed = transition(db, t.id, "running");
@@ -75,6 +75,8 @@ export type LoopDeps = Omit<FlowDeps, "signal"> & { config: Config; maxAgents: (
 
 export class Loop {
   private readonly active = new Map<number, Promise<void>>();
+  /** One per running ticket, so Stop in the app can stop just that one. */
+  private readonly controllers = new Map<number, AbortController>();
   private readonly abort = new AbortController();
   private stopping = false;
   private wake: (() => void) | undefined;
@@ -89,8 +91,31 @@ export class Loop {
     this.log = opts.log ?? (() => {});
   }
 
-  private flowDeps(): FlowDeps {
-    return { ...this.deps, signal: this.abort.signal };
+  /** The ticket's own signal, aborted by `stopTicket` or when Forge shuts down. */
+  private flowDeps(ticketId: number): FlowDeps {
+    const c = new AbortController();
+    this.controllers.set(ticketId, c);
+    const onShutdown = () => c.abort("shutdown");
+    if (this.abort.signal.aborted) onShutdown();
+    else this.abort.signal.addEventListener("abort", onShutdown, { once: true });
+    return { ...this.deps, signal: c.signal };
+  }
+
+  private release(ticketId: number): void {
+    this.controllers.delete(ticketId);
+  }
+
+  /** Stop one running ticket (Stop in the app). It then waits for the owner. Returns false if it isn't running here. */
+  stopTicket(ticketId: number): boolean {
+    const c = this.controllers.get(ticketId);
+    if (c === undefined) return false;
+    c.abort(OWNER_STOP);
+    return true;
+  }
+
+  /** Look for work now rather than at the next poll. */
+  poke(): void {
+    this.wake?.();
   }
 
   private report(t: Ticket, o: FlowOutcome): void {
@@ -103,9 +128,13 @@ export class Loop {
     const t = claimNext(this.deps.db, this.deps.config, this.deps.maxAgents);
     if (t === null) return null;
     this.log(`ticket ${t.id}: claimed (${t.project}: ${t.title})`);
-    const o = await runTicket(this.flowDeps(), t.id);
-    this.report(t, o);
-    return o;
+    try {
+      const o = await runTicket(this.flowDeps(t.id), t.id);
+      this.report(t, o);
+      return o;
+    } finally {
+      this.release(t.id);
+    }
   }
 
   /** Claim and run tickets until `stop()`, then wait for the running ones. */
@@ -130,11 +159,12 @@ export class Loop {
 
   private launch(t: Ticket): void {
     this.log(`ticket ${t.id}: claimed (${t.project}: ${t.title})`);
-    const p = runTicket(this.flowDeps(), t.id)
+    const p = runTicket(this.flowDeps(t.id), t.id)
       .then((o) => this.report(t, o))
       .catch((e: unknown) => this.log(`ticket ${t.id}: Forge error: ${(e as Error).message}`))
       .finally(() => {
         this.active.delete(t.id);
+        this.release(t.id);
         this.wake?.();
       });
     this.active.set(t.id, p);

@@ -22,18 +22,7 @@ nano ~/.forge/secrets/github-token           # paste the token: one line, nothin
 
 The token is a fine-grained GitHub token limited to the repos Forge works on, with **Contents: read and write** and **Pull requests: read and write**. Only the Forge process reads it; it never enters a sandbox.
 
-Add a project: copy `~/.forge/control/projects/example.yaml` to `<name>.yaml`, edit it, and commit it in `~/.forge/control`.
-
-## Work tickets
-
-Until the app exists, tickets go in through these Phase 1 stopgap commands. They're removed once the app covers them (see AGENTS.md).
-
-```bash
-forge ticket add <project> "<title>" --body-file ticket.md --accept "<command that must pass>"
-forge run-once          # one ticket, in the foreground
-forge log <id>          # what happened, step by step
-forge usage             # tokens and API-equivalent cost
-```
+Add a project in the app (New project in the sidebar), or copy `~/.forge/control/projects/example.yaml` to `<name>.yaml`, edit it, and commit it in `~/.forge/control`.
 
 ## The app
 
@@ -54,12 +43,25 @@ owners: [you@example.com]
 
 Requests from tagged devices carry no login, so they're refused.
 
+Then open `https://<validator's tailnet name>/`. Everything happens there:
+
+- **Quick entry** (the pencil above the list, or ⌘N) adds a ticket: the first line is its title, the rest is what the agent reads, and an optional acceptance command must pass before Forge pushes.
+- **Needs you** holds tickets Forge stopped on, each saying why, with the checks it ran. Send back queues the ticket again with your note for the next agent; Reject closes it. Pull requests whose checks passed wait here too, linking to GitHub, until they're merged or closed.
+- **Running** shows each agent's output as it works, its spend against the limit, and Stop.
+- **Queued** runs top to bottom. Run next moves a ticket to the top; Remove closes it.
+- **Projects** show each manifest's rules. Edit rules shows the change as a diff and commits it to `~/.forge/control` once you confirm; runs that start afterwards use it.
+- Every ticket's **History** is its audit log, step by step.
+
+`forge usage` still prints tokens and API-equivalent cost, until the Usage screen arrives in Phase 4.
+
+To look at the app without validator, `bun run demo` serves it on `http://127.0.0.1:7499` with sample data.
+
 ## The service
 
 ```bash
 sudo loginctl enable-linger forge            # keeps /run/user/<uid> for sbx when nobody is logged in
 sudo /usr/local/bin/forge install            # writes /etc/systemd/system/forge.service, enables and starts it
-forge status                                 # service state, running tickets, recent events
+systemctl status forge                       # service state
 journalctl -u forge -f                       # Forge's output
 sudo /usr/local/bin/forge uninstall          # stops (draining up to 30 min) and removes the unit
 ```

@@ -2,5 +2,6 @@
 import { openState } from "../../src/core/db";
 import { startAdminServer } from "../../src/server/admin";
 
-const server = startAdminServer({ db: openState(process.argv[2]!), owners: [] }, 0);
+const home = process.argv[2]!;
+const server = startAdminServer({ db: openState(home), home, owners: [], sandboxes: 1 }, 0);
 console.log(server.url);
