@@ -897,7 +897,7 @@ function Rules({ name, reload, control }: { name: string; reload: () => void; co
         <h2>{p.exists ? "Rules and limits" : `New project: ${name}`}</h2>
         <Meta rows={meta} />
         {error !== null && <p class="error">{error}</p>}
-        {p.paused !== null && <p class="error">Paused: {p.paused.reason}. Its queued tickets wait until you resume it.</p>}
+        {p.paused !== null && <p class="error">Paused: {p.paused.reason}. Running tickets finish; queued ones wait until you resume it. To stop running ones too, use Stop on each, or Stop all agents.</p>}
         <div class="rule" />
         {editing !== null && review === null && (
           <div class="stack wide">
