@@ -48,6 +48,8 @@ export interface AdminDeps {
   /** config.yaml's `sandboxes`, shown in the sidebar. */
   sandboxes: number;
   control?: LoopControl;
+  /** config.yaml's `control`: in GitHub mode the app can't commit rules, only show the change. */
+  control_source?: string;
   /** For the GitHub repo check on a project's page. */
   github?: GitHubClient;
   /** How often the event stream looks for new events. */
@@ -125,7 +127,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
 
   const routes: [string, RegExp, Handler][] = [
     ["GET", /^\/api\/me$/, (_r, _u, login) => json({ login })],
-    ["GET", /^\/api\/board$/, () => json(board(db, deps.home, deps.sandboxes))],
+    ["GET", /^\/api\/board$/, () => json(board(db, deps.home, deps.sandboxes, deps.control_source))],
     ["GET", /^\/api\/tickets$/, () => json({ tickets: listTickets(db) })],
     [
       "GET",
@@ -273,6 +275,9 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       /^\/api\/projects\/([^/]+)$/,
       async (req, _u, login, m) => {
         const b = await body(req);
+        if (deps.control_source !== undefined && deps.control_source !== "local") {
+          throw new HttpError(409, `This Forge pulls its rules from ${deps.control_source}: commit the change there, and Forge picks it up within a minute`);
+        }
         const text = str(b, "text", true)!;
         const base = typeof b.base === "string" ? b.base : "";
         return json(await saveProject(deps.home, decodeURIComponent(m[1]!), text, base, login));
