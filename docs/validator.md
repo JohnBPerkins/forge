@@ -39,6 +39,8 @@ sudo tailscale serve --bg http://127.0.0.1:7420    # once; it survives reboots
 tailscale serve status                             # shows https://<validator's tailnet name>/
 ```
 
+On validator, run `tailscale serve` with `--https=8443`, because another service holds ports 80 and 443.
+
 From your Mac, open `https://<validator's tailnet name>/api/me`. The first time, the reply names your login and says it isn't an owner. Add that login to `~/.forge/config.yaml`, then restart Forge:
 
 ```yaml
