@@ -6,10 +6,13 @@
   "scripts": {
     "forge": "bun run src/cli.ts",
     "typecheck": "tsc --noEmit",
-    "build": "bun build --compile --trim ./src/cli.ts --outfile dist/forge"
+    "build": "bun build --compile --minify ./src/cli.ts --outfile dist/forge"
   },
   "devDependencies": {
     "@types/bun": "latest",
     "typescript": "^5"
+  },
+  "dependencies": {
+    "preact": "10.29.8"
   }
 }
