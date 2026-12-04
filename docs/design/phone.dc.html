@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Forge on iPhone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#000000}
+button,textarea{font-family:inherit;font-size:inherit}
+:focus-visible{outline:3px solid rgba(11,111,232,.7);outline-offset:1px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{animation:spin .9s linear infinite}
+@keyframes rise{from{transform:translateY(100%)}to{transform:none}}
+.sheet{animation:rise .32s cubic-bezier(.2,.8,.2,1)}
+@media (prefers-reduced-motion:reduce){.spin,.sheet{animation:none}}
+</style>
+</helmet>
+<div style="position:relative;width:390px;height:844px;box-sizing:border-box;overflow:hidden;background:#000000;color:#F2F2F5;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Inter,system-ui,sans-serif;font-size:17px;line-height:1.3;-webkit-font-smoothing:antialiased;display:flex;flex-direction:column">
+
+<div style="flex:0 0 auto;padding:58px 20px 10px;display:flex;flex-direction:column;gap:12px">
+<h1 style="margin:0;font-size:34px;font-weight:700;letter-spacing:-0.02em">{{title}}</h1>
+<div role="tablist" aria-label="Show" style="display:flex;padding:2px;border-radius:9px;background:#1C1C1E">
+<sc-for list="{{segs}}" as="s" hint-placeholder-count="2">
+<button type="button" role="tab" aria-selected="{{s.on}}" onClick="{{s.pick}}" style="{{s.style}}">{{s.label}}</button>
+</sc-for>
+</div>
+</div>
+
+<div style="flex:1 1 auto;min-height:0;overflow-y:auto;padding:8px 16px 16px">
+<sc-if value="{{showNeed}}" hint-placeholder-val="{{ true }}">
+<div style="border-radius:12px;background:#1C1C1E;overflow:hidden">
+<sc-for list="{{items}}" as="it" hint-placeholder-count="3">
+<button type="button" onClick="{{it.pick}}" style="{{it.style}}">
+<span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;text-align:left">
+<span style="font-weight:600;font-size:16px;line-height:1.3">{{it.title}}</span>
+<span style="font-size:14px;color:#98989F">{{it.sub}}</span>
+</span>
+<span style="font-size:14px;color:#98989F;flex:0 0 auto">{{it.time}}</span>
+<svg width="8" height="13" viewBox="0 0 8 13" fill="none" stroke="#5A5A60" stroke-width="2" style="flex:0 0 auto;margin-top:4px" aria-hidden="true"><path d="M1.5 1.5l5 5-5 5"/></svg>
+</button>
+</sc-for>
+</div>
+<sc-if value="{{empty}}" hint-placeholder-val="{{ false }}">
+<p style="margin:40px 12px 0;text-align:center;font-size:15px;line-height:1.5;color:#98989F">Nothing needs you. Approved work keeps running.</p>
+</sc-if>
+</sc-if>
+<sc-if value="{{showRun}}" hint-placeholder-val="{{ false }}">
+<div style="border-radius:12px;background:#1C1C1E;overflow:hidden">
+<sc-for list="{{running}}" as="r" hint-placeholder-count="4">
+<div style="{{r.style}}">
+<span class="spin" aria-hidden="true" style="width:14px;height:14px;border-radius:7px;box-sizing:border-box;border:2px solid rgba(255,255,255,.2);border-top-color:#F2F2F5;flex:0 0 auto"></span>
+<span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px">
+<span style="font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{r.title}}</span>
+<span style="font-size:14px;color:#98989F">{{r.sub}}</span>
+</span>
+<span style="font-size:14px;color:#98989F;font-variant-numeric:tabular-nums">{{r.time}}</span>
+</div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+
+<div style="flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;padding:10px 20px 34px;border-top:1px solid #1F1F22;background:rgba(18,18,20,.94)">
+<span style="font-size:13px;color:#98989F">validator, 4 of 6 busy</span>
+<button type="button" aria-label="New idea" style="width:44px;height:44px;border:0;border-radius:22px;background:transparent;color:#0A84FF;display:flex;align-items:center;justify-content:center">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>
+</button>
+</div>
+
+<sc-if value="{{hasSel}}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;inset:0;background:rgba(0,0,0,.5);display:flex;flex-direction:column;justify-content:flex-end">
+<button type="button" onClick="{{close}}" aria-label="Close" style="flex:1 1 auto;border:0;background:transparent"></button>
+<section class="sheet" aria-label="{{sel.title}}" style="background:#1C1C1E;border-radius:14px 14px 0 0;padding:8px 20px 34px;display:flex;flex-direction:column;gap:14px">
+<span style="align-self:center;width:36px;height:5px;border-radius:3px;background:#48484D" aria-hidden="true"></span>
+<div style="display:flex;flex-direction:column;gap:4px">
+<span style="font-size:14px;color:#98989F">{{sel.kicker}}</span>
+<h2 style="margin:0;font-size:22px;font-weight:700;letter-spacing:-0.01em;line-height:1.2">{{sel.title}}</h2>
+</div>
+<p style="margin:0;font-size:15px;line-height:1.5;color:#D1D1D6">{{sel.body}}</p>
+<p style="margin:0;font-size:15px;line-height:1.45;color:#98989F">{{sel.why}}</p>
+<button type="button" onClick="{{resolve}}" style="height:50px;border:0;border-radius:12px;background:#0B6FE8;color:#FFFFFF;font-size:17px;font-weight:600">{{sel.verb}}</button>
+<button type="button" onClick="{{resolve}}" style="height:50px;border:0;border-radius:12px;background:#2C2C2E;color:#F2F2F5;font-size:17px">Send back with a note</button>
+</section>
+</div>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { seg: 'need', sel: 'a1', done: [] }; }
+  renderVals() {
+    const S = this.state;
+    const all = [
+      { id: 'a1', title: 'Habit tracker MVP', sub: 'Epic from your idea', time: '4m', verb: 'Approve epic', kicker: 'Habit tracker',
+        body: 'Streaks, daily reminders and a stats view, as six tickets in a new repo.', why: 'Approving lets all six run without asking you again.' },
+      { id: 'a3', title: 'Index on Node.updatedAt', sub: 'Main project, ticket an agent wants to add', time: '18m', verb: 'Approve ticket', kicker: 'Main project',
+        body: 'Sorting on updatedAt scans the whole graph once it gets large.', why: 'It changes the graph schema, which always needs you.' },
+      { id: 'a4', title: 'Fix the flaky auth refresh test', sub: 'Main project, pull request #318', time: '41m', verb: 'Approve PR', kicker: 'Main project',
+        body: 'Swaps a fixed sleep for a fake clock. Checks pass and the review agent approved it.', why: 'It touches the auth folder, so it needs your review.' }
+    ];
+    const open = all.filter((x) => S.done.indexOf(x.id) < 0);
+    const sep = (i) => i ? ';box-shadow:inset 0 1px 0 #2C2C2E' : '';
+    const items = open.map((x, i) => Object.assign({}, x, { pick: () => this.setState({ sel: x.id }),
+      style: 'display:flex;gap:12px;align-items:flex-start;width:100%;min-height:68px;padding:12px 16px;border:0;background:transparent;color:#F2F2F5' + sep(i) }));
+    const running = [['Paginate graph search results', 'Main project, writing code', '18m'], ['Review rate limits on export', 'Main project, reviewing', '6m'], ['Add an RSS feed', 'Personal site, planning', '3m'], ['Write the habit tracker spec', 'Habit tracker, spec', '1m']]
+      .map((r, i) => ({ title: r[0], sub: r[1], time: r[2], style: 'display:flex;gap:12px;align-items:center;min-height:60px;padding:8px 16px' + sep(i) }));
+    const segs = [['need', 'Needs you ' + open.length], ['run', 'Running 4']].map((s) => {
+      const on = S.seg === s[0];
+      return { label: s[1], on: on, pick: () => this.setState({ seg: s[0] }),
+        style: 'flex:1;height:32px;border:0;border-radius:7px;font-size:14px;font-weight:' + (on ? 600 : 500) + ';background:' + (on ? '#636366' : 'transparent') + ';color:#F2F2F5' };
+    });
+    const sel = open.find((x) => x.id === S.sel);
+    return { title: S.seg === 'need' ? 'Needs you' : 'Running', segs: segs, items: items, running: running, empty: open.length === 0,
+      showNeed: S.seg === 'need', showRun: S.seg === 'run', hasSel: !!sel && S.seg === 'need', sel: sel || {},
+      close: () => this.setState({ sel: null }),
+      resolve: () => this.setState({ done: S.done.concat([S.sel]), sel: null }) };
+  }
+}
+</script>
+</body>
+</html>
