@@ -44,6 +44,17 @@ export function defaultRunsDir(home: string): string {
   return `${home}-runs`;
 }
 
+/**
+ * Where Forge keeps its sandbox templates as tars before loading them into
+ * sbx: `$FORGE_TEMPLATES`, or a sibling of the control folder
+ * (`~/.forge-templates`). They become sandboxes' filesystems, so, like run
+ * folders, they stay out of the control folder.
+ */
+export function defaultTemplatesDir(env: Env = process.env): string {
+  const dir = env.FORGE_TEMPLATES;
+  return dir !== undefined && dir !== "" ? resolve(dir) : `${forgeHome(env)}-templates`;
+}
+
 /** True when `child` is `parent` or lies inside it. */
 export function isInside(child: string, parent: string): boolean {
   const c = resolve(child);
