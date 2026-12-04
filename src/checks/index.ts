@@ -1,11 +1,12 @@
 /**
  * Forge's own checks on an agent's commits, in order, stopping at the first
- * failure: CI-file guard, secret scan, each changed repo's check command, the
- * ticket's acceptance command. Each result is written to the audit log.
+ * failure: CI-file guard, path policy, secret scan, each changed repo's check
+ * command, the ticket's acceptance command. Each result is written to the audit log.
  */
 import type { Db } from "../core/db";
 import { recordEvent } from "../core/events";
 import { ciGuard } from "./ci-guard";
+import { pathPolicy, type PathPolicy } from "./path-policy";
 import { commandChecks, type CommandCheckInput } from "./command";
 import { secretScan } from "./secret-scan";
 import type { CheckResult } from "./types";
@@ -15,6 +16,8 @@ export { checkLine, type CheckResult } from "./types";
 export interface ChecksInput extends CommandCheckInput {
   db: Db;
   ticketId: number;
+  /** The manifest's never_touch and always_needs_you paths. */
+  paths?: PathPolicy;
   /** gitleaks binary; tests can point it elsewhere. */
   gitleaks?: string;
 }
@@ -22,6 +25,11 @@ export interface ChecksInput extends CommandCheckInput {
 export interface ChecksOutcome {
   ok: boolean;
   results: CheckResult[];
+}
+
+/** Every always_needs_you path the commits touch, as `<repo>/<path>`. */
+export function needsReview(o: ChecksOutcome): string[] {
+  return o.results.flatMap((r) => (r.needsReview ?? []).map((p) => `${r.repo}/${p}`));
 }
 
 export async function runChecks(input: ChecksInput): Promise<ChecksOutcome> {
@@ -40,6 +48,11 @@ export async function runChecks(input: ChecksInput): Promise<ChecksOutcome> {
   };
   for (const repo of changed) {
     const r = await timed(ciGuard(repo, input.ws.branch));
+    record(r);
+    if (!r.ok) return { ok: false, results };
+  }
+  for (const repo of changed) {
+    const r = await timed(pathPolicy(repo, input.ws.branch, input.paths ?? { never_touch: [], always_needs_you: [] }));
     record(r);
     if (!r.ok) return { ok: false, results };
   }

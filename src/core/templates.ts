@@ -25,6 +25,8 @@ concurrency:
 permissions:
   push: "agent/*"
 egress: [api.anthropic.com, github.com, registry.npmjs.org]
+# never_touch: [secrets/, "**/*.pem"]   # commits touching these fail the checks
+# always_needs_you: [auth/]             # PRs touching these always wait for your review
 `;
 
 export const IMPLEMENT_PROMPT = `# Implement a ticket

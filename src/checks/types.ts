@@ -1,6 +1,6 @@
 import { duration } from "../core/format";
 
-export type CheckName = "ci-guard" | "secret-scan" | "check" | "accept";
+export type CheckName = "ci-guard" | "paths" | "secret-scan" | "check" | "accept";
 
 export interface CheckResult {
   name: CheckName;
@@ -13,6 +13,8 @@ export interface CheckResult {
   detail?: string;
   /** How long it took. */
   ms?: number;
+  /** Paths on the manifest's always_needs_you list that the commits touch. */
+  needsReview?: string[];
 }
 
 /** One line per check, for the PR body, the audit log and the app: name, result, time. */

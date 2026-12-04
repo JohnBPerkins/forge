@@ -55,6 +55,8 @@ describe("parseManifest", () => {
     expect(m.concurrency.max_agents).toBe(1);
     expect(m.permissions.push).toBe("agent/*");
     expect(m.egress).toEqual(["api.anthropic.com", "github.com"]);
+    expect(m.never_touch).toEqual([]);
+    expect(m.always_needs_you).toEqual([]);
   });
 
   test("the example manifest forge init writes is valid", () => {
@@ -79,6 +81,10 @@ describe("parseManifest", () => {
     ["egress", ["registry.npmjs.org"], ["host.docker.internal"], "public host"],
     ["egress", ["github.com"], ["validator.tail1234.ts.net"], "public host"],
     ["egress", ["github.com"], ["printer.local"], "public host"],
+    ["never_touch", ["secrets/", "**/*.pem"], "secrets/", "list of paths"],
+    ["never_touch", ["infra/"], ["../outside"], "without .."],
+    ["always_needs_you", ["auth/"], ["/etc/passwd"], "relative to the repo"],
+    ["always_needs_you", ["billing/**"], [""], "non-empty path"],
   ];
 
   for (const [field, good, bad, problem] of cases) {

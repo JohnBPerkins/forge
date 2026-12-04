@@ -83,9 +83,10 @@ Out:
   The project's page in the app shows what's missing and how to fix it. Forge refuses to run a project whose check fails, unless the manifest says `github_check: warn`.
   *Done when:* it passes on the `forge` repo after fixes, and fails on a repo with no ruleset.
 
-- [ ] **10. Path policy**
+- [x] **10. Path policy**
   Add `never_touch` paths to manifests. Commits touching them fail the checks. Commits touching `always_needs_you` paths still open a PR, marked as needing review and never eligible for auto-merge.
   *Done when:* tests cover both kinds of path and the CI-file rule from Phase 1.
+  *Changed:* `always_needs_you` didn't exist in Phase 1's manifests, so this task adds both lists. A pattern ending in `/` is a folder, anything else a glob, tried with and without the repo's folder in front, ignoring case. The PR is marked with a "Needs your review" note at the top of its body (Phase 2 has no auto-merge to opt out of), and the app says why it's waiting.
 
 - [ ] **11. Benchmark set**
   A `bench/` folder in the control repo: one file per case with the repo, starting commit, ticket text and acceptance command. Start with 3 to 5 real tickets, the first being Phase 1's merge-commit fix (PR #17), and grow to about 10. A developer script in the forge repo, `bun run bench -- [--model m] [--prompts ref]`, not a `forge` command, runs every case in sandboxes and reports pass rate, cost and time against the stored baseline.

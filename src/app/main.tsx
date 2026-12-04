@@ -573,12 +573,18 @@ function NeedsYou({ item, d, note, setNote }: { item: Item; d: TicketDetail | nu
 }
 
 function PullRequest({ item, d }: { item: Item; d: TicketDetail | null }) {
+  const review = (d?.checks ?? []).flatMap((c) => (c.needsReview ?? []).map((p) => `${c.repo}/${p}`));
   return (
     <div class="stack">
       {d?.result !== null && d?.result !== undefined && <p class="lead">{d.result.summary}</p>}
       <section class="block">
         <h3>Why it's waiting for you</h3>
-        <p>Every check passed and Forge opened the pull request. Review and merge it on GitHub; it leaves this list once it's merged or closed.</p>
+        <p>
+          {review.length > 0
+            ? `It changes paths the project always wants you to review: ${review.join(", ")}. Every check passed.`
+            : "Every check passed and Forge opened the pull request."}{" "}
+          Review and merge it on GitHub; it leaves this list once it's merged or closed.
+        </p>
       </section>
       <ul class="links">
         {item.prs.map((p) => (
@@ -831,6 +837,10 @@ function Rules({ name, reload }: { name: string; reload: () => void }) {
               ]}
             />
             <Group name="Agent" rows={[["Implementer", `Claude Code, ${m.agents.implementer.model}`]]} />
+            {m.always_needs_you.length > 0 && (
+              <Group name="Always needs you" rows={m.always_needs_you.map((p) => [p, "PR waits for your review"])} foot="Pull requests touching these are never merged automatically." />
+            )}
+            {m.never_touch.length > 0 && <Group name="Never touch" rows={m.never_touch.map((p) => [p, "checks fail"])} foot="A run whose commits touch these fails its checks." />}
             <Group
               name="Agents can"
               rows={[

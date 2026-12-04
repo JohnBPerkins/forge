@@ -145,6 +145,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       ws,
       commits,
       egress: manifest.egress,
+      paths: { never_touch: manifest.never_touch, always_needs_you: manifest.always_needs_you },
       accept: ticket.accept,
       ...SANDBOX_CAPS,
       timeoutMs: CHECK_TIMEOUT_MS,

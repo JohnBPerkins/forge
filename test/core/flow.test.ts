@@ -46,7 +46,7 @@ describe("a passing run", () => {
 
     expect(r.kinds).toEqual([
       "ticket.added", "ticket.state", "run.start", "workspace", "sandbox.start", "agent.start", "sandbox.stop", "spend", "agent.exit",
-      "commits", "result", "check", "check", "sandbox.start", "check", "check", "sandbox.stop", "push", "pr", "run.end", "ticket.state",
+      "commits", "result", "check", "check", "check", "sandbox.start", "check", "check", "sandbox.stop", "push", "pr", "run.end", "ticket.state",
     ]);
   });
 
@@ -137,6 +137,17 @@ describe("runs that need you", () => {
   test("a planted AWS key blocks the push, even though the agent claims success", async () => {
     const r = await run({ script: `cd site && printf '%s' "$KEY" > aws.ini; git add aws.ini && git commit -qm config && cd .. && ${COMMIT_HELLO}`.replace("$KEY", plantedAwsKey()), result: SUCCESS });
     await expectNeedsYou(r, "check failed: secret-scan (site)");
+  });
+
+  test("touching a never_touch path blocks the push", async () => {
+    const r = await run({ script: COMMIT_HELLO, result: SUCCESS }, { manifestExtra: "never_touch: [hello.txt]\n" });
+    await expectNeedsYou(r, "check failed: paths (site): commits touch never_touch paths: hello.txt");
+  });
+
+  test("touching an always_needs_you path opens a PR marked for review", async () => {
+    const r = await run({ script: COMMIT_HELLO, result: SUCCESS }, { manifestExtra: "always_needs_you: [hello.txt]\n" });
+    expect(r.outcome.state).toBe("done");
+    expect(r.github.requests[0]?.body).toContain("**Needs your review.**");
   });
 
   test("a failing acceptance command blocks the push", async () => {
