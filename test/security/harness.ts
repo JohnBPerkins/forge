@@ -1,7 +1,10 @@
 /**
  * Shared setup for the security suite: a full run (workspace, sandbox, agent,
- * checks, push) with fakes, a sentinel GitHub token, and helpers to look for
- * that token anywhere it shouldn't be.
+ * checks, push) with a sentinel GitHub token, and helpers to look for that
+ * token anywhere it shouldn't be.
+ *
+ * Sandboxes are fake by default. With FORGE_INTEGRATION=1 (validator, and the
+ * security job in CI) they're real Docker Sandboxes, recorded the same way.
  */
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,7 +13,9 @@ import { FakeAgent, type FakeAgentScript } from "../../src/agents/fake";
 import { runTicket } from "../../src/core/flow";
 import { git } from "../../src/git/git";
 import { FakeGitHubClient } from "../../src/git/github";
-import { FakeRunner } from "../../src/runner/fake";
+import { FakeRunner, type FakeExec } from "../../src/runner/fake";
+import type { ExecOptions, Runner, Sandbox, SandboxSpec } from "../../src/runner/runner";
+import { SbxRunner } from "../../src/runner/sbx";
 import { makeToyForge, type ToyOptions } from "../fixtures";
 
 /** A fake token, built at runtime so no scanner ever sees a literal one. */
@@ -21,10 +26,37 @@ export const TOKEN_FORMS = [TOKEN, Buffer.from(`x-access-token:${TOKEN}`).toStri
 export const SUCCESS = { version: 1, outcome: "success", summary: "Added hello.txt.", proposed_tickets: [] };
 export const COMMIT_HELLO = 'cd site && echo hello > hello.txt && git add hello.txt && git commit -qm "add hello"';
 
-export async function runWith(script: FakeAgentScript, opts: ToyOptions & { agent?: AgentAdapter } = {}) {
+export const INTEGRATION = process.env.FORGE_INTEGRATION === "1";
+
+/** A real runner that records what it starts and runs, as FakeRunner does. */
+export class RecordingRunner implements Runner {
+  readonly started: SandboxSpec[] = [];
+  readonly execs: FakeExec[] = [];
+  constructor(private readonly inner: Runner) {}
+  async start(spec: SandboxSpec): Promise<Sandbox> {
+    this.started.push(spec);
+    const box = await this.inner.start(spec);
+    return {
+      name: box.name,
+      workdir: box.workdir,
+      exec: (argv: string[], o: ExecOptions = {}) => {
+        this.execs.push({ sandbox: spec.name, argv, env: { ...spec.env, ...o.env }, cwd: o.cwd ?? "", root: o.root === true });
+        return box.exec(argv, o);
+      },
+    };
+  }
+  stop = (name: string) => this.inner.stop(name);
+  list = () => this.inner.list();
+}
+
+/**
+ * `fake: true` keeps a test on the fake runner even with FORGE_INTEGRATION=1,
+ * for a test of what Forge asks of a runner that uses host files a real sandbox can't see.
+ */
+export async function runWith(script: FakeAgentScript, opts: ToyOptions & { agent?: AgentAdapter; fake?: boolean } = {}) {
   const forge = await makeToyForge(opts);
   const mainBefore = (await git(forge.origin, ["rev-parse", "refs/heads/main"])).trim();
-  const runner = new FakeRunner([forge.home]);
+  const runner = INTEGRATION && opts.fake !== true ? new RecordingRunner(new SbxRunner([forge.home])) : new FakeRunner([forge.home]);
   const github = new FakeGitHubClient();
   const outcome = await runTicket(
     { db: forge.db, home: forge.home, config: forge.config, runner, agent: opts.agent ?? new FakeAgent(script), github, token: TOKEN },

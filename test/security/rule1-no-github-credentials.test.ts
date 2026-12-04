@@ -54,7 +54,8 @@ describe("rule 1: no GitHub credentials in a sandbox", () => {
     );
     mkdirSync(join(root, "etc"));
     const agent = new ClaudeCodeAdapter({ claude, settingsPath: join(root, "etc", "managed-settings.json") });
-    const r = await runWith({}, { agent });
+    // The fake claude is a host file, so this stays on the fake runner: it checks the adapter's commands, not the sandbox.
+    const r = await runWith({}, { agent, fake: true });
     expect(r.outcome.state).toBe("done");
     expect(r.runner.execs.some((e) => e.argv.includes(claude))).toBe(true);
     for (const e of r.runner.execs) expect(containsToken(JSON.stringify({ argv: e.argv, env: e.env }))).toBe(false);
