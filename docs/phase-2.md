@@ -103,6 +103,7 @@ Out:
 - [ ] **12. Security tests on real sandboxes in CI**
   Run `test/security/` against real Docker Sandboxes on every PR. GitHub-hosted runners may not offer KVM; if not, use a self-hosted runner in a separate VM on validator, never the Forge host itself.
   *Done when:* every security test runs on every PR, and a PR that breaks one can't merge.
+  *Status:* CI's `security-sandboxes` job runs all of `test/security/` on real Docker Sandboxes on GitHub-hosted runners, which have KVM, on every PR. It signs in with `SBX_DOCKER_TOKEN`, a Public Repo Read-only token that agent PRs could read; the forge manifest lists it in `agent_readable_ci_secrets`. Not ticked: blocking the merge needs a required status check, which a private repo on GitHub Free can't have, as in task 9.
 
 - [ ] **13. Release build**
   Pushing a version tag builds the Linux and macOS binaries and the sandbox templates, with checksums, as a draft release.
