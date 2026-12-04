@@ -6,6 +6,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, networkInterfaces } from "node:os";
 import { join } from "node:path";
+import { agentEgress, checkEgress, MODEL_HOSTS } from "../../src/core/egress";
+import { parseManifest } from "../../src/core/manifest";
 import { forgeHome } from "../../src/core/paths";
 import type { ExecHandle, Sandbox } from "../../src/runner/runner";
 import { SbxRunner } from "../../src/runner/sbx";
@@ -84,6 +86,52 @@ describe.skipIf(!ON)("SbxRunner on validator", () => {
   test("stop destroys the sandbox", async () => {
     await runner.stop(name);
     expect(await runner.list()).not.toContain(name);
+  }, SLOW);
+});
+
+describe.skipIf(!ON)("egress per project (Phase 2 task 6)", () => {
+  const runner = new SbxRunner([forgeHome()]);
+  const id = process.pid;
+  const project = (name: string, egress: string[]) =>
+    parseManifest(
+      `project: ${name}\nrepos:\n  - name: you/${name}\n    url: https://github.com/you/${name}.git\n    check: "true"\n` +
+        `agents:\n  implementer: claude-code/sonnet\nlimits:\n  spend_per_run_usd: 1\n  minutes_per_run: 5\n` +
+        `concurrency:\n  max_agents: 1\npermissions:\n  push: "agent/*"\negress: [${egress.join(", ")}]\n`,
+      `/x/projects/${name}.yaml`,
+    );
+  // Two projects with different hosts. B also lists the model API, which its check sandboxes must still not reach.
+  const a = project("alpha", ["registry.npmjs.org"]);
+  const b = project("beta", ["pypi.org", "api.anthropic.com"]);
+  const names: string[] = [];
+  afterAll(async () => {
+    for (const n of names) await runner.stop(n);
+  });
+
+  async function box(name: string, egress: string[], kind?: "agent") {
+    names.push(name);
+    return runner.start({ name, mount: tempDir(), egress, cpus: 1, memoryGb: 1, env: {}, ...(kind !== undefined && { kind }) });
+  }
+  const status = async (s: Sandbox, url: string) => (await run(s.exec(["sh", "-c", `curl -s -m 10 -o /dev/null -w '%{http_code}' ${url}`]))).out.trim();
+  const reachable = (code: string) => Number(code) >= 200 && Number(code) < 400;
+
+  test("each project's sandboxes reach its own hosts and not the other's", async () => {
+    const agentA = await box(`forge-itest-${id}-alpha`, agentEgress(a, MODEL_HOSTS), "agent");
+    const checkB = await box(`forge-itest-${id}-beta-check`, checkEgress(b));
+    expect(reachable(await status(agentA, "https://registry.npmjs.org"))).toBe(true);
+    expect(["403", "000"]).toContain(await status(agentA, "https://pypi.org"));
+    expect(reachable(await status(checkB, "https://pypi.org"))).toBe(true);
+    expect(["403", "000"]).toContain(await status(checkB, "https://registry.npmjs.org"));
+  }, SLOW);
+
+  test("an agent sandbox reaches the model API; a check sandbox doesn't, even when the manifest lists it", async () => {
+    const agentB = await box(`forge-itest-${id}-beta`, agentEgress(b, MODEL_HOSTS), "agent");
+    const checkB = await box(`forge-itest-${id}-beta-check2`, checkEgress(b));
+    // Any HTTP answer from Anthropic (401 without a key) means it was reached; sbx's proxy answers 403 for a blocked host.
+    const fromAgent = await status(agentB, "https://api.anthropic.com/v1/models");
+    console.log(`model API from an agent sandbox: HTTP ${fromAgent}; from a check sandbox: see below`);
+    expect(fromAgent).not.toBe("000");
+    expect(fromAgent).not.toBe("403");
+    expect(["403", "000"]).toContain(await status(checkB, "https://api.anthropic.com/v1/models"));
   }, SLOW);
 });
 
