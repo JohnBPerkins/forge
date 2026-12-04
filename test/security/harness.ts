@@ -6,6 +6,7 @@
  * Sandboxes are fake by default. With FORGE_INTEGRATION=1 (validator, and the
  * security job in CI) they're real Docker Sandboxes, recorded the same way.
  */
+import { setDefaultTimeout } from "bun:test";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentAdapter } from "../../src/agents/adapter";
@@ -27,6 +28,8 @@ export const SUCCESS = { version: 1, outcome: "success", summary: "Added hello.t
 export const COMMIT_HELLO = 'cd site && echo hello > hello.txt && git add hello.txt && git commit -qm "add hello"';
 
 export const INTEGRATION = process.env.FORGE_INTEGRATION === "1";
+// A full run starts two real sandboxes (agent and check), each taking several seconds.
+if (INTEGRATION) setDefaultTimeout(300_000);
 
 /** A real runner that records what it starts and runs, as FakeRunner does. */
 export class RecordingRunner implements Runner {
