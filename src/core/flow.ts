@@ -23,6 +23,7 @@ import { parseResult, RESULT_PATH, type ParseResult } from "./result";
 import { endRun, startRun, type Run, type RunState } from "./runs";
 import { getTicket, transition, type Ticket } from "./tickets";
 import { headroom, pauseAtCap, type Headroom } from "./caps";
+import { agentEgress, checkEgress } from "./egress";
 import { RunLog } from "./runlog";
 import { recordLimits, setReportedCost, SpendRecorder } from "./usage";
 
@@ -148,7 +149,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       runner: deps.runner,
       ws,
       commits,
-      egress: manifest.egress,
+      egress: checkEgress(manifest),
       paths: { never_touch: manifest.never_touch, always_needs_you: manifest.always_needs_you },
       accept: ticket.accept,
       ...SANDBOX_CAPS,
@@ -185,7 +186,7 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
   const box = await runner.start({
     name,
     mount: ws.root,
-    egress: manifest.egress,
+    egress: agentEgress(manifest, deps.agent.hosts),
     ...SANDBOX_CAPS,
     env: {},
     kind: deps.agent.sandboxKind,

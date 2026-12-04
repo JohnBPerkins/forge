@@ -4,6 +4,7 @@
  * copies into each sandbox; the agent can read that token, by choice. No other
  * credential enters the sandbox (docs/sbx-notes.md, "Model credential").
  */
+import { MODEL_HOSTS } from "../core/egress";
 import type { TokenUsage } from "../core/pricing";
 import type { OutputLine } from "../runner/runner";
 import type { AgentAdapter, AgentEvent, AgentRun, AgentRunInput, RateWindow } from "./adapter";
@@ -38,6 +39,7 @@ export interface ClaudeCodeOptions {
 
 export class ClaudeCodeAdapter implements AgentAdapter {
   readonly sandboxKind = "agent" as const;
+  readonly hosts = MODEL_HOSTS;
 
   constructor(private readonly opts: ClaudeCodeOptions = {}) {}
 

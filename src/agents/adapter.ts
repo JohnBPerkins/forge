@@ -55,6 +55,8 @@ export interface AgentRun {
 export interface AgentAdapter {
   /** The kind of sandbox the agent needs. */
   readonly sandboxKind: NonNullable<SandboxSpec["kind"]>;
+  /** Hosts the tool itself needs, such as its model API. Forge adds them to agent sandboxes only. */
+  readonly hosts: readonly string[];
   /** Start the agent in the run folder (the sandbox's workdir). */
   run(input: AgentRunInput): Promise<AgentRun>;
 }
