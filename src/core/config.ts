@@ -12,8 +12,14 @@ export interface Config {
    * "github:<owner>/<repo>", which Forge pulls into ./control.
    */
   control: "local" | `github:${string}`;
-  /** Where the GitHub token comes from. Phase 1: `secrets/github-token`. */
-  token_source: "file";
+  /**
+   * Where GitHub tokens come from: "file" (a personal token in
+   * `secrets/github-token`) or "github-app" (installation tokens minted with
+   * the App's key in `secrets/github-app.pem`).
+   */
+  token_source: "file" | "github-app";
+  /** The GitHub App's ID, for token_source: github-app; otherwise null. */
+  github_app_id: number | null;
   /** How many sandboxes may run at once on this machine. */
   sandboxes: number;
   /** Absolute folder for run working copies; never inside the control folder. */
@@ -36,7 +42,7 @@ export class ConfigError extends Error {
   }
 }
 
-const ALLOWED_KEYS = new Set(["control", "token_source", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd"]);
+const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd"]);
 
 export const DEFAULT_SANDBOXES = 3;
 export const DEFAULT_ADMIN_PORT = 7420;
@@ -69,8 +75,15 @@ export function parseConfig(text: string, file: string, home: string): Config {
   if (control !== "local" && !(typeof control === "string" && /^github:[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(control))) {
     problems.push(`"control": must be "local" or "github:<owner>/<repo>"`);
   }
-  if (data.token_source !== "file") {
-    problems.push(`"token_source": must be "file" (secrets/github-token; other sources are not in Phase 1)`);
+  if (data.token_source !== "file" && data.token_source !== "github-app") {
+    problems.push(`"token_source": must be "file" (secrets/github-token) or "github-app" (secrets/github-app.pem)`);
+  }
+  const appId = data.github_app_id ?? null;
+  if (data.token_source === "github-app" && (typeof appId !== "number" || !Number.isInteger(appId) || appId < 1)) {
+    problems.push(`"github_app_id": token_source github-app needs the App's ID, a number from the App's settings page`);
+  }
+  if (data.token_source === "file" && appId !== null) {
+    problems.push(`"github_app_id": only used with token_source: github-app`);
   }
 
   const sandboxes = data.sandboxes ?? DEFAULT_SANDBOXES;
@@ -110,7 +123,8 @@ export function parseConfig(text: string, file: string, home: string): Config {
   if (problems.length > 0) throw new ConfigError(file, problems);
   return {
     control: control as Config["control"],
-    token_source: "file",
+    token_source: data.token_source as Config["token_source"],
+    github_app_id: appId as number | null,
     sandboxes: sandboxes as number,
     runs_dir: runsDir,
     admin_port: adminPort as number,
