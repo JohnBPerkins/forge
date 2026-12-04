@@ -2,6 +2,7 @@
   "name": "forge",
   "version": "0.0.1",
   "private": true,
+  "repository": "github:JohnBPerkins/forge",
   "type": "module",
   "scripts": {
     "forge": "bun run src/cli.ts",

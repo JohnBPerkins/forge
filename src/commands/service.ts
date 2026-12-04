@@ -150,7 +150,7 @@ export async function install(args: string[], io: Io, deps: ServiceDeps = realSe
   }
   io.out(`enabled and started ${UNIT_NAME}, running "forge up" as ${user}`);
   io.out(`  logs:   journalctl -u forge -f`);
-  io.out(`  status: sudo -u ${user} ${[...deps.command, "status"].map(quote).join(" ")}`);
+  io.out(`  status: systemctl status forge, or the app (docs/validator.md)`);
   io.out(`  runs:   ${defaultRunsDir(forgeHome)} (unless config.yaml sets runs_dir)`);
   return 0;
 }
