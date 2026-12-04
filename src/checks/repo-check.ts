@@ -152,8 +152,11 @@ export async function checkRepo(
   for (const id of new Set(list.map((r) => r.ruleset_id).filter((x): x is number => typeof x === "number"))) {
     const rs = await github.getJson(`/repos/${repo.name}/rulesets/${id}`);
     const j = rs.json as { name?: unknown; current_user_can_bypass?: unknown } | null;
-    if (rs.status === 200 && j?.current_user_can_bypass !== undefined && j.current_user_can_bypass !== "never") {
-      problems.push({ what: `Forge's token can bypass the ruleset "${String(j.name)}" (${String(j.current_user_can_bypass)})`, fix: "Remove the token's owner or app from the ruleset's bypass list." });
+    if (rs.status !== 200 || typeof j?.current_user_can_bypass !== "string") {
+      // Unknown counts as a failure: a token that can't read the ruleset might be able to bypass it.
+      problems.push({ what: `Forge can't tell whether its token can bypass ruleset ${id} (HTTP ${rs.status})`, fix: "Check that Forge's token or GitHub App can read the repo." });
+    } else if (j.current_user_can_bypass !== "never") {
+      problems.push({ what: `Forge's token can bypass the ruleset "${String(j.name)}" (${j.current_user_can_bypass})`, fix: "Remove the token's owner or app from the ruleset's bypass list." });
     }
   }
 

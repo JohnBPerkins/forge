@@ -53,6 +53,11 @@ describe("GitHub repo check", () => {
     ]);
   });
 
+  test("fails when Forge can't read a ruleset, since it can't tell whether it can bypass it", async () => {
+    expect(await whats(github({ "/repos/you/site/rulesets/7": undefined }))).toEqual(["Forge can't tell whether its token can bypass ruleset 7 (HTTP 404)"]);
+    expect(await whats(github({ "/repos/you/site/rulesets/7": { name: "main" } }))).toEqual(["Forge can't tell whether its token can bypass ruleset 7 (HTTP 200)"]);
+  });
+
   test("fails when CODEOWNERS doesn't cover an always_needs_you path, or code owner review is off", async () => {
     expect(await whats(github(), ["auth/", "billing/"])).toEqual(["CODEOWNERS doesn't cover billing/ (from always_needs_you)"]);
     const off = github({
