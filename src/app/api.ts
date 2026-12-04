@@ -62,6 +62,9 @@ export const saveProject = (name: string, text: string, base: string) =>
 /** Calls `onEvent` with each new audit event's ticket id. The browser reconnects by itself, resuming after the last one. */
 export function watchEvents(onEvent: (ticketId: number | null) => void): () => void {
   const source = new EventSource("/api/events");
+  // EventSource reconnects by itself after a drop (sleep, a restart, a proxy),
+  // but some events may be lost by then, so look again on every (re)connect.
+  source.addEventListener("open", () => onEvent(null));
   source.addEventListener("forge", (e) => {
     try {
       onEvent((JSON.parse((e as MessageEvent<string>).data) as { ticket_id: number | null }).ticket_id);

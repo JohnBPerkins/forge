@@ -108,8 +108,9 @@ function App() {
       clearTimeout(timer);
       timer = setTimeout(load, 150);
     });
-    // Times like "4 min" move on without events.
-    const every = setInterval(() => setTick((n) => n + 1), 30_000);
+    // Reload now and then as well: times like "4 min" move on without events,
+    // and a stream that dropped quietly would otherwise leave the lists stale.
+    const every = setInterval(load, 15_000);
     return () => {
       stopWatching();
       clearInterval(every);
