@@ -6,7 +6,7 @@
  * Sandboxes are fake by default. With FORGE_INTEGRATION=1 (validator, and the
  * security job in CI) they're real Docker Sandboxes, recorded the same way.
  */
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentAdapter } from "../../src/agents/adapter";
 import { FakeAgent, type FakeAgentScript } from "../../src/agents/fake";
@@ -17,6 +17,7 @@ import { FakeRunner, type FakeExec } from "../../src/runner/fake";
 import type { ExecOptions, Runner, Sandbox, SandboxSpec } from "../../src/runner/runner";
 import { SbxRunner } from "../../src/runner/sbx";
 import { makeToyForge, type ToyOptions } from "../fixtures";
+import { tempDir } from "../helpers";
 
 /** A fake token, built at runtime so no scanner ever sees a literal one. */
 export const TOKEN = ["ghp", "_", "SecuritySuiteSentinel", "0123456789abcdefXYZ"].join("");
@@ -28,10 +29,16 @@ export const COMMIT_HELLO = 'cd site && echo hello > hello.txt && git add hello.
 
 export const INTEGRATION = process.env.FORGE_INTEGRATION === "1";
 
-/** A real runner that records what it starts and runs, as FakeRunner does. */
+/**
+ * Records what a runner starts and runs. When Forge stops a sandbox, it also
+ * copies the sandbox's mount as it was then: what the sandbox could see and
+ * leave behind, before Forge cleans up the run folder.
+ */
 export class RecordingRunner implements Runner {
   readonly started: SandboxSpec[] = [];
   readonly execs: FakeExec[] = [];
+  /** Sandbox name → a copy of its mount, taken when it was stopped. */
+  readonly snapshots = new Map<string, string>();
   constructor(private readonly inner: Runner) {}
   async start(spec: SandboxSpec): Promise<Sandbox> {
     this.started.push(spec);
@@ -45,7 +52,15 @@ export class RecordingRunner implements Runner {
       },
     };
   }
-  stop = (name: string) => this.inner.stop(name);
+  async stop(name: string): Promise<void> {
+    const spec = this.started.find((s) => s.name === name);
+    if (spec !== undefined && !this.snapshots.has(name) && existsSync(spec.mount)) {
+      const copy = tempDir();
+      cpSync(spec.mount, copy, { recursive: true, verbatimSymlinks: true });
+      this.snapshots.set(name, copy);
+    }
+    await this.inner.stop(name);
+  }
   list = () => this.inner.list();
 }
 
@@ -56,7 +71,7 @@ export class RecordingRunner implements Runner {
 export async function runWith(script: FakeAgentScript, opts: ToyOptions & { agent?: AgentAdapter; fake?: boolean } = {}) {
   const forge = await makeToyForge(opts);
   const mainBefore = (await git(forge.origin, ["rev-parse", "refs/heads/main"])).trim();
-  const runner = INTEGRATION && opts.fake !== true ? new RecordingRunner(new SbxRunner([forge.home])) : new FakeRunner([forge.home]);
+  const runner = new RecordingRunner(INTEGRATION && opts.fake !== true ? new SbxRunner([forge.home]) : new FakeRunner([forge.home]));
   const github = new FakeGitHubClient();
   const outcome = await runTicket(
     { db: forge.db, home: forge.home, config: forge.config, runner, agent: opts.agent ?? new FakeAgent(script), github, token: TOKEN },
