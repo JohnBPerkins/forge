@@ -579,7 +579,7 @@ function NeedsYou({ item, d, note, setNote }: { item: Item; d: TicketDetail | nu
         <h3>Why it's waiting for you</h3>
         <p>{item.reason ?? "Forge stopped on it."}</p>
       </section>
-      {d?.result?.notes != null && (
+      {d?.result?.notes != null && !(item.reason ?? "").includes(d.result.notes) && (
         <section class="block">
           <h3>Notes from the agent</h3>
           <p class="pre">{d.result.notes}</p>
@@ -666,7 +666,7 @@ function Running({ item }: { item: Item }) {
         {lines.map((l) => (
           <div class="log-line">
             <span class="log-time">{clock(l.at)}</span>
-            <span class={`log-text ${l.kind}`}>{l.kind === "tool" ? `[${l.line}]` : l.line}</span>
+            <span class={`log-text ${l.kind}`}>{l.kind === "tool" && !l.line.startsWith("[") ? `[${l.line}]` : l.line}</span>
           </div>
         ))}
       </div>

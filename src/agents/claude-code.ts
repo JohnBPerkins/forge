@@ -89,6 +89,18 @@ async function* streamEvents(lines: AsyncIterable<OutputLine>): AsyncIterable<Ag
   }
 }
 
+/** Longest tool detail kept for the log. */
+export const TOOL_DETAIL_CHARS = 200;
+
+/** What a tool call ran or opened, for the log: a command, a file path or a pattern, on one line. */
+function toolDetail(input: unknown): string | undefined {
+  if (!isRecord(input)) return undefined;
+  const v = ["command", "file_path", "path", "pattern", "url", "query", "description"].map((k) => input[k]).find((x) => typeof x === "string" && x.trim() !== "");
+  if (typeof v !== "string") return undefined;
+  const one = v.replace(/\s+/g, " ").trim();
+  return one.length > TOOL_DETAIL_CHARS ? `${one.slice(0, TOOL_DETAIL_CHARS - 1)}…` : one;
+}
+
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -118,7 +130,8 @@ export function parseStreamLine(line: string): AgentEvent[] {
       if (block.type === "text" && typeof block.text === "string" && block.text.trim() !== "") {
         out.push({ kind: "text", text: block.text });
       } else if (block.type === "tool_use" && typeof block.name === "string") {
-        out.push({ kind: "tool", name: block.name });
+        const detail = toolDetail(block.input);
+        out.push({ kind: "tool", name: block.name, ...(detail !== undefined && { detail }) });
       }
     }
     return out;

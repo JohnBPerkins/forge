@@ -24,8 +24,8 @@ export interface RateLimitReading {
 export type AgentEvent =
   /** Text the agent wrote. */
   | { kind: "text"; text: string }
-  /** The agent called a tool. */
-  | { kind: "tool"; name: string }
+  /** The agent called a tool. `detail` is what it ran or opened, such as a command or a file, on one line. */
+  | { kind: "tool"; name: string; detail?: string }
   /** The agent's own end-of-run report. `costUsd` is what the tool says it spent, if it says. */
   | { kind: "result"; ok: boolean; costUsd: number | null; turns: number | null }
   /**
