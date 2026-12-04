@@ -23,6 +23,7 @@ import { parseResult, RESULT_PATH, type ParseResult } from "./result";
 import { endRun, startRun, type Run, type RunState } from "./runs";
 import { getTicket, transition, type Ticket } from "./tickets";
 import { headroom, pauseAtCap, type Headroom } from "./caps";
+import { checkProject } from "../checks/repo-check";
 import { agentEgress, checkEgress } from "./egress";
 import { RunLog } from "./runlog";
 import { recordLimits, setReportedCost, SpendRecorder } from "./usage";
@@ -108,6 +109,14 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
 
   try {
     const manifest = loadManifest(deps.home, ticket.project);
+    // The repo check, before anything is cloned. A failure stops the run unless the manifest says github_check: warn.
+    const repoChecks = await checkProject(deps.github, manifest);
+    const failing = repoChecks.filter((r) => !r.ok);
+    if (repoChecks.length > 0) recordEvent(db, { kind: "repo.check", ticketId, runId: run.id, data: { results: repoChecks } });
+    if (failing.length > 0 && manifest.github_check === "enforce") {
+      const first = failing[0]!;
+      return end("needs_you", "failed", `GitHub repo check failed for ${first.repo}: ${first.problems.map((p) => p.what).join("; ")}. The project's page says how to fix it.`);
+    }
     const ws = await prepareWorkspace({
       home: deps.home,
       runsDir: deps.config.runs_dir,

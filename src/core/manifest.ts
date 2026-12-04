@@ -30,6 +30,8 @@ export interface Manifest {
   never_touch: string[];
   /** Paths whose changes always wait for the owner's review. */
   always_needs_you: string[];
+  /** What a failing GitHub repo check does: refuse to run (default) or only warn. */
+  github_check: "enforce" | "warn";
 }
 
 export class ManifestError extends Error {
@@ -92,7 +94,7 @@ class Checker {
   }
 }
 
-const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress", "never_touch", "always_needs_you"] as const;
+const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress", "never_touch", "always_needs_you", "github_check"] as const;
 
 /** Validate a manifest's text. `file` names it in errors and must be `<project>.yaml`. */
 export function parseManifest(text: string, file: string): Manifest {
@@ -181,6 +183,8 @@ export function parseManifest(text: string, file: string): Manifest {
 
   const neverTouch = pathList(c, top.never_touch, "never_touch");
   const alwaysNeedsYou = pathList(c, top.always_needs_you, "always_needs_you");
+  const githubCheck = top.github_check ?? "enforce";
+  if (githubCheck !== "enforce" && githubCheck !== "warn") c.fail("github_check", `must be "enforce" or "warn"`);
 
   if (c.problems.length > 0) throw new ManifestError(file, c.problems);
   return {
@@ -193,6 +197,7 @@ export function parseManifest(text: string, file: string): Manifest {
     egress,
     never_touch: neverTouch,
     always_needs_you: alwaysNeedsYou,
+    github_check: githubCheck as "enforce" | "warn",
   };
 }
 

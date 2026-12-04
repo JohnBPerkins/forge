@@ -57,6 +57,10 @@ export function describe(e: ForgeEvent): string[] {
       return [`${s(d.repo)} #${s(d.number)} ${s(d.state)}`];
     case "run.end":
       return [`${s(d.state)}${d.reason !== null && d.reason !== undefined ? `: ${s(d.reason)}` : ""}`];
+    case "repo.check": {
+      const results = (d.results as { repo: string; ok: boolean; problems: { what: string }[] }[]) ?? [];
+      return results.map((r) => (r.ok ? `${r.repo}: set up as Forge needs` : `${r.repo}: ${r.problems.map((p) => p.what).join("; ")}`));
+    }
     case "pause":
       return [`${s(d.scope)} paused: ${s(d.reason)}`];
     case "resume":

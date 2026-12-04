@@ -23,6 +23,8 @@ export interface GitHubClient {
   createPullRequest(input: PullRequestInput): Promise<PullRequest>;
   /** Whether a PR is open, merged, or closed without merging. */
   pullRequestState(repo: string, number: number): Promise<PrState>;
+  /** A GET on the REST API, e.g. `/repos/you/site`, for the repo check. */
+  getJson(path: string): Promise<{ status: number; json: unknown }>;
 }
 
 export class GitHubError extends Error {
@@ -69,6 +71,10 @@ export class FetchGitHubClient implements GitHubClient {
     throw new GitHubError(`opening a PR on ${input.repo} failed: HTTP ${created.status}${typeof message === "string" ? ` ${message}` : ""}`);
   }
 
+  getJson(path: string): Promise<{ status: number; json: unknown }> {
+    return this.call("GET", path);
+  }
+
   async pullRequestState(repo: string, number: number): Promise<PrState> {
     const r = await this.call("GET", `/repos/${repo}/pulls/${number}`);
     const pr = r.json as { state?: unknown; merged?: unknown } | null;
@@ -90,6 +96,12 @@ export class FakeGitHubClient implements GitHubClient {
   readonly requests: PullRequestInput[] = [];
   /** PR states by `repo#number`; anything not listed is open. */
   readonly states = new Map<string, PrState>();
+  /** Answers for getJson by path; anything not listed is a 404. */
+  readonly responses = new Map<string, unknown>();
+
+  async getJson(path: string): Promise<{ status: number; json: unknown }> {
+    return this.responses.has(path) ? { status: 200, json: this.responses.get(path) } : { status: 404, json: { message: "Not Found" } };
+  }
 
   async pullRequestState(repo: string, number: number): Promise<PrState> {
     return this.states.get(`${repo}#${number}`) ?? "open";
