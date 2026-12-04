@@ -3,6 +3,14 @@
 set -u
 W="$RUNNER_TEMP/ws"; mkdir -p "$W"
 hr() { echo; echo "=================== $* ==================="; }
+hr "wait for Docker Hub's pull limit"
+for i in $(seq 1 40); do
+  tok=$(curl -s -u "$DOCKER_USER:$DOCKER_TOKEN" "https://auth.docker.io/token?service=registry.docker.io&scope=repository:sbx/shell:pull" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+  left=$(curl -sI -H "Authorization: Bearer $tok" https://registry-1.docker.io/v2/sbx/shell/manifests/latest | tr -d '\r' | awk -F'[ ;]' 'tolower($1)=="ratelimit-remaining:"{print $2}')
+  echo "$(date -u +%H:%M) remaining: ${left:-unknown}"
+  [ -n "$left" ] && [ "$left" -ge 6 ] && break
+  sleep 60
+done
 hr "build"; docker buildx build --progress=plain --load -f exp/agent.dockerfile -t forge-agent:exp exp 2>&1 | grep -E '^#[0-9]+ [0-9.]+ |ERROR|error' | tail -30
 docker buildx build --progress=plain --load -f exp/check.dockerfile -t forge-check:exp exp 2>&1 | grep -E '^#[0-9]+ [0-9.]+ |ERROR|error' | tail -30
 docker image save forge-agent:exp -o "$RUNNER_TEMP/agent.tar"; docker image save forge-check:exp -o "$RUNNER_TEMP/check.tar"

@@ -8,7 +8,7 @@ permissions:
 jobs:
   exp:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install Docker Sandboxes
@@ -24,3 +24,6 @@ jobs:
           echo "$DOCKER_TOKEN" | sbx login --username "$DOCKER_USER" --password-stdin
           sbx policy init deny-all
       - run: bash exp/run.sh
+        env:
+          DOCKER_USER: ${{ vars.SBX_DOCKER_USER }}
+          DOCKER_TOKEN: ${{ secrets.SBX_DOCKER_TOKEN }}
