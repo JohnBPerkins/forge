@@ -13,6 +13,7 @@
  */
 import type { Server } from "bun";
 import app from "../app/index.html";
+import { MACHINE, pause, pauseOf, projectScope, resume, spent } from "../core/caps";
 import type { Db } from "../core/db";
 import { eventsAfter, latestEventId, recordEvent } from "../core/events";
 import { ManifestError, loadManifest } from "../core/manifest";
@@ -33,6 +34,8 @@ export interface LoopControl {
   stopTicket(ticketId: number): boolean;
   /** Look for queued work now. */
   poke(): void;
+  /** Stop every running ticket and any Forge sandbox left. */
+  stopAll(): Promise<void>;
 }
 
 export interface AdminDeps {
@@ -144,7 +147,49 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         return eventStream(deps, req, url);
       },
     ],
-    ["GET", /^\/api\/projects\/([^/]+)$/, async (_r, _u, _l, m) => json(await readProject(deps.home, decodeURIComponent(m[1]!)))],
+    [
+      "GET",
+      /^\/api\/projects\/([^/]+)$/,
+      async (_r, _u, _l, m) => {
+        const name = decodeURIComponent(m[1]!);
+        const p = await readProject(deps.home, name);
+        return json({ ...p, spent: spent(db, name), paused: pauseOf(db, projectScope(name)) });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/stop-all$/,
+      async (req, _u, login) => {
+        await body(req);
+        pause(db, MACHINE, `Stopped all agents (${login})`, login);
+        await deps.control?.stopAll();
+        return json({ stopped: true });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/resume$/,
+      async (req, _u, login) => {
+        await body(req);
+        resume(db, MACHINE, login);
+        deps.control?.poke();
+        return json({ resumed: true });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/projects\/([^/]+)\/(pause|resume)$/,
+      async (req, _u, login, m) => {
+        await body(req);
+        const name = decodeURIComponent(m[1]!);
+        if (m[2] === "pause") pause(db, projectScope(name), `Paused by ${login}`, login);
+        else {
+          resume(db, projectScope(name), login);
+          deps.control?.poke();
+        }
+        return json({ paused: pauseOf(db, projectScope(name)) });
+      },
+    ],
     [
       "POST",
       /^\/api\/tickets$/,

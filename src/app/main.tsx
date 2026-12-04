@@ -166,6 +166,7 @@ function App() {
     <div class="window">
       <Sidebar
         board={b}
+        reload={load}
         view={view}
         choose={choose}
         newProject={newProject}
@@ -235,6 +236,7 @@ function App() {
 
 function Sidebar(p: {
   board: Board | null;
+  reload: () => void;
   view: View;
   choose: (v: View) => void;
   newProject: boolean;
@@ -244,6 +246,7 @@ function Sidebar(p: {
   const b = p.board;
   const count = (v: View) => (b === null ? 0 : b.items.filter((i) => inView(i, v)).length);
   const busy = b === null ? 0 : b.machine.running;
+  const [allError, busyAll, all] = useAction(p.reload);
   const total = b?.machine.sandboxes ?? 0;
   return (
     <nav class="sidebar" aria-label="Sidebar">
@@ -267,7 +270,7 @@ function Sidebar(p: {
             <button type="button" class="nav" aria-current={p.view === v ? "page" : undefined} onClick={() => p.choose(v)} title={proj.problem ?? undefined}>
               <Icon d={ICONS.folder} color="#B0B0B0" />
               <span class="label">{proj.name}</span>
-              <span class="count">{proj.problem !== null ? "invalid" : proj.needs_you > 0 ? proj.needs_you : ""}</span>
+              <span class="count">{proj.problem !== null ? "invalid" : proj.paused !== null ? "paused" : proj.needs_you > 0 ? proj.needs_you : ""}</span>
             </button>
           );
         })}
@@ -290,6 +293,25 @@ function Sidebar(p: {
         <div class="bar" aria-hidden="true">
           <div style={{ width: `${total > 0 ? (busy / total) * 100 : 0}%` }} />
         </div>
+        {b?.machine.paused != null ? (
+          <div class="paused">
+            <span>Paused: {b.machine.paused.reason}</span>
+            <button type="button" class="link-button" disabled={busyAll} onClick={() => all(() => api.resumeAll())}>
+              Resume
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            class="link-button stop"
+            disabled={busyAll || b === null}
+            title="Stop every sandbox now and start nothing new until you resume. Running tickets come back to Needs you."
+            onClick={() => all(() => api.stopAll())}
+          >
+            Stop all agents
+          </button>
+        )}
+        {allError !== null && <span class="field-problem">{allError}</span>}
       </div>
     </nav>
   );
@@ -734,11 +756,32 @@ function Rules({ name, reload }: { name: string; reload: () => void }) {
   if (p === null) return null;
   const m = p.manifest;
 
+  const pauseButton = p.exists && (
+    <button
+      type="button"
+      class="btn"
+      disabled={busy}
+      title={p.paused !== null ? "Let this project's queued tickets start again" : "Start no new work for this project; running tickets finish"}
+      onClick={() =>
+        act(() =>
+          api.pauseProject(name, p.paused === null).then(() => {
+            reload();
+            return fetchProject();
+          }),
+        )
+      }
+    >
+      {p.paused !== null ? "Resume project" : "Pause project"}
+    </button>
+  );
   const actions =
     editing === null ? (
-      <button type="button" class="btn" onClick={() => setEditing(p.text)}>
-        Edit rules
-      </button>
+      <>
+        <button type="button" class="btn" onClick={() => setEditing(p.text)}>
+          Edit rules
+        </button>
+        {pauseButton}
+      </>
     ) : review === null ? (
       <>
         <button type="button" class="btn primary" disabled={busy} onClick={() => act(() => api.previewProject(name, editing).then(setReview))}>
@@ -786,6 +829,7 @@ function Rules({ name, reload }: { name: string; reload: () => void }) {
         <h2>{p.exists ? "Rules and limits" : `New project: ${name}`}</h2>
         <Meta rows={meta} />
         {error !== null && <p class="error">{error}</p>}
+        {p.paused !== null && <p class="error">Paused: {p.paused.reason}. Its queued tickets wait until you resume it.</p>}
         <div class="rule" />
         {editing !== null && review === null && (
           <div class="stack wide">
@@ -834,7 +878,13 @@ function Rules({ name, reload }: { name: string; reload: () => void }) {
                 ["Spend per run", money(m.limits.spend_per_run_usd)],
                 ["Time per run", `${m.limits.minutes_per_run} min`],
                 ["Agents at once", String(m.concurrency.max_agents)],
+                ["Spend per day", m.limits.spend_per_day_usd === null ? `No cap (${money(p.spent.project_today)} today)` : `${money(p.spent.project_today)} of ${money(m.limits.spend_per_day_usd)} today`],
+                [
+                  "Spend per month",
+                  m.limits.spend_per_month_usd === null ? `No cap (${money(p.spent.project_month)} this month)` : `${money(p.spent.project_month)} of ${money(m.limits.spend_per_month_usd)} this month`,
+                ],
               ]}
+              foot="API-equivalent spend, by Forge's own count, in UTC days and months. Reaching a cap pauses the project."
             />
             <Group name="Agent" rows={[["Implementer", `Claude Code, ${m.agents.implementer.model}`]]} />
             {m.always_needs_you.length > 0 && (

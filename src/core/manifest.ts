@@ -21,7 +21,8 @@ export interface Manifest {
   project: string;
   repos: RepoSpec[];
   agents: { implementer: { tool: "claude-code"; model: string } };
-  limits: { spend_per_run_usd: number; minutes_per_run: number };
+  /** Daily and monthly caps are optional: null means none. */
+  limits: { spend_per_run_usd: number; minutes_per_run: number; spend_per_day_usd: number | null; spend_per_month_usd: number | null };
   concurrency: { max_agents: number };
   permissions: { push: "agent/*" };
   egress: string[];
@@ -153,9 +154,11 @@ export function parseManifest(text: string, file: string): Manifest {
     }
   }
 
-  const limits = c.object(top.limits, "limits", ["spend_per_run_usd", "minutes_per_run"]);
+  const limits = c.object(top.limits, "limits", ["spend_per_run_usd", "minutes_per_run", "spend_per_day_usd", "spend_per_month_usd"]);
   const spend = limits && c.positive(limits.spend_per_run_usd, "limits.spend_per_run_usd", false);
   const minutes = limits && c.positive(limits.minutes_per_run, "limits.minutes_per_run", false);
+  const perDay = limits?.spend_per_day_usd === undefined ? null : (c.positive(limits.spend_per_day_usd, "limits.spend_per_day_usd", false) ?? null);
+  const perMonth = limits?.spend_per_month_usd === undefined ? null : (c.positive(limits.spend_per_month_usd, "limits.spend_per_month_usd", false) ?? null);
 
   const concurrency = c.object(top.concurrency, "concurrency", ["max_agents"]);
   const maxAgents = concurrency && c.positive(concurrency.max_agents, "concurrency.max_agents", true);
@@ -184,7 +187,7 @@ export function parseManifest(text: string, file: string): Manifest {
     project: project as string,
     repos,
     agents: { implementer: implementer as Manifest["agents"]["implementer"] },
-    limits: { spend_per_run_usd: spend as number, minutes_per_run: minutes as number },
+    limits: { spend_per_run_usd: spend as number, minutes_per_run: minutes as number, spend_per_day_usd: perDay, spend_per_month_usd: perMonth },
     concurrency: { max_agents: maxAgents as number },
     permissions: { push: "agent/*" },
     egress,

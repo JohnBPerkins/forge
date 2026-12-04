@@ -125,8 +125,8 @@ describe("admin API: the main window", () => {
     expect(b.items.find((i) => i.kind === "running")?.run).toBeNull(); // claimed, no run started yet
     expect(b.machine).toMatchObject({ sandboxes: 3, running: 1 });
     expect(b.projects).toEqual([
-      { name: "example", needs_you: 0, problem: null },
-      { name: "toy", needs_you: 2, problem: null },
+      { name: "example", needs_you: 0, problem: null, paused: null },
+      { name: "toy", needs_you: 2, problem: null, paused: null },
     ]);
 
     expect((await a.call("POST", `/api/tickets/${q2}/run-next`)).status).toBe(200);
@@ -168,7 +168,7 @@ describe("admin API: the main window", () => {
 
   test("quick entry adds a ticket to a project, and needs a title and a real project", async () => {
     let poked = 0;
-    const a = await api({ stopTicket: () => false, poke: () => poked++ });
+    const a = await api({ stopTicket: () => false, poke: () => poked++, stopAll: async () => {} });
     const r = await a.call("POST", "/api/tickets", { project: "toy", title: " Add RSS ", body: "At /feed.xml", accept: "test -f feed.xml" });
     expect(r.status).toBe(201);
     expect(r.body.ticket).toMatchObject({ project: "toy", title: "Add RSS", body: "At /feed.xml", accept: "test -f feed.xml", state: "queued" });
@@ -201,7 +201,7 @@ describe("admin API: the main window", () => {
 
   test("Stop asks the loop to stop that ticket, and says so when it can't", async () => {
     const stopped: number[] = [];
-    const a = await api({ stopTicket: (id) => (stopped.push(id), true), poke: () => {} });
+    const a = await api({ stopTicket: (id) => (stopped.push(id), true), poke: () => {}, stopAll: async () => {} });
     const r = await a.call("POST", `/api/tickets/${a.forge.ticketId}/stop`);
     expect(r.status).toBe(202);
     expect(stopped).toEqual([a.forge.ticketId]);
