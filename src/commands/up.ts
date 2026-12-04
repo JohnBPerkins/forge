@@ -10,12 +10,16 @@ import { ConfigError, loadConfig, type Config } from "../core/config";
 import { openState, type Db } from "../core/db";
 import { acquireLock, LockError } from "../core/lock";
 import { DRAIN_MS, Loop, manifestMaxAgents, recover, type LoopDeps } from "../core/loop";
-import { forgeHome, type Env } from "../core/paths";
+import { defaultTemplatesDir, forgeHome, type Env } from "../core/paths";
 import { CONTROL_POLL_MS, controlToken, controlUrl, syncControl } from "../core/control";
 import { PR_POLL_MS, refreshPrs } from "../core/prs";
 import { FetchGitHubClient } from "../git/github";
 import { loadCredentials, TokenError, tokenForUrl } from "../git/credentials";
 import { SbxError, SbxRunner } from "../runner/sbx";
+import { mkdirSync } from "node:fs";
+import pkg from "../../package.json" with { type: "json" };
+import { forgeCommand } from "./service";
+import { releaseTemplateFetcher } from "./update";
 import { startAdminServer } from "../server/admin";
 
 /** Builds what the loop runs with. Tests pass fakes. */
@@ -24,7 +28,11 @@ export type MakeDeps = (home: string, config: Config, db: Db) => Promise<LoopDep
 /** The real thing: Docker Sandboxes, Claude Code, GitHub. Fails before any work if the machine isn't ready. */
 export const realDeps: MakeDeps = async (home, config, db) => {
   const credentials = loadCredentials(home, config);
-  const runner = new SbxRunner([home]);
+  // An installed Forge fetches missing templates from its own release; a checkout builds them (bun run templates --load).
+  const installed = forgeCommand().length === 1;
+  const dir = defaultTemplatesDir();
+  mkdirSync(dir, { recursive: true });
+  const runner = new SbxRunner([home], "sbx", { dir, ...(installed && { fetch: releaseTemplateFetcher(pkg.version) }) });
   await runner.preflight();
   const gitleaks = await gitleaksProblem();
   if (gitleaks !== null) throw new SetupError(`${gitleaks.summary}. Install it as in docs/sbx-notes.md.`);

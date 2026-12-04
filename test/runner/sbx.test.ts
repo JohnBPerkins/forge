@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultPolicyProblem, SbxError, SbxRunner } from "../../src/runner/sbx";
+import { TEMPLATES, templateFile } from "../../src/runner/templates";
 import { tempDir } from "../helpers";
 import { runnerContract } from "./contract";
 
@@ -26,21 +27,23 @@ runnerContract("SbxRunner (fake sbx)", () => {
 });
 
 describe("SbxRunner commands", () => {
-  test("create passes the name, caps, kit and the one mount, then the egress allowlist", async () => {
+  test("create passes the name, caps, Forge's template on its pinned kit, and the one mount, then the egress allowlist", async () => {
     const { bin, calls } = fakeSbx();
     const runner = new SbxRunner([], bin);
     const mount = tempDir();
     await runner.start({ name: "forge-run-3", mount, egress: ["api.anthropic.com", "registry.npmjs.org"], cpus: 2, memoryGb: 4, env: {}, kind: "agent" });
     expect(calls()).toEqual([
-      ["create", "--name", "forge-run-3", "--cpus", "2", "--memory", "4096m", "--no-progress", "claude", mount],
+      ["create", "--name", "forge-run-3", "--cpus", "2", "--memory", "4096m", "--no-progress", "--pull", "never", "-t", TEMPLATES.agent.ref, TEMPLATES.agent.base, mount],
       ["policy", "allow", "network", "--sandbox", "forge-run-3", "api.anthropic.com,registry.npmjs.org"],
     ]);
   });
 
-  test("a plain sandbox uses the shell kit, and no egress means no allow rule", async () => {
+  test("a plain sandbox uses the check template, and no egress means no allow rule", async () => {
     const { bin, calls } = fakeSbx();
     await new SbxRunner([], bin).start({ name: "forge-check-3", mount: tempDir(), egress: [], cpus: 1, memoryGb: 0.5, env: {} });
-    expect(calls()).toEqual([["create", "--name", "forge-check-3", "--cpus", "1", "--memory", "512m", "--no-progress", "shell", expect.any(String)]]);
+    expect(calls()).toEqual([
+      ["create", "--name", "forge-check-3", "--cpus", "1", "--memory", "512m", "--no-progress", "--pull", "never", "-t", TEMPLATES.plain.ref, TEMPLATES.plain.base, expect.any(String)],
+    ]);
   });
 
   test("exec runs in the mount's absolute path with the sandbox env", async () => {
@@ -88,8 +91,33 @@ describe("SbxRunner commands", () => {
     await expect(new SbxRunner([], bin).preflight()).rejects.toThrow('run "sbx login" and "sbx policy init deny-all"');
   });
 
-  test("preflight passes on a deny-all machine", async () => {
-    await new SbxRunner([], fakeSbx().bin).preflight();
+  test("preflight passes on a deny-all machine with the templates loaded", async () => {
+    await new SbxRunner([], fakeSbx("FAKE_SBX_TEMPLATES=all").bin).preflight();
+  });
+
+  test("preflight loads a missing template from its tar, fetching the tar if it isn't there", async () => {
+    const { bin, calls } = fakeSbx();
+    const dir = tempDir();
+    writeFileSync(join(dir, templateFile(TEMPLATES.agent)), "tar");
+    const fetched: string[] = [];
+    const fetch = async (file: string, dest: string) => {
+      fetched.push(file);
+      writeFileSync(dest, "tar");
+    };
+    await new SbxRunner([], bin, { dir, fetch }).preflight();
+    expect(fetched).toEqual([templateFile(TEMPLATES.plain)]);
+    expect(calls().filter((c) => c[1] === "load")).toEqual([
+      ["template", "load", join(dir, templateFile(TEMPLATES.agent))],
+      ["template", "load", join(dir, templateFile(TEMPLATES.plain))],
+    ]);
+    // Loaded now, so the next preflight loads nothing.
+    await new SbxRunner([], bin, { dir, fetch }).preflight();
+    expect(calls().filter((c) => c[1] === "load")).toHaveLength(2);
+  });
+
+  test("preflight says how to get a template it can't find", async () => {
+    await expect(new SbxRunner([], fakeSbx().bin).preflight()).rejects.toThrow('run "bun run templates --load"');
+    await expect(new SbxRunner([], fakeSbx().bin, { dir: tempDir() }).preflight()).rejects.toThrow("doesn't exist");
   });
 
   test("preflight refuses a machine whose default policy lets sandboxes out", async () => {

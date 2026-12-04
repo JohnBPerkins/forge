@@ -9,7 +9,7 @@
  *    `<binary>.<old version>` so it can be put back by hand.
  * 5. Start the service again.
  */
-import { chownSync, copyFileSync, existsSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { chownSync, copyFileSync, existsSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -55,6 +55,44 @@ export async function downloadRelease(tag: string, asset: string, token: string 
     return new Uint8Array(await res.arrayBuffer());
   };
   return { binary: await get(asset), sums: new TextDecoder().decode(await get("SHA256SUMS")) };
+}
+
+/**
+ * Fetches `<file>` (a template tar) from the release for `version`: downloads
+ * `<file>.gz`, checks it against the release's SHA256SUMS, and unpacks it to
+ * `dest`. For `forge up`, so an installed Forge gets the templates its own
+ * release was built with.
+ */
+export function releaseTemplateFetcher(version: string): (file: string, dest: string) => Promise<void> {
+  return async (file, dest) => {
+    const tag = `v${version}`;
+    const headers = { "User-Agent": "forge", "X-GitHub-Api-Version": "2022-11-28" };
+    const r = await fetch(`https://api.github.com/repos/${RELEASE_REPO}/releases/tags/${tag}`, { headers: { ...headers, Accept: "application/vnd.github+json" } });
+    if (r.status !== 200) throw new Error(`no published release ${tag} on ${RELEASE_REPO} (HTTP ${r.status}) to get ${file} from`);
+    const assets = ((await r.json()) as { assets?: { name: string; url: string }[] }).assets ?? [];
+    const get = async (name: string): Promise<Response> => {
+      const a = assets.find((x) => x.name === name);
+      if (a === undefined) throw new Error(`release ${tag} has no ${name}`);
+      const res = await fetch(a.url, { headers: { ...headers, Accept: "application/octet-stream" } });
+      if (!res.ok) throw new Error(`downloading ${name} failed: HTTP ${res.status}`);
+      return res;
+    };
+    const sums = await (await get("SHA256SUMS")).text();
+    const want = sums.split("\n").map((l) => l.trim().split(/\s+/)).find(([, n]) => n === `${file}.gz`)?.[0];
+    if (want === undefined) throw new Error(`SHA256SUMS in ${tag} doesn't list ${file}.gz`);
+    const gz = `${dest}.gz.part`;
+    try {
+      await Bun.write(gz, await get(`${file}.gz`));
+      const h = new Bun.CryptoHasher("sha256");
+      for await (const chunk of Bun.file(gz).stream()) h.update(chunk);
+      const got = h.digest("hex");
+      if (got !== want) throw new Error(`${file}.gz's checksum is ${got}, SHA256SUMS says ${want}`);
+      const p = Bun.spawnSync(["sh", "-c", 'gzip -dc "$1" > "$2.part" && mv "$2.part" "$2"', "sh", gz, dest], { stderr: "pipe" });
+      if (p.exitCode !== 0) throw new Error(`unpacking ${file}.gz failed: ${p.stderr.toString().trim()}`);
+    } finally {
+      rmSync(gz, { force: true });
+    }
+  };
 }
 
 export const realUpdateDeps = (): UpdateDeps => ({
