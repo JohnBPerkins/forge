@@ -63,6 +63,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/warm"
           sbx create --name forge-warm --no-progress shell "$RUNNER_TEMP/warm"
           sbx rm --force forge-warm
-      - run: bun test test/security
+      # A full run starts two real sandboxes, which takes longer than bun's 5-second default.
+      - run: bun test --timeout 300000 test/security
         env:
           FORGE_INTEGRATION: "1"
