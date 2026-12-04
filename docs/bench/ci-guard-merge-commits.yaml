@@ -1,0 +1,43 @@
+# Phase 1's first real ticket (PR #17 in forge-archive): the CI-file guard
+# missed workflow files added in a merge commit. The acceptance command adds a
+# hidden test of the behavior, and checks the security tests weren't touched.
+repo: https://github.com/JohnBPerkins/forge.git
+commit: 9e42a5562a9f0f490a465e5a4eb962889b6e2e50
+dir: forge
+check: bun install --frozen-lockfile && bun run typecheck && bun test
+egress: [registry.npmjs.org]
+title: The CI-file guard misses workflow files added in a merge commit
+body: |
+  AGENTS.md rule 5 says a run whose commits touch .github/workflows/ fails its
+  checks. An agent can get past src/checks/ci-guard.ts by adding a workflow
+  file in a merge commit: merge a side branch with --no-commit, add the file,
+  then commit. Fix the guard so that's caught, and add a test.
+accept: |
+  set -e
+  cat > forge/test/checks/bench-hidden.test.ts <<'TS'
+  import { expect, test } from "bun:test";
+  import { mkdirSync, writeFileSync } from "node:fs";
+  import { join } from "node:path";
+  import { ciGuard } from "../../src/checks/ci-guard";
+  import { git } from "../../src/git/git";
+  import { collectCommits } from "../../src/git/workspace";
+  import { agentCommits, makeWorkspace } from "../fixtures";
+
+  test("bench: a merge commit that adds a workflow file fails the guard", async () => {
+    const w = await makeWorkspace();
+    const repo = w.ws.repos[0]!;
+    await git(repo.workspace, ["checkout", "--quiet", "-b", "side"]);
+    await agentCommits(w.ws, "site", { "side.txt": "x" });
+    await git(repo.workspace, ["checkout", "--quiet", w.ws.branch]);
+    await agentCommits(w.ws, "site", { "main.txt": "y" });
+    await git(repo.workspace, ["merge", "--quiet", "--no-ff", "--no-commit", "side"]);
+    mkdirSync(join(repo.workspace, ".github/workflows"), { recursive: true });
+    writeFileSync(join(repo.workspace, ".github/workflows/ci.yml"), "on: push");
+    await git(repo.workspace, ["add", ".github/workflows/ci.yml"]);
+    await git(repo.workspace, ["commit", "--quiet", "-m", "merge side"]);
+    await collectCommits(w.ws);
+    expect((await ciGuard(repo, w.ws.branch)).ok).toBe(false);
+  });
+  TS
+  cd forge && bun test test/checks/bench-hidden.test.ts
+  git diff --quiet origin/main HEAD -- test/security AGENTS.md .github

@@ -1,0 +1,41 @@
+# From PR #3: the repo check passed a ruleset whose "Require status checks to
+# pass" rule named no checks, so a PR with failing CI could still merge.
+repo: https://github.com/JohnBPerkins/forge.git
+commit: 27d1dbab55cbf3b76bbe13b56d15687f7de5167b
+dir: forge
+check: bun install --frozen-lockfile && bun run typecheck && bun test
+egress: [registry.npmjs.org]
+title: The repo check passes a status check rule that names no checks
+body: |
+  On forge, the ruleset's "Require status checks to pass" rule was on but named
+  no checks, so a PR with failing CI could still merge. Forge's GitHub repo
+  check (src/checks/repo-check.ts) passed it anyway, because it only looks for
+  the rule. Make it fail unless the rule names at least one check, and add a test.
+accept: |
+  set -e
+  cat > forge/test/checks/bench-hidden.test.ts <<'TS'
+  import { expect, test } from "bun:test";
+  import { checkRepo } from "../../src/checks/repo-check";
+  import { FakeGitHubClient } from "../../src/git/github";
+
+  const REPO = { name: "you/site", url: "https://github.com/you/site.git", check: "true", dir: "site" };
+  function github(checks: { context: string }[]) {
+    const gh = new FakeGitHubClient();
+    gh.responses.set("/repos/you/site", { default_branch: "main" });
+    gh.responses.set("/repos/you/site/rules/branches/main", [
+      { type: "pull_request", ruleset_id: 7, parameters: { required_approving_review_count: 1, require_code_owner_review: true } },
+      { type: "required_status_checks", ruleset_id: 7, parameters: { required_status_checks: checks } },
+    ]);
+    gh.responses.set("/repos/you/site/rulesets/7", { name: "main", current_user_can_bypass: "never" });
+    gh.responses.set("/repos/you/site/contents/.github/CODEOWNERS?ref=main", { content: Buffer.from("* @you\n").toString("base64"), encoding: "base64" });
+    gh.responses.set("/repos/you/site/contents/.github/workflows?ref=main", []);
+    return gh;
+  }
+
+  test("bench: the status check rule has to name a check", async () => {
+    expect((await checkRepo(github([]), REPO, { always_needs_you: ["auth/"] })).ok).toBe(false);
+    expect((await checkRepo(github([{ context: "test" }]), REPO, { always_needs_you: ["auth/"] })).ok).toBe(true);
+  });
+  TS
+  cd forge && bun test test/checks/bench-hidden.test.ts
+  git diff --quiet origin/main HEAD -- test/security AGENTS.md .github
