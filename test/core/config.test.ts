@@ -72,8 +72,9 @@ describe("parseConfig", () => {
     expect(problems(`${valid}sandbox: 4\n`)).toContain(`"sandbox": unknown field`);
   });
 
-  test("control must be local in Phase 1", () => {
-    expect(problems("control: github:you/forge-control\ntoken_source: file\n")[0]).toStartWith(`"control"`);
+  test("control is local or a GitHub repo", () => {
+    expect(parseConfig("control: github:you/forge-control\ntoken_source: file\n", FILE, HOME).control).toBe("github:you/forge-control");
+    expect(problems("control: gitlab:you/forge-control\ntoken_source: file\n")[0]).toStartWith(`"control"`);
   });
 
   test("token_source must be file in Phase 1", () => {

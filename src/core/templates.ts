@@ -1,7 +1,7 @@
 /** Files `forge init` writes. They are only starting points; nothing overwrites an existing file. */
 
 export const CONFIG_YAML = `# Forge per-machine settings.
-control: local        # manifests live in ./control (a local git repo, never pushed)
+control: local        # manifests live in ./control (a local git repo); or github:<owner>/forge-control to pull them from GitHub
 token_source: file    # GitHub token in ./secrets/github-token (mode 600)
 sandboxes: 3          # sandboxes this machine may run at once
 # runs_dir: ~/.forge-runs   # run working copies; must be outside this folder

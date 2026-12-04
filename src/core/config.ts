@@ -7,8 +7,11 @@ import { isAbsolute, join, resolve } from "node:path";
 import { defaultRunsDir, isInside, paths } from "./paths";
 
 export interface Config {
-  /** Where manifests live. Phase 1 supports only the local control repo. */
-  control: "local";
+  /**
+   * Where manifests and prompts come from: "local" (edited in ./control) or
+   * "github:<owner>/<repo>", which Forge pulls into ./control.
+   */
+  control: "local" | `github:${string}`;
   /** Where the GitHub token comes from. Phase 1: `secrets/github-token`. */
   token_source: "file";
   /** How many sandboxes may run at once on this machine. */
@@ -62,8 +65,9 @@ export function parseConfig(text: string, file: string, home: string): Config {
     if (!ALLOWED_KEYS.has(key)) problems.push(`"${key}": unknown field`);
   }
 
-  if (data.control !== "local") {
-    problems.push(`"control": must be "local" (a GitHub control repo is not in Phase 1)`);
+  const control = data.control ?? "local";
+  if (control !== "local" && !(typeof control === "string" && /^github:[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(control))) {
+    problems.push(`"control": must be "local" or "github:<owner>/<repo>"`);
   }
   if (data.token_source !== "file") {
     problems.push(`"token_source": must be "file" (secrets/github-token; other sources are not in Phase 1)`);
@@ -105,7 +109,7 @@ export function parseConfig(text: string, file: string, home: string): Config {
 
   if (problems.length > 0) throw new ConfigError(file, problems);
   return {
-    control: "local",
+    control: control as Config["control"],
     token_source: "file",
     sandboxes: sandboxes as number,
     runs_dir: runsDir,
