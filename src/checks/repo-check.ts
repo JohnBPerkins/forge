@@ -61,8 +61,10 @@ export function codeownersCovers(pattern: string, path: string): boolean {
 /** The branches a workflow's push or pull_request trigger covers, or null when it covers every branch. */
 function triggerBranches(spec: unknown): string[] | null {
   if (spec === null || typeof spec !== "object") return null;
-  const s = spec as { branches?: unknown; "branches-ignore"?: unknown };
+  const s = spec as { branches?: unknown; "branches-ignore"?: unknown; tags?: unknown; "tags-ignore"?: unknown };
   if (Array.isArray(s.branches)) return s.branches.map(String);
+  // A push filtered only by tags runs on no branch pushes.
+  if ((s.tags !== undefined || s["tags-ignore"] !== undefined) && s["branches-ignore"] === undefined) return [];
   if (Array.isArray(s["branches-ignore"])) return (s["branches-ignore"] as unknown[]).map(String).some((b) => new Bun.Glob(b).match("agent/1")) ? [] : null;
   return null;
 }

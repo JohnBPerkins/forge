@@ -103,8 +103,14 @@ describe("workflows", () => {
     expect(workflowProblems("w.yml", "on: pull_request\njobs:\n  d:\n    steps:\n      - run: x ${{ secrets.GITHUB_TOKEN }}\n")).toEqual([]);
   });
 
-  test("Forge's own CI workflow passes", () => {
-    expect(workflowProblems("ci.yml", readFileSync(join(import.meta.dir, "../../.github/workflows/ci.yml"), "utf8"))).toEqual([]);
+  test("Forge's own workflows pass", () => {
+    for (const f of ["ci.yml", "release.yml"]) {
+      expect(workflowProblems(f, readFileSync(join(import.meta.dir, "../../.github/workflows", f), "utf8"))).toEqual([]);
+    }
+  });
+
+  test("a push filtered only by tags doesn't run on agent branches", () => {
+    expect(workflowProblems("w.yml", 'on:\n  push:\n    tags: ["v*"]\njobs:\n  d:\n    steps:\n      - run: x ${{ secrets.NPM }}\n')).toEqual([]);
   });
 });
 
