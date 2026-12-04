@@ -30,6 +30,7 @@ permissions:
 egress: [github.com, registry.npmjs.org]   # the project's own hosts; Forge adds the model API for agents
 # never_touch: [secrets/, "**/*.pem"]   # commits touching these fail the checks
 # always_needs_you: [auth/]             # PRs touching these always wait for your review
+# github_check: warn                    # run even if the repo check fails (default: enforce)
 `;
 
 export const IMPLEMENT_PROMPT = `# Implement a ticket

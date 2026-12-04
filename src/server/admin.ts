@@ -19,6 +19,8 @@ import { eventsAfter, latestEventId, recordEvent } from "../core/events";
 import { ManifestError, loadManifest } from "../core/manifest";
 import { runLogAfter } from "../core/runlog";
 import { addTicket, getTicket, listTickets, runNext, sendBack, transition, TransitionError } from "../core/tickets";
+import { checkProject } from "../checks/repo-check";
+import type { GitHubClient } from "../git/github";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
 import { board, ticketDetail } from "./views";
 
@@ -46,6 +48,8 @@ export interface AdminDeps {
   /** config.yaml's `sandboxes`, shown in the sidebar. */
   sandboxes: number;
   control?: LoopControl;
+  /** For the GitHub repo check on a project's page. */
+  github?: GitHubClient;
   /** How often the event stream looks for new events. */
   pollMs?: number;
 }
@@ -154,6 +158,14 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         const name = decodeURIComponent(m[1]!);
         const p = await readProject(deps.home, name);
         return json({ ...p, spent: spent(db, name), paused: pauseOf(db, projectScope(name)) });
+      },
+    ],
+    [
+      "GET",
+      /^\/api\/projects\/([^/]+)\/github-check$/,
+      async (_r, _u, _l, m) => {
+        if (deps.github === undefined) throw new HttpError(503, "Forge isn't running with a GitHub token here");
+        return json({ results: await checkProject(deps.github, loadManifest(deps.home, decodeURIComponent(m[1]!))) });
       },
     ],
     [

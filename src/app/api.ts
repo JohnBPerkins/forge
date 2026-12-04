@@ -49,6 +49,8 @@ export const remove = (id: number) => post(`/api/tickets/${id}/remove`);
 export const runNext = (id: number) => post(`/api/tickets/${id}/run-next`);
 export const stop = (id: number) => post(`/api/tickets/${id}/stop`);
 export const stopAll = () => post("/api/stop-all");
+export const githubCheck = async (name: string) =>
+  (await get<{ results: { repo: string; ok: boolean; problems: { what: string; fix: string }[] }[] }>(`/api/projects/${encodeURIComponent(name)}/github-check`)).results;
 export const resumeAll = () => post("/api/resume");
 export const pauseProject = (name: string, on: boolean) => post(`/api/projects/${encodeURIComponent(name)}/${on ? "pause" : "resume"}`);
 
