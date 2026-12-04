@@ -1,7 +1,7 @@
 /**
- * `forge up` runs the loop until SIGTERM or SIGINT; `forge run-once` works
- * the oldest queued ticket and exits. Both take the lock, clean up after a
- * crash, and check the machine before any work.
+ * `forge up` runs the loop and serves the app until SIGTERM or SIGINT. It
+ * takes the lock, cleans up after a crash, and checks the machine before
+ * any work.
  */
 import type { Io } from "../cli";
 import { ClaudeCodeAdapter } from "../agents/claude-code";
@@ -144,26 +144,6 @@ export async function up(
   } finally {
     clearInterval(prs);
     await admin.stop();
-    s.db.close();
-    s.release();
-  }
-}
-
-export async function runOnce(args: string[], io: Io, env: Env, make: MakeDeps = realDeps, onStop: OnStop = processSignals): Promise<number> {
-  if (args.length > 0) {
-    io.err("Usage: forge run-once");
-    return 1;
-  }
-  const s = await start("run-once", io, env, make);
-  if (typeof s === "number") return s;
-  const loop = new Loop(s.deps, { log: (l) => io.out(l) });
-  // A signal during run-once stops the ticket at once: there is nothing to drain into.
-  onStop(() => void loop.stop(0));
-  try {
-    const o = await loop.runOnce();
-    if (o === null) io.out("no queued ticket fits the limits");
-    return 0;
-  } finally {
     s.db.close();
     s.release();
   }

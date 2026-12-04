@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeAgent } from "../../src/agents/fake";
-import { runOnce, up, type MakeDeps } from "../../src/commands/up";
+import { up, type MakeDeps } from "../../src/commands/up";
 import { ticketEvents } from "../../src/core/events";
 import { OWNER_STOP_REASON, SHUTDOWN_REASON } from "../../src/core/flow";
 import { acquireLock, LockError } from "../../src/core/lock";
@@ -192,7 +192,7 @@ describe("the lock", () => {
   });
 });
 
-describe("forge up and run-once", () => {
+describe("forge up", () => {
   async function commandSetup() {
     const s = await setup({ sandboxes: 2, toy: 1, other: 1 });
     s.forge.db.run("UPDATE tickets SET state = 'queued' WHERE id = ?", [s.forge.ticketId]);
@@ -229,17 +229,6 @@ describe("forge up and run-once", () => {
     release();
   });
 
-  test("run-once works the oldest ticket and exits; with nothing queued it says so", async () => {
-    const s = await commandSetup();
-    s.open();
-    const io = capture();
-    expect(await runOnce([], io, s.env, s.make, () => {})).toBe(0);
-    expect(io.stdout.join("\n")).toMatch(new RegExp(`ticket ${s.forge.ticketId}: done https://github.com/you/site/pull/1`));
-    const again = capture();
-    expect(await runOnce([], again, s.env, s.make, () => {})).toBe(0);
-    expect(again.stdout).toContain("no queued ticket fits the limits");
-  }, 20_000);
-
   test("startup recovers from a crash before claiming work", async () => {
     const s = await commandSetup();
     const io = capture();
@@ -248,7 +237,7 @@ describe("forge up and run-once", () => {
       db.run("UPDATE tickets SET state = 'running' WHERE id = ?", [s.forge.ticketId]);
       return { ...s.deps, home, config, db, runner: new FakeRunner([home], ["forge-run-9"]) };
     };
-    expect(await runOnce([], io, s.env, make, () => {})).toBe(0);
+    expect(await up([], io, s.env, make, (stop) => stop(), 1_000)).toBe(0);
     expect(io.stdout[0]).toBe(`recovered after a crash: stopped 1 sandbox(es), failed ticket(s) ${s.forge.ticketId}`);
   });
 });

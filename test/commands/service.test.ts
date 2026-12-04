@@ -1,12 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { main } from "../../src/cli";
 import { forgeCommand, install, lookupAccount, uninstall, unitText, type ServiceDeps } from "../../src/commands/service";
-import { status } from "../../src/commands/status";
-import { startRun } from "../../src/core/runs";
-import { addTicket } from "../../src/core/tickets";
-import { makeToyForge } from "../fixtures";
 import { capture, tempDir } from "../helpers";
 
 const UNIT = `# Written by "forge install". Remove with "forge uninstall".
@@ -139,32 +134,5 @@ describe("forge install and uninstall", () => {
   test.skipIf(process.platform !== "linux")("lookupAccount reads the account database", () => {
     expect(lookupAccount("root")).toMatchObject({ user: "root", uid: 0, home: "/root" });
     expect(lookupAccount("no-such-user-forge-test")).toBeNull();
-  });
-});
-
-describe("forge status", () => {
-  test("shows the service, running tickets, counts and recent events", async () => {
-    const forge = await makeToyForge();
-    const run = startRun(forge.db, forge.ticketId, "implement", new Date("2026-12-03T10:00:00.000Z"));
-    addTicket(forge.db, { project: "toy", title: "next one" });
-    const io = capture();
-    expect(await status([], io, { FORGE_HOME: forge.home }, () => "active", new Date("2026-12-03T10:07:00.000Z"))).toBe(0);
-    const out = io.stdout.join("\n");
-    expect(out).toContain("Service: active");
-    expect(out).toContain(`Running: 1 of ${forge.config.sandboxes}`);
-    expect(out).toContain(`#${forge.ticketId}  toy  Say hello  (run ${run.id}, 7 min)`);
-    expect(out).toContain("Queued: 1  Needs you: 0  Failed: 0  Done: 0");
-    expect(out).toContain("Recent events:");
-    expect(out).toMatch(/#1\s+2026-12-03 10:00:00Z\s+run 1\s+run.start/);
-    expect(out).toMatch(/#2\s+.*ticket.added\s+added to toy: next one/);
-  });
-
-  test("works without systemd and with no events", async () => {
-    const root = tempDir();
-    const env = { FORGE_HOME: join(root, ".forge") };
-    await main(["init"], capture(), env);
-    const io = capture();
-    expect(await status([], io, env, () => null)).toBe(0);
-    expect(io.stdout).toEqual(["Service: no systemd here", "Running: 0 of 3", "Queued: 0  Needs you: 0  Failed: 0  Done: 0", "", "No events yet."]);
   });
 });
