@@ -21,18 +21,21 @@ Out:
 
 ## Tasks
 
-- [ ] **1. HTTP server and admin API**
+- [x] **1. HTTP server and admin API**
   `forge up` serves the admin API on `127.0.0.1` only, on a port set in config.yaml. On validator, `tailscale serve` publishes it to the tailnet over HTTPS and adds the caller's Tailscale identity to each request. Forge refuses any request whose `Tailscale-User-Login` isn't in config.yaml's `owners` list, and any request without one. Live updates go over server-sent events.
   Manifests may not list Forge's own host or port in `egress`, so no sandbox can be allowed to reach the admin API.
   *Done when:*
   - tests show requests without an owner identity refused, and an owner's request served;
   - an integration test shows the admin API unreachable from a real sandbox, by the host's address and by its tailnet name.
 
-- [ ] **2. Web app scaffold**
+  *Changed:* writes also need an `X-Forge-Request: 1` header, a JSON body and an `Origin` matching the host, because Tailscale vouches for the device, not the page. Any site open in your browser could otherwise act as you. On validator, another service holds ports 80 and 443, so the app is served on `https://<tailnet name>:8443`.
+
+- [x] **2. Web app scaffold**
   A small front end built at release time and embedded in the binary, served by `forge up` on the admin listener. Choose the framework in this task and record why; keep the bundle small.
   *Done when:* `forge up` serves the app from the compiled binary with no files beside it.
+  *Changed:* Preact, chosen in the PR. `test/server/app.test.ts` checks the compiled binary on its own. On validator the app has so far run from a checkout; the installed binary gets checked with task 14.
 
-- [ ] **3. Main window**
+- [x] **3. Main window**
   Built to `docs/design/main.dc.html`:
   - **Layout:** a sidebar with Needs you, Running, Queued and the projects; a list in the middle; the selected item on the right.
   - **Needs you:** tickets Forge stopped on, each saying why. Actions: Send back with a note for the next agent (the ticket is queued again), and Reject. Approve arrives with epics and proposed tickets in Phase 3. Pull requests are reviewed on GitHub, and their items link there.
@@ -44,6 +47,7 @@ Out:
 
   Then remove Phase 1's stopgap commands `ticket`, `run-once`, `log` and `status`, and update `docs/validator.md`.
   *Done when:* every Phase 2 action in the main window mockup works against a real Forge instance on validator.
+  *Changed:* Pause on a project lets its running tickets finish; Stop and Stop all agents stop running ones.
 
 - [x] **4. Control repo on GitHub**
   Support `control: github:<owner>/forge-control`. Forge pulls with a read-only token, validates every manifest and prompt before using them, and keeps the last good copy if a new commit is invalid. Changes apply to new runs only.
@@ -53,12 +57,13 @@ Out:
 - [ ] **5. Model-key handling**: moved to Phase 4, task 8.
   Phase 1 runs Claude Code on the owner's subscription. sbx copies its login into every agent sandbox, where the agent can read it, and the owner accepted that on 2026-12-03 (see `docs/sbx-notes.md`). The relay is needed once a project runs on an API key, which the main project does in Phase 4.
 
-- [ ] **6. Egress rules**
+- [x] **6. Egress rules**
   Phase 1 already sets the machine to deny all and allows each sandbox only its manifest's `egress` hosts. What's left:
   - Forge adds the hosts it needs itself (the model API, for agent sandboxes only), so manifests list only the project's own hosts.
   - Check sandboxes get only the manifest's hosts.
 
   *Done when:* integration tests show, for two projects with different `egress` lists, each project's hosts reachable from its sandboxes and the other project's blocked, and the model API unreachable from a check sandbox.
+  *Changed:* the model API's hosts come from the agent adapter (`hosts`), so a check sandbox never gets them, even when a manifest lists them.
 
 - [ ] **7. Sandbox templates and Claude Code lockdown**
   Replace sbx's unpinned `claude:latest` and `shell:latest` kits with Forge's own versioned templates: one for agent runs and one for check sandboxes.
@@ -84,6 +89,7 @@ Out:
 
   The project's page in the app shows what's missing and how to fix it. Forge refuses to run a project whose check fails, unless the manifest says `github_check: warn`.
   *Done when:* it passes on the `forge` repo after fixes, and fails on a repo with no ruleset.
+  *Not ticked yet:* `forge` is private on GitHub Free, which has no rulesets, so the check can't pass there. Validator runs it with `github_check: warn`. Ticks once the repo is public or on Pro and the check passes.
 
 - [x] **10. Path policy**
   Add `never_touch` paths to manifests. Commits touching them fail the checks. Commits touching `always_needs_you` paths still open a PR, marked as needing review and never eligible for auto-merge.
