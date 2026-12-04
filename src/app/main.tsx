@@ -737,6 +737,56 @@ function Group({ name, rows, foot }: { name: string; rows: [string, string][]; f
   );
 }
 
+/** The GitHub repo check for a project's repos: what's missing and how to fix it. */
+function GitHubSetup({ name, enforce }: { name: string; enforce: boolean }) {
+  const [results, setResults] = useState<Awaited<ReturnType<typeof api.githubCheck>> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const check = useCallback(() => {
+    setChecking(true);
+    setError(null);
+    api.githubCheck(name).then(
+      (r) => {
+        setResults(r);
+        setChecking(false);
+      },
+      (e: unknown) => {
+        setError((e as Error).message);
+        setChecking(false);
+      },
+    );
+  }, [name]);
+  useEffect(check, [check]);
+  const rows: [string, string][] =
+    results === null
+      ? [[checking ? "Checking…" : (error ?? ""), ""]]
+      : results.length === 0
+        ? [["No repos on github.com", "nothing to check"]]
+        : results.flatMap((r) => (r.ok ? [[r.repo, "Set up as Forge needs"] as [string, string]] : r.problems.map((p) => [p.what, p.fix] as [string, string])));
+  const failing = results?.some((r) => !r.ok) ?? false;
+  return (
+    <div class="group">
+      <h3>
+        GitHub setup{" "}
+        <button type="button" class="link-button" disabled={checking} onClick={check}>
+          Check again
+        </button>
+      </h3>
+      <div class="group-box">
+        {rows.map(([k, v]) => (
+          <div class="group-row">
+            <span class={failing ? "fail" : undefined}>{k}</span>
+            <span class="dim">{v}</span>
+          </div>
+        ))}
+      </div>
+      <span class="group-foot">
+        {failing ? (enforce ? "Forge won't run this project's tickets until these are fixed." : "github_check: warn, so tickets still run.") : "Forge checks this before every run."}
+      </span>
+    </div>
+  );
+}
+
 function Rules({ name, reload }: { name: string; reload: () => void }) {
   const [p, setProject] = useState<ProjectDetail | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -887,6 +937,7 @@ function Rules({ name, reload }: { name: string; reload: () => void }) {
               foot="API-equivalent spend, by Forge's own count, in UTC days and months. Reaching a cap pauses the project."
             />
             <Group name="Agent" rows={[["Implementer", `Claude Code, ${m.agents.implementer.model}`]]} />
+            <GitHubSetup name={name} enforce={m.github_check === "enforce"} />
             {m.always_needs_you.length > 0 && (
               <Group name="Always needs you" rows={m.always_needs_you.map((p) => [p, "PR waits for your review"])} foot="Pull requests touching these are never merged automatically." />
             )}

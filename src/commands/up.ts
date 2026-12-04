@@ -114,7 +114,7 @@ export async function up(
   const loop = new Loop(s.deps, { log: (l) => io.out(l) });
   let admin;
   try {
-    admin = startAdminServer({ db: s.db, home: s.deps.home, owners: config.owners, sandboxes: config.sandboxes, control: loop }, config.admin_port);
+    admin = startAdminServer({ db: s.db, home: s.deps.home, owners: config.owners, sandboxes: config.sandboxes, control: loop, github: s.deps.github }, config.admin_port);
   } catch (e) {
     s.db.close();
     s.release();

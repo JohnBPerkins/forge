@@ -22,6 +22,8 @@ nano ~/.forge/secrets/github-token           # paste the token: one line, nothin
 
 The token is a fine-grained GitHub token limited to the repos Forge works on, with **Contents: read and write** and **Pull requests: read and write**. Only the Forge process reads it; it never enters a sandbox.
 
+Before every run Forge checks each github.com repo with its token: a ruleset on the default branch requiring a review and status checks, which the token can't bypass; CODEOWNERS covering `always_needs_you`; no `pull_request_target` workflows; no secrets in workflows that agent branches trigger. A project's page in the app shows what's missing and how to fix it. Until it passes, Forge won't run that project, unless its manifest says `github_check: warn`. Private repos on GitHub Free have no rulesets, so they need `warn`, a public repo, or a paid plan.
+
 A manifest's `egress` lists only the project's own hosts: Forge adds the model API (`api.anthropic.com`) for agent sandboxes itself, and check sandboxes never get it, even if a manifest lists it.
 
 Add a project in the app (New project in the sidebar), or copy `~/.forge/control/projects/example.yaml` to `<name>.yaml`, edit it, and commit it in `~/.forge/control`.
