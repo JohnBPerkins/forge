@@ -1,8 +1,8 @@
 name: release
 
 # Pushing a version tag (v0.1.0) builds Forge's binaries and opens a draft
-# release with them and their checksums. The tag must match package.json's
-# version. Publishing the draft is done by hand.
+# release with them and their checksums. The tag is the version: the build
+# stamps it in, so no version bump is needed. Publishing the draft is done by hand.
 on:
   push:
     tags: ["v*"]
@@ -28,12 +28,12 @@ jobs:
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tgz" | sha256sum -c -
           sudo tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks
       - run: bun test
-      - run: bun run release --check-tag "$GITHUB_REF_NAME" --templates
+      - run: bun run release --tag "$GITHUB_REF_NAME" --templates
       - name: Check the checksums and the Linux binary
         working-directory: dist/release
         run: |
           sha256sum -c SHA256SUMS
-          ./forge-linux-x64 version
+          test "$(./forge-linux-x64 version)" = "${GITHUB_REF_NAME#v}"
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
