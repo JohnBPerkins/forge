@@ -8,6 +8,7 @@
     "forge": "bun run src/cli.ts",
     "typecheck": "tsc --noEmit",
     "demo": "bun test/fixtures/demo.ts",
+    "import-backlog": "bun scripts/import-backlog.ts",
     "release": "bun scripts/release.ts",
     "templates": "bun scripts/templates.ts",
     "bench": "bun scripts/bench.ts",
