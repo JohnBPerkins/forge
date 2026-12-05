@@ -20,6 +20,7 @@ import { ManifestError, loadManifest } from "../core/manifest";
 import { runLogAfter } from "../core/runlog";
 import { addToBacklog, BacklogError, checkFields, editItem, park, promote } from "../core/backlog";
 import { approveEpic, EpicError } from "../core/epics";
+import { listProblems, noteProblem, occurrences, ProblemError, setProblemStatus, type ProblemStatus } from "../core/problems";
 import { addIdea, addTicket, getTicket, listTickets, runNext, sendBack, transition, TransitionError } from "../core/tickets";
 import { checkProject } from "../checks/repo-check";
 import type { GitHubClient } from "../git/github";
@@ -263,6 +264,35 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         return json({ ticket: getTicket(db, t.id), children });
       },
     ],
+    ["GET", /^\/api\/problems$/, () => json({ problems: listProblems(db) })],
+    [
+      "GET",
+      /^\/api\/problems\/(\d+)$/,
+      (_r, _u, _l, m) => {
+        const p = listProblems(db).find((x) => x.id === Number(m[1]));
+        if (p === undefined) throw new HttpError(404, "no such problem");
+        return json({ problem: p, occurrences: occurrences(db, p.id) });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/problems$/,
+      async (req) => {
+        const b = await body(req);
+        const project = typeof b.project === "string" ? b.project : "";
+        if (project !== "") loadManifest(deps.home, project);
+        const detail = typeof b.detail === "string" ? b.detail : "";
+        return json({ problem: noteProblem(db, project, String(b.title ?? ""), detail) }, 201);
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/problems\/(\d+)\/status$/,
+      async (req, _u, login, m) => {
+        const b = await body(req);
+        return json({ problem: setProblemStatus(db, Number(m[1]), b.status as ProblemStatus, typeof b.note === "string" ? b.note : null, login) });
+      },
+    ],
     [
       "POST",
       /^\/api\/backlog$/,
@@ -361,6 +391,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       if (e instanceof ProjectEditError) return refuse(e.status, e.message, e.problems);
       if (e instanceof TransitionError || e instanceof EpicError) return refuse(409, e.message);
       if (e instanceof BacklogError) return refuse(e.message.includes("isn't in the backlog") ? 409 : 400, e.message);
+      if (e instanceof ProblemError) return refuse(e.message.includes("not found") ? 404 : 400, e.message);
       if (e instanceof ManifestError) return refuse(422, e.message, e.problems);
       return refuse(500, `Forge error: ${(e as Error).message}`);
     }

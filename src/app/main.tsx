@@ -7,9 +7,9 @@ import { render, type ComponentChildren } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { checkLine, type CheckResult } from "../checks/types";
 import * as api from "./api";
-import type { Board, DiffLine, Item, LogLine, PlannedTicket, ProjectDetail, Spec, TicketDetail } from "./api";
+import type { Board, DiffLine, Item, LogLine, Occurrence, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
 
-type View = "needs_you" | "running" | "queued" | "backlog" | `p:${string}`;
+type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | `p:${string}`;
 /** A ticket id, or "rules" for a project's rules. */
 type Pick = number | "rules" | null;
 
@@ -18,6 +18,7 @@ const ICONS = {
   running: "M13.2 6.3A5.4 5.4 0 0 0 3.4 4.6M2.8 9.7a5.4 5.4 0 0 0 9.8 1.7M3.2 2.2v2.6h2.6M12.8 13.8v-2.6h-2.6",
   queued: "M8 2.4a5.6 5.6 0 1 1 0 11.2A5.6 5.6 0 0 1 8 2.4zM8 5v3.2l2.1 1.3",
   backlog: "M2 3.2h12v3H2zM3 6.2v6.6h10V6.2M6.4 8.8h3.2",
+  problems: "M8 2.2l6.2 11H1.8zM8 6.4v3.4M8 11.6v.4",
   folder: "M1.8 4.2c0-.6.4-1 1-1h3.3l1.4 1.5h5.7c.6 0 1 .4 1 1v6.6c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1z",
   plus: "M8 4v8M4 8h8",
   compose: "M9.5 2.5h-6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-6M12.2 1.8l2 2L8 10H6V8z",
@@ -189,6 +190,10 @@ function App() {
         }}
       />
       <div class="panes">
+        {view === "problems" ? (
+          <Problems projects={b?.projects.map((p) => p.name) ?? []} reload={load} />
+        ) : (
+          <>
         <section class="list" aria-label={title}>
           <header class="list-head">
             <div class="list-titles">
@@ -240,8 +245,173 @@ function App() {
             <div class="detail-empty">{b === null ? "" : "Nothing selected"}</div>
           )}
         </section>
+          </>
+        )}
       </div>
     </div>
+  );
+}
+
+const PROBLEM_STATUS: Record<ProblemStatus, string> = { open: "Open", watching: "Watching", resolved: "Resolved", wont_fix: "Won't fix" };
+
+/** Problems (Phase 3, task 12): repeats grouped by signature, with the owner's "Note a problem". */
+function Problems({ projects, reload }: { projects: string[]; reload: () => void }) {
+  const [list, setList] = useState<Problem[] | null>(null);
+  const [pick, setPick] = useState<number | null>(null);
+  const [noting, setNoting] = useState(false);
+  const load = () => {
+    api.problems().then((r) => setList(r.problems), () => {});
+    reload();
+  };
+  useEffect(load, []);
+  const open = (list ?? []).filter((p) => p.status === "open").length;
+  return (
+    <>
+      <section class="list" aria-label="Problems">
+        <header class="list-head">
+          <div class="list-titles">
+            <h1>Problems</h1>
+            <span class="sub">{list === null ? "Loading…" : `${open} open; a repeat counts up instead of piling up`}</span>
+          </div>
+          <button type="button" class="icon-button hov" aria-expanded={noting} aria-label="Note a problem" title="Note a problem" onClick={() => setNoting(!noting)}>
+            <Icon d={ICONS.compose} size={17} />
+          </button>
+        </header>
+        {noting && (
+          <NoteProblem
+            projects={projects}
+            close={() => setNoting(false)}
+            added={(id) => {
+              setNoting(false);
+              setPick(id);
+              load();
+            }}
+          />
+        )}
+        <div class="rows">
+          {(list ?? []).map((p, k) => (
+            <Row
+              key={p.id}
+              on={p.id === pick}
+              next={list?.[k + 1]?.id === pick}
+              onClick={() => setPick(p.id)}
+              title={p.title}
+              time={ago(p.last_seen)}
+              sub={`${PROBLEM_STATUS[p.status]}, seen ${p.count} ${p.count === 1 ? "time" : "times"}${p.project === "" ? "" : ` in ${p.project}`}`}
+            />
+          ))}
+          {list !== null && list.length === 0 && <p class="empty">No problems yet. Failed checks, blockers, limits, rejections and conflicts land here, grouped so repeats count up.</p>}
+        </div>
+      </section>
+      <section class="detail" aria-label="Detail">
+        {pick === null ? <div class="detail-empty">Nothing selected</div> : <ProblemDetail key={pick} id={pick} changed={load} />}
+      </section>
+    </>
+  );
+}
+
+function ProblemDetail({ id, changed }: { id: number; changed: () => void }) {
+  const [d, setD] = useState<{ problem: Problem; occurrences: Occurrence[] } | null>(null);
+  const [why, setWhy] = useState("");
+  const [error, busy, act] = useAction(() => {
+    api.problem(id).then(setD, () => {});
+    changed();
+  });
+  useEffect(() => {
+    api.problem(id).then(setD, () => {});
+  }, [id]);
+  if (d === null) return <div class="detail-empty" />;
+  const p = d.problem;
+  const status = (s: ProblemStatus) => act(() => api.problemStatus(id, s, s === "wont_fix" ? why : null));
+  return (
+    <div class="stack">
+      <div class="toolbar">
+        {p.status !== "resolved" && (
+          <button type="button" class="btn primary" disabled={busy} title="Fixed; it reopens if it happens again" onClick={() => status("resolved")}>
+            Resolved
+          </button>
+        )}
+        {p.status !== "watching" && (
+          <button type="button" class="btn" disabled={busy} onClick={() => status("watching")}>
+            Keep watching
+          </button>
+        )}
+        {p.status !== "open" && (
+          <button type="button" class="btn" disabled={busy} onClick={() => status("open")}>
+            Reopen
+          </button>
+        )}
+        {p.status !== "wont_fix" && (
+          <button type="button" class="btn" disabled={busy || why.trim() === ""} title="Needs a reason below" onClick={() => status("wont_fix")}>
+            Won't fix
+          </button>
+        )}
+      </div>
+      <h2>{p.title}</h2>
+      <p class="sub">
+        {PROBLEM_STATUS[p.status]}. Seen {p.count} {p.count === 1 ? "time" : "times"}, first {ago(p.first_seen)} ago, last {ago(p.last_seen)} ago.
+        {p.note !== null && ` ${p.note}`}
+      </p>
+      {error !== null && <span class="field-problem">{error}</span>}
+      <section class="block">
+        <h3>When it happened</h3>
+        {d.occurrences.map((o) => (
+          <div class="occurrence">
+            <p class="sub">
+              {clock(o.at)} {o.at.slice(0, 10)}
+              {o.ticket_id !== null && `, ticket #${o.ticket_id}`}
+              {o.run_id !== null && `, run ${o.run_id}`}
+            </p>
+            {o.detail.trim() !== "" && <pre class="log">{o.detail}</pre>}
+          </div>
+        ))}
+      </section>
+      {p.status !== "wont_fix" && (
+        <div class="note-box">
+          <label for="why">Why it won't be fixed</label>
+          <textarea id="why" rows={2} value={why} onInput={(e) => setWhy((e.target as HTMLTextAreaElement).value)} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NoteProblem(p: { projects: string[]; close: () => void; added: (id: number) => void }) {
+  const [title, setTitle] = useState("");
+  const [detail, setDetail] = useState("");
+  const [project, setProject] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const submit = () =>
+    api.noteProblem(project, title, detail).then(
+      (r) => p.added(r.problem.id),
+      (e: unknown) => setError((e as Error).message),
+    );
+  return (
+    <form
+      class="entry"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <input aria-label="What's wrong" placeholder="What's wrong, in a line" value={title} onInput={(e) => setTitle((e.target as HTMLInputElement).value)} />
+      <textarea aria-label="Detail" rows={3} placeholder="Anything that helps: when, where, what you saw" value={detail} onInput={(e) => setDetail((e.target as HTMLTextAreaElement).value)} />
+      {error !== null && <span class="field-problem">{error}</span>}
+      <div class="entry-foot">
+        <select aria-label="Project" value={project} onChange={(e) => setProject((e.target as HTMLSelectElement).value)}>
+          <option value="">No project</option>
+          {p.projects.map((x) => (
+            <option value={x}>{x}</option>
+          ))}
+        </select>
+        <button type="button" class="btn" onClick={p.close}>
+          Cancel
+        </button>
+        <button type="submit" class="btn primary" disabled={title.trim() === ""}>
+          Note it
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -272,6 +442,11 @@ function Sidebar(p: {
             </button>
           );
         })}
+        <button type="button" class="nav" aria-current={p.view === "problems" ? "page" : undefined} onClick={() => p.choose("problems")}>
+          <Icon d={ICONS.problems} color="#B0B0B0" />
+          <span class="label">Problems</span>
+          <span class="count">{(b?.problems_open ?? 0) > 0 ? b!.problems_open : ""}</span>
+        </button>
       </div>
       <div class="nav-group">
         <span class="nav-heading">Projects</span>
