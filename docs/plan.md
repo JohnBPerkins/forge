@@ -96,7 +96,6 @@ limits:
   ticket_depth: 2                   # default 2: proposals deeper than this wait for the owner
 concurrency:
   max_agents: 3
-  implementers_per_repo: 1          # default 1: writers on one repo at once
 always_needs_you:                   # PRs touching these wait for the owner
   - "**/billing/**"
   - "**/auth/**"
@@ -145,7 +144,7 @@ Rules:
 - A benchmark set of past tickets (`bun run bench`) reruns after every prompt or model change.
 - Review load (time to review, size of "needs you") is tracked, and decisions come one at a time in a focus queue, each with a brief.
 
-Sharing a machine: a per-machine sandbox cap, a per-project `max_agents`, readers (intake, planning, review) in parallel, one writer per repo by default, dependencies respected, round-robin between projects.
+Sharing a machine: a per-machine sandbox cap, a per-project `max_agents`, readers (intake, planning, review) in parallel, writers in parallel unless their planned paths overlap, dependencies respected, round-robin between projects.
 
 Parallel work on the same code, in the order to build it:
 
