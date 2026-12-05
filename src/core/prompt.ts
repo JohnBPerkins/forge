@@ -5,7 +5,7 @@ import type { Manifest } from "./manifest";
 import { paths } from "./paths";
 import { STAGES, type StageName } from "./stages";
 import { STAGE_PROMPTS } from "./templates";
-import type { Ticket } from "./tickets";
+import { specOf, type Ticket } from "./tickets";
 
 /**
  * The control repo's prompt for a stage. `implement.md` must exist, as it has
@@ -20,7 +20,10 @@ export function loadPromptTemplate(home: string, stage: StageName = "implement")
 
 export function buildPrompt(template: string, ticket: Ticket, manifest: Manifest): string {
   const lines = [template.trimEnd(), "", `# Ticket ${ticket.id}: ${ticket.title}`, ""];
-  if (ticket.body.trim() !== "") lines.push(ticket.body.trim(), "");
+  // An epic is planned from its spec; the idea it came from follows for context.
+  const spec = specOf(ticket);
+  if (spec !== null) lines.push(spec.body.trim(), "", "## The idea it came from", "", ticket.body.trim(), "");
+  else if (ticket.body.trim() !== "") lines.push(ticket.body.trim(), "");
   if (ticket.note !== null && ticket.note.trim() !== "") {
     lines.push("## Note from the owner", "", "An earlier attempt at this ticket was sent back with this note. Read it before you start.", "", ticket.note.trim(), "");
   }

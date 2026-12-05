@@ -91,8 +91,8 @@ limits:
   minutes_per_run: 45
   spend_per_day_usd: 20             # optional: pause the project at today's spend
   spend_per_month_usd: 100          # optional
-  spend_per_epic_usd: 40            # Phase 3
-  child_tickets_per_epic: 5         # Phase 3
+  spend_per_epic_usd: 40            # default 40: children wait once an epic has spent this
+  child_tickets_per_epic: 5         # default 5: more than this wait for the owner
   ticket_depth: 2                   # Phase 3
 concurrency:
   max_agents: 3

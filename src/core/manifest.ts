@@ -28,7 +28,16 @@ export interface Manifest {
   /** The tool and model for each role (src/core/stages.ts). `planner` and `reviewer` default to the implementer's. */
   agents: Record<"planner" | "implementer" | "reviewer", AgentSpec>;
   /** Daily and monthly caps are optional: null means none. */
-  limits: { spend_per_run_usd: number; minutes_per_run: number; spend_per_day_usd: number | null; spend_per_month_usd: number | null };
+  limits: {
+    spend_per_run_usd: number;
+    minutes_per_run: number;
+    spend_per_day_usd: number | null;
+    spend_per_month_usd: number | null;
+    /** An approved epic's spend, planning and children together; children wait once it's reached. */
+    spend_per_epic_usd: number;
+    /** Children an approval queues; the rest of a bigger plan wait for the owner. */
+    child_tickets_per_epic: number;
+  };
   concurrency: { max_agents: number };
   permissions: { push: "agent/*" };
   egress: string[];
@@ -67,6 +76,10 @@ const HOST = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
  * API lives. IP addresses and bare names like `localhost` already fail HOST.
  */
 const PRIVATE_SUFFIXES = [".internal", ".localhost", ".local", ".home.arpa", ".ts.net"];
+/** The starting limits decided on 2026-12-05; Phase 5 tunes them from real costs. */
+export const DEFAULT_SPEND_PER_EPIC = 40;
+export const DEFAULT_CHILDREN_PER_EPIC = 5;
+
 export const AGENT = /^claude-code\/([A-Za-z0-9._-]+)$/;
 
 type Obj = Record<string, unknown>;
@@ -172,11 +185,13 @@ export function parseManifest(text: string, file: string): Manifest {
   const planner = agents?.planner === undefined ? implementer : agent("planner");
   const reviewer = agents?.reviewer === undefined ? implementer : agent("reviewer");
 
-  const limits = c.object(top.limits, "limits", ["spend_per_run_usd", "minutes_per_run", "spend_per_day_usd", "spend_per_month_usd"]);
+  const limits = c.object(top.limits, "limits", ["spend_per_run_usd", "minutes_per_run", "spend_per_day_usd", "spend_per_month_usd", "spend_per_epic_usd", "child_tickets_per_epic"]);
   const spend = limits && c.positive(limits.spend_per_run_usd, "limits.spend_per_run_usd", false);
   const minutes = limits && c.positive(limits.minutes_per_run, "limits.minutes_per_run", false);
   const perDay = limits?.spend_per_day_usd === undefined ? null : (c.positive(limits.spend_per_day_usd, "limits.spend_per_day_usd", false) ?? null);
   const perMonth = limits?.spend_per_month_usd === undefined ? null : (c.positive(limits.spend_per_month_usd, "limits.spend_per_month_usd", false) ?? null);
+  const perEpic = limits?.spend_per_epic_usd === undefined ? DEFAULT_SPEND_PER_EPIC : c.positive(limits.spend_per_epic_usd, "limits.spend_per_epic_usd", false);
+  const children = limits?.child_tickets_per_epic === undefined ? DEFAULT_CHILDREN_PER_EPIC : c.positive(limits.child_tickets_per_epic, "limits.child_tickets_per_epic", true);
 
   const concurrency = c.object(top.concurrency, "concurrency", ["max_agents"]);
   const maxAgents = concurrency && c.positive(concurrency.max_agents, "concurrency.max_agents", true);
@@ -216,7 +231,14 @@ export function parseManifest(text: string, file: string): Manifest {
     project: project as string,
     repos,
     agents: { planner: planner as AgentSpec, implementer: implementer as AgentSpec, reviewer: reviewer as AgentSpec },
-    limits: { spend_per_run_usd: spend as number, minutes_per_run: minutes as number, spend_per_day_usd: perDay, spend_per_month_usd: perMonth },
+    limits: {
+      spend_per_run_usd: spend as number,
+      minutes_per_run: minutes as number,
+      spend_per_day_usd: perDay,
+      spend_per_month_usd: perMonth,
+      spend_per_epic_usd: perEpic as number,
+      child_tickets_per_epic: children as number,
+    },
     concurrency: { max_agents: maxAgents as number },
     permissions: { push: "agent/*" },
     egress,

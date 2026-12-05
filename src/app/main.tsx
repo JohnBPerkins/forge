@@ -7,7 +7,7 @@ import { render, type ComponentChildren } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { checkLine, type CheckResult } from "../checks/types";
 import * as api from "./api";
-import type { Board, DiffLine, Item, LogLine, ProjectDetail, Spec, TicketDetail } from "./api";
+import type { Board, DiffLine, Item, LogLine, PlannedTicket, ProjectDetail, Spec, TicketDetail } from "./api";
 
 type View = "needs_you" | "running" | "queued" | `p:${string}`;
 /** A ticket id, or "rules" for a project's rules. */
@@ -69,6 +69,8 @@ function listFor(b: Board, view: View): Item[] {
 function subline(i: Item): string {
   if (i.kind === "pr") return `${i.prs.filter((p) => p.state === "open").map((p) => `Pull request #${p.number}`).join(", ")} in ${i.project}`;
   if (i.type === "idea") return i.project === "" ? `#${i.id}, an idea` : `#${i.id}, an idea for ${i.project}`;
+  if (i.type === "epic") return `#${i.id}, an epic in ${i.project}`;
+  if (i.parent_id !== null) return `#${i.id} in ${i.project}, from epic #${i.parent_id}`;
   return `#${i.id} in ${i.project}`;
 }
 
@@ -501,9 +503,16 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
 
   let actions: ComponentChildren = null;
   if (item.kind === "needs_you") {
+    // An epic whose plan is waiting: approving it queues its tickets.
+    const approvable = item.type === "epic" && item.plan !== null;
     actions = (
       <>
-        <button type="button" class="btn primary" disabled={busy} title="Queue it again for a new agent, with your note" onClick={() => act(() => api.sendBack(item.id, note))}>
+        {approvable && (
+          <button type="button" class="btn primary" disabled={busy} title="Queue the plan's tickets; they run without asking you again" onClick={() => act(() => api.approve(item.id))}>
+            Approve
+          </button>
+        )}
+        <button type="button" class={approvable ? "btn" : "btn primary"} disabled={busy} title="Queue it again for a new agent, with your note" onClick={() => act(() => api.sendBack(item.id, note))}>
           Send back
         </button>
         <button type="button" class="btn" disabled={busy} title="Close the ticket without doing it" onClick={() => act(() => api.reject(item.id))}>
@@ -584,6 +593,27 @@ function Checks({ checks }: { checks: CheckResult[] }) {
   );
 }
 
+/** An epic's plan: each ticket with what it changes, how it's checked and what it waits for. */
+function Plan({ item }: { item: Item }) {
+  const plan = JSON.parse(item.plan!) as PlannedTicket[];
+  return (
+    <section class="block">
+      <h3>The plan: {plan.length} {plan.length === 1 ? "ticket" : "tickets"}</h3>
+      <ol class="plan">
+        {plan.map((c) => (
+          <li>
+            <strong>{c.title}</strong>
+            {c.body.trim() !== "" && <p class="pre">{c.body}</p>}
+            <p class="sub">Changes {c.paths.map((p) => <code>{p}</code>).reduce<ComponentChildren[]>((a, x, i) => (i === 0 ? [x] : [...a, ", ", x]), [])}</p>
+            <p class="sub">{c.accept === null ? "No acceptance command" : <>Done when <code>{c.accept}</code> passes</>}</p>
+            {c.depends_on.length > 0 && <p class="sub">After {c.depends_on.map((k) => plan.find((x) => x.key === k)?.title ?? k).join(", ")}</p>}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 /** An idea's spec from intake, and the idea it came from. */
 function IdeaSpec({ item }: { item: Item }) {
   const spec = item.spec === null ? null : (JSON.parse(item.spec) as Spec);
@@ -621,7 +651,8 @@ function NeedsYou({ item, d, note, setNote }: { item: Item; d: TicketDetail | nu
           <p class="pre">{d.result.notes}</p>
         </section>
       )}
-      {item.type === "idea" && <IdeaSpec item={item} />}
+      {(item.type === "idea" || item.type === "epic") && <IdeaSpec item={item} />}
+      {item.plan !== null && <Plan item={item} />}
       {d !== null && <Checks checks={d.checks} />}
       <div class="note-box">
         <label for="note">Note for the next agent</label>

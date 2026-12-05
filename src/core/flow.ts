@@ -69,7 +69,8 @@ export const aborted = (deps: FlowDeps): boolean => deps.signal?.aborted === tru
 
 export interface FlowOutcome {
   runId: number;
-  state: "done" | "needs_you" | "failed";
+  /** queued: a stage handed the ticket on to the next (intake to planning). */
+  state: "done" | "needs_you" | "failed" | "queued";
   reason: string | null;
   prs: Published[];
 }

@@ -24,6 +24,9 @@ const ALLOWED: [TicketState, TicketState][] = [
   ["queued", "closed"],
   ["needs_you", "closed"],
   ["failed", "closed"],
+  ["running", "queued"],
+  ["queued", "needs_you"],
+  ["needs_you", "done"],
 ];
 
 /** A ticket already moved into `state` along allowed steps. */

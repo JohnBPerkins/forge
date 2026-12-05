@@ -27,6 +27,8 @@ export function describe(e: ForgeEvent): string[] {
       return [`started (${s(d.stage)})`];
     case "workspace":
       return (d.repos as string[]).length === 0 ? ["an empty run folder, no repos"] : [`cloned ${(d.repos as string[]).join(", ")} on ${s(d.branch)}`];
+    case "epic.approved":
+      return [`approved by ${s(d.by)}: ${s(d.queued)} queued${typeof d.waiting === "number" && d.waiting > 0 ? `, ${d.waiting} waiting for you` : ""} (${(d.children as number[]).map((id) => `#${id}`).join(", ")})`];
     case "spec": {
       const np = d.new_project as { name: string; why: string } | null;
       return [np === null ? `spec for ${s(d.project)}: ${s(d.title)}` : `spec for a new project "${np.name}": ${s(d.title)}`];
