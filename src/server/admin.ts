@@ -18,6 +18,7 @@ import type { Db } from "../core/db";
 import { eventsAfter, latestEventId, recordEvent } from "../core/events";
 import { ManifestError, loadManifest } from "../core/manifest";
 import { runLogAfter } from "../core/runlog";
+import { addToBacklog, BacklogError, checkFields, editItem, park, promote } from "../core/backlog";
 import { approveEpic, EpicError } from "../core/epics";
 import { addIdea, addTicket, getTicket, listTickets, runNext, sendBack, transition, TransitionError } from "../core/tickets";
 import { checkProject } from "../checks/repo-check";
@@ -262,6 +263,37 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         return json({ ticket: getTicket(db, t.id), children });
       },
     ],
+    [
+      "POST",
+      /^\/api\/backlog$/,
+      async (req) => {
+        const { project, text, ...rest } = await body(req);
+        if (typeof text !== "string" || text.trim() === "") throw new HttpError(400, "text: what the item is");
+        if (typeof project !== "string") throw new HttpError(400, `project: a project's name, or "" for an idea without one`);
+        if (project !== "") loadManifest(deps.home, project);
+        return json({ ticket: addToBacklog(db, project, text, checkFields(rest)) }, 201);
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/tickets\/(\d+)\/park$/,
+      async (req, _u, login, m) => {
+        const fields = checkFields(await body(req));
+        return json({ ticket: park(db, ticketOr404(m[1]!).id, fields, login) });
+      },
+    ],
+    ["POST", /^\/api\/tickets\/(\d+)\/backlog$/, async (req, _u, _l, m) => json({ ticket: editItem(db, ticketOr404(m[1]!).id, checkFields(await body(req))) })],
+    [
+      "POST",
+      /^\/api\/tickets\/(\d+)\/promote$/,
+      async (req, _u, login, m) => {
+        await body(req);
+        const t = promote(db, ticketOr404(m[1]!).id, login);
+        deps.control?.poke();
+        return json({ ticket: t });
+      },
+    ],
+    ["POST", /^\/api\/tickets\/(\d+)\/drop$/, async (req, _u, login, m) => (await body(req), closeTicket(m[1]!, `Dropped from the backlog by ${login}`))],
     ["POST", /^\/api\/tickets\/(\d+)\/reject$/, async (req, _u, login, m) => (await body(req), closeTicket(m[1]!, `Rejected by ${login}`))],
     ["POST", /^\/api\/tickets\/(\d+)\/remove$/, async (req, _u, login, m) => (await body(req), closeTicket(m[1]!, `Removed from the queue by ${login}`))],
     [
@@ -328,6 +360,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       if (e instanceof HttpError) return refuse(e.status, e.message, e.problems);
       if (e instanceof ProjectEditError) return refuse(e.status, e.message, e.problems);
       if (e instanceof TransitionError || e instanceof EpicError) return refuse(409, e.message);
+      if (e instanceof BacklogError) return refuse(e.message.includes("isn't in the backlog") ? 409 : 400, e.message);
       if (e instanceof ManifestError) return refuse(422, e.message, e.problems);
       return refuse(500, `Forge error: ${(e as Error).message}`);
     }
