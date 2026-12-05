@@ -22,9 +22,15 @@ Out:
 
 ## Tasks
 
-- [ ] **1. Stages and models per stage**
+- [x] **1. Stages and models per stage**
   Define stages as data: intake, planner, plan reviewer, implementer, code reviewer. Each has a prompt file in the control repo (`prompts/<stage>.md`), a model from the manifest's `agents` (`planner`, `implementer`, `reviewer`), read-only or read-write access, and its own `result.json` shape: a spec, a plan with child tickets, a review verdict, an implementation summary. Bump the result schema to version 2 and keep reading version 1. The control repo check validates every stage prompt, not only `implement.md`. Forge discards anything a read-only stage commits.
   *Done when:* each stage runs with `FakeAgent`, each uses the model its manifest names, and read-only stages provably can't commit.
+  *Changed:*
+  - **Names.** Stages are named as runs already stored them: `intake`, `plan`, `plan_review`, `implement`, `code_review` (`src/core/stages.ts`), with prompts `intake.md`, `plan.md`, `plan-review.md`, `implement.md`, `code-review.md`.
+  - **Models.** `agents.planner` and `agents.reviewer` are optional and default to the implementer's model, so existing manifests stay valid; `forge init`'s example names Opus for both.
+  - **Prompts.** Only `implement.md` is required in the control repo, as before. Any other stage prompt that's missing falls back to Forge's built-in one (`src/core/templates.ts`), and one that's there must not be empty. `forge init` writes all five.
+  - **"Can't commit"** means nothing a read-only stage commits reaches anything: `runStage` (`src/core/flow.ts`) never fetches its branch into Forge's copy of the repo, runs no checks, pushes nothing, and deletes its run folder and that copy when it ends. The sandbox's mount is still writable, since sbx mounts read-write. `test/core/flow.test.ts` ("a read-only stage can't commit") shows a committing reviewer leaving no branch, push, PR or folder behind.
+  - **Intake** runs against a ticket for now; task 2 decides how an idea without a project runs.
 
 - [ ] **2. Idea inbox and intake**
   The main window's quick-entry box stores an idea, through the admin API. The intake stage reads the list of projects, picks one or proposes a new project, and writes a spec.
