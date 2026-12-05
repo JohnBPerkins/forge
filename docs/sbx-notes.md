@@ -25,8 +25,8 @@ sbx rm --force forge-login && rm -rf ~/login                       # the login i
 
 | Need | Command | Source |
 | --- | --- | --- |
-| Create, one host folder, caps | `sbx --no-input create --name forge-run-<id> --cpus 2 --memory 4096m --no-progress <kit> <mount>` | docs |
-| Kit | `claude` for agent runs, `shell` for check sandboxes (no Claude Code and none of its Anthropic allow rules) | docs |
+| Create, one host folder, caps | `sbx --no-input create --name forge-run-<id> --cpus 2 --memory 4096m --no-progress --pull never -t localhost/forge-agent:<hash> docker.io/sbx/claude@sha256:<digest> <mount>` | CI, 2026-12-04 |
+| Kit and image | Forge's template (`-t`, see "Templates" below) on Docker's kit for that kind of sandbox, pinned by digest: `sbx/claude` for agent runs, `sbx/shell` for check sandboxes (no Claude Code and none of its Anthropic allow rules) | CI, 2026-12-04 |
 | Where the mount appears | the same absolute path inside the sandbox; nothing else is mounted | docs |
 | Network allowlist | `sbx policy allow network --sandbox <name> host1,host2`, on top of the `deny-all` default | docs, and validator 2026-12-03: allowed hosts answer normally; anything else gets **HTTP 403 from sbx's proxy**, not a failed connection. `preflight()` refuses to run unless the machine's own policies (`APPLIES TO all` in `sbx policy ls`) are deny-all and allow no hosts. A sandbox's own rules show as `sandbox:<name>` and are removed along with the sandbox. |
 | Run a command | `sbx --no-input exec -w <abs dir> -e K=V … <name> -- argv…` | docs |
@@ -38,6 +38,19 @@ sbx rm --force forge-login && rm -rf ~/login                       # the login i
 | Destroy | `sbx rm --force <name>`, which also works on a running sandbox; without `--force` it asks for confirmation | docs |
 | Owner (uid) of files written into the mount | the host user running sbx (uid 1001, `forge`), though the agent is uid 1000 inside. Forge can read and delete them. | validator, 2026-12-03 |
 
+## Templates
+
+Forge's own images (`templates/`, built by `bun run templates`), one per kind of sandbox. Each is Docker's kit image pinned by digest, with sudo removed, Bun and gitleaks at Forge's versions, and, for agents, Claude Code's managed settings and Forge's guard hook, root-owned. The tag is a hash of the template's files: `localhost/forge-agent:<hash>`.
+
+- **Loading:** `sbx template load <tar>` puts an image saved with `docker image save` into sbx's store, and `sbx create --pull never -t <tag> <kit> <mount>` starts a sandbox from it (CI, 2026-12-04). sbx's store is separate from Docker's. `forge up` loads missing templates from `~/.forge-templates/` (`$FORGE_TEMPLATES`), and an installed Forge first downloads them from its own release.
+- **Kits come from a registry every time.** sbx resolves the kit on each create, even one pinned by digest and used before: with Docker Hub blocked, creating fails ("fetch manifest … connection refused"). So each sandbox costs one Docker Hub pull, against the Docker account's 200 pulls an hour (`ratelimit-limit: 200;w=3600`). Validator uses two per ticket.
+- **What doesn't avoid that** (CI, 2026-12-04):
+  - `kit.shortcuts.<agent>` pinned by digest: still fetched.
+  - `oci://`: a registry reference without the `docker.io` default, not a local path.
+  - A registry on `127.0.0.1`: sbx only speaks HTTPS to registries. With a trusted certificate it connects, but it won't take an ordinary image as a kit: it copies a kit's blobs with a 4 MiB limit each, and Docker's kits carry markers that ours don't.
+- **What does:** a registry mirror (`sbx settings set platform.images.registryMirror 127.0.0.1:5000`) that caches Docker Hub. sbx sends kit lookups to it, and 10 sandboxes cost 2 Docker Hub pulls. CI runs one (`registry:2` as a pull-through cache, with a self-signed certificate the runner trusts, installed before sbx first runs). The mirror also rewrites bare image names such as `forge-agent:x` as Docker Hub names, which is why templates are named `localhost/…`.
+- **sudo:** Docker's images give `agent` passwordless sudo (`/etc/sudoers.d/agent`). Removing the package needs `SUDO_FORCE_REMOVE=yes`. `sbx exec -u root` and the kit's own root setup steps still work without it.
+
 ## Model credential
 
 Forge uses the Claude subscription: one `/login`, which sbx copies into every `claude` sandbox (details below). The user decided on 2026-12-03 that the agent may read that token. Nothing else leaves the host: no GitHub token, nothing under `~/.forge`. The alternative, which keeps the credential out of the sandbox, is an API key:
@@ -47,24 +60,26 @@ Forge uses the Claude subscription: one `/login`, which sbx copies into every `c
 
 ## Claude Code in the `claude` kit
 
-- The kit resolves to `docker.io/sbx/claude:latest` (seen on validator, 2026-12-03), so the Claude Code version isn't pinned. It doesn't read the host's `~/.claude`.
+- The kit resolved to `docker.io/sbx/claude:latest` (validator, 2026-12-03), which isn't pinned. Forge now pins it by digest, and its agent template checks the version at build time (2.1.335 on 2026-12-04). It doesn't read the host's `~/.claude`.
 - A subscription login (`/login`, run once in any `claude` sandbox) carries over to new sandboxes (seen on validator, 2026-12-03). sbx does this by copying the **real** login into every sandbox: `~/.claude/.credentials.json` holds the access token (`sk-ant-oat01…`) and the refresh token (`sk-ant-ort01…`), and `SBX_CRED_ANTHROPIC_MODE=none`, so no proxy is involved.
   - The agent can therefore read the subscription token. An API key set with `sbx secret set anthropic` stays on the host.
   - gitleaks' default rules miss these tokens, so Forge's scan adds its own rule (`anthropic-oauth-token`).
   - Decided: the subscription, with the token readable by the agent (see Model credential). Signing out of all sessions on claude.ai cuts off any copy.
-- Before the agent starts, `ClaudeCodeAdapter` writes `/etc/claude-code/managed-settings.json` with `sbx exec -u root`, root-owned and mode 644. The file:
+- Forge's agent template bakes in `/etc/claude-code/managed-settings.json` (`templates/managed-settings.json`), root-owned and mode 644, and `ClaudeCodeAdapter` refuses to start Claude Code unless that file is exactly Forge's. The file:
   - accepts file edits inside the run folder (`acceptEdits`); an edit anywhere else would need a prompt, and in `-p` mode nobody answers, so it's refused;
   - allows shell commands;
   - turns off bypass mode;
+  - runs only managed hooks (`allowManagedHooksOnly`), so the kit's own hooks and any a repo brings are off;
+  - runs Forge's guard (`templates/guard.sh`) before each tool call: it blocks `git push`, changes under `.github/workflows/`, reads of credential files and edits outside the run folder;
   - sets `DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
 - Shell commands can write anywhere inside the VM. The VM is what contains them, not Claude Code.
 - The run: `claude -p "<.forge/prompt.md>" --output-format stream-json --verbose --model <model> --permission-mode acceptEdits --allowedTools Bash --no-session-persistence`, from the run folder. The prompt is read from its file inside the sandbox, so it isn't on the host's command line.
 - Seen on validator, 2026-12-03:
   - `-u root` works (uid 0).
-  - The agent runs as `agent` (uid 1000), in the `sudo` and `docker` groups, and can `sudo` without a password. So the managed settings file is advice the agent could undo, not a lock. The boundary is the microVM: its one mount, its network policy, and no credentials beyond the Claude login.
+  - The agent runs as `agent` (uid 1000), in the `sudo` and `docker` groups, and can `sudo` without a password. So the managed settings file was advice the agent could undo, not a lock. Forge's templates remove sudo, so the settings and guard stay as installed. The boundary is still the microVM: its one mount, its network policy, and no credentials beyond the Claude login.
   - The kit had Claude Code 2.1.334.
   - The toy ticket ran end to end on the subscription: one commit, a valid `result.json`, $0.09 by Claude Code's own report.
-- **To confirm:** how to pin the version. Probably a saved template (`sbx template save`) with a versioned tag.
+- The 2026-12-04 kit (2.1.335) declares the Claude login as proxy-managed: the sandbox's `~/.claude/.credentials.json` holds placeholders (`sk-ant-oat01-proxy-managed`), and sbx's proxy adds the real token. **To confirm** on validator, since the 2026-12-03 kit copied the real token in.
 - Check sandboxes (`shell` kit) get HTTP 403 from `api.anthropic.com` unless the manifest's egress allows it, and they don't get the Claude login file (validator, 2026-12-03). With the subscription, sbx adds no credential through its proxy (`SBX_CRED_ANTHROPIC_MODE=none`).
 
 ## Environment variables

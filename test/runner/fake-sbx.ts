@@ -5,10 +5,14 @@
  * `exec` runs the command on the host in the -w folder with only the -e env.
  * Set FAKE_SBX_LOGGED_OUT=1 to make `ls` fail as if not signed in, and
  * FAKE_SBX_FAIL_POLICY=1 to make `policy` fail. `policy ls` prints
- * $FAKE_SBX_POLICY_TABLE, or validator's deny-all table.
+ * $FAKE_SBX_POLICY_TABLE, or validator's deny-all table. `template load <tar>`
+ * records the template its file name names (`forge-agent-<tag>.tar`), and
+ * `template ls --json` lists those; FAKE_SBX_TEMPLATES=all starts with every
+ * one Forge needs already loaded.
  */
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { TEMPLATES } from "../../src/runner/templates";
 
 const state = process.env.FAKE_SBX_STATE as string;
 const file = join(state, "sandboxes.json");
@@ -77,6 +81,20 @@ switch (cmd) {
     const argv = rest.slice(i + 2); // skip the name and "--"
     const p = Bun.spawnSync(argv, { cwd, env, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
     process.exit(p.exitCode ?? 1);
+  }
+  case "template": {
+    const tfile = join(state, "templates.json");
+    const all = Object.values(TEMPLATES).map((t) => ({ repository: t.ref.split(":")[0], tag: t.ref.split(":")[1] }));
+    const loaded: { repository: string; tag: string }[] = existsSync(tfile) ? JSON.parse(readFileSync(tfile, "utf8")) : process.env.FAKE_SBX_TEMPLATES === "all" ? all : [];
+    if (rest[0] === "ls") console.log(JSON.stringify(loaded));
+    else if (rest[0] === "load") {
+      const tar = rest[1] as string;
+      if (!existsSync(tar)) fail(`failed to open ${tar}`);
+      const m = /^(.+)-([0-9a-f]{12})\.tar$/.exec(basename(tar));
+      if (m === null) fail(`not a template tar: ${tar}`);
+      writeFileSync(tfile, JSON.stringify([...loaded, { repository: `localhost/${m[1]}`, tag: m[2] }]));
+    } else fail(`fake sbx: unknown template command ${rest[0]}`);
+    break;
   }
   default:
     fail(`fake sbx: unknown command ${cmd}`);

@@ -5,9 +5,13 @@
  *
  * `--check-tag` refuses to build unless the tag matches package.json's
  * version, so a release's binaries always report the version it's named for.
+ * `--templates` also builds the sandbox templates (needs docker) as
+ * `<name>-<hash>.tar.gz`, which an installed `forge up` fetches from its own
+ * release.
  */
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { TEMPLATES, templateFile } from "../src/runner/templates";
 import { join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 
@@ -52,8 +56,20 @@ async function main(argv: string[]): Promise<number> {
     }
     built.push({ name: t.name, sha: sha256(file) });
   }
+  if (argv.includes("--templates")) {
+    const p = Bun.spawnSync(["bun", join(import.meta.dir, "templates.ts"), "--out", out, "--gzip"], { stdout: "inherit", stderr: "inherit" });
+    if (p.exitCode !== 0) {
+      console.error("release: building the sandbox templates failed");
+      return 1;
+    }
+    for (const t of Object.values(TEMPLATES)) {
+      rmSync(join(out, templateFile(t)));
+      const gz = `${templateFile(t)}.gz`;
+      built.push({ name: gz, sha: sha256(join(out, gz)) });
+    }
+  }
   writeFileSync(join(out, "SHA256SUMS"), sumsFile(built));
-  console.log(`release: forge ${pkg.version}, ${built.length} binaries and SHA256SUMS in dist/release`);
+  console.log(`release: forge ${pkg.version}, ${built.length} files and SHA256SUMS in dist/release`);
   return 0;
 }
 

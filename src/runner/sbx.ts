@@ -5,10 +5,17 @@
  * One-time machine setup, done by a person as the user Forge runs as, never
  * by Forge: install sbx, `sbx login`, `sbx policy init deny-all`, and
  * a one-time Claude `/login` in a sandbox. `preflight()` checks sbx and its
- * Docker login (not the Claude one) and says what's missing.
+ * Docker login (not the Claude one) and says what's missing, and loads
+ * Forge's sandbox templates into sbx if they aren't there yet.
+ *
+ * Sandboxes start from Forge's templates (src/runner/templates.ts) with
+ * `--pull never`, on Docker's kit for that kind of sandbox pinned by digest.
+ * sbx still fetches that kit's manifest from Docker Hub on each create, which
+ * counts against the Docker account's pull limit.
  */
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { TEMPLATES, templateFile, type Template } from "./templates";
 import { execHandle } from "./process";
 import {
   assertSpecAllowed,
@@ -24,8 +31,12 @@ export class SbxError extends Error {
   override name = "SbxError";
 }
 
-/** sbx's agent kit for each kind of sandbox. */
-const KITS = { agent: "claude", plain: "shell" } as const;
+/** Where preflight finds template tars, and how it gets one that's missing (a release download). */
+export interface TemplateSource {
+  dir: string;
+  /** Puts `<dir>/<file>` in place, or throws. */
+  fetch?: (file: string, dest: string) => Promise<void>;
+}
 
 interface Ran {
   code: number;
@@ -60,6 +71,7 @@ export class SbxRunner implements Runner {
   constructor(
     private readonly forbidden: readonly string[],
     private readonly sbx = "sbx",
+    private readonly templates?: TemplateSource,
   ) {}
 
   private async run(args: string[]): Promise<Ran> {
@@ -99,12 +111,35 @@ export class SbxRunner implements Runner {
     if (problem !== null) {
       throw new SbxError(`${problem}, so sandboxes could reach hosts their manifest doesn't allow. Run "sbx policy init deny-all" and remove machine-wide network allow rules.`);
     }
+    for (const t of Object.values(TEMPLATES)) await this.ensureTemplate(t);
+  }
+
+  /** Load a template into sbx unless it's there: from its tar, fetching the tar first if need be. */
+  private async ensureTemplate(t: Template): Promise<void> {
+    const ls = await this.must(["template", "ls", "--json"]);
+    const tag = t.ref.split(":")[1] as string;
+    const name = t.name;
+    const rows = JSON.parse(ls === "" ? "[]" : ls) as unknown;
+    if (Array.isArray(rows) && rows.some((r) => JSON.stringify(r).includes(name) && JSON.stringify(r).includes(tag))) return;
+    if (this.templates === undefined) throw new SbxError(`sandbox template ${t.ref} isn't loaded into sbx. From a checkout, run "bun run templates --load".`);
+    const tar = join(this.templates.dir, templateFile(t));
+    if (!existsSync(tar)) {
+      if (this.templates.fetch === undefined) {
+        throw new SbxError(`sandbox template ${t.ref} isn't loaded, and ${tar} doesn't exist. From a checkout, run "bun run templates --load".`);
+      }
+      try {
+        await this.templates.fetch(templateFile(t), tar);
+      } catch (e) {
+        throw new SbxError(`sandbox template ${t.ref} isn't loaded, and fetching it failed: ${(e as Error).message}`);
+      }
+    }
+    await this.must(["template", "load", tar]);
   }
 
   async start(spec: SandboxSpec): Promise<Sandbox> {
     assertSpecAllowed(spec, this.forbidden);
     if (!existsSync(spec.mount)) throw new SbxError(`mount ${spec.mount} doesn't exist`);
-    const kit = KITS[spec.kind ?? "plain"];
+    const template = TEMPLATES[spec.kind ?? "plain"];
     await this.must([
       "create",
       "--name",
@@ -114,7 +149,11 @@ export class SbxRunner implements Runner {
       "--memory",
       `${Math.round(spec.memoryGb * 1024)}m`,
       "--no-progress",
-      kit,
+      "--pull",
+      "never",
+      "-t",
+      template.ref,
+      template.base,
       spec.mount,
     ]);
     const handles = new Set<ExecHandle>();

@@ -1,29 +1,31 @@
 /**
- * Claude Code, run headless (`claude -p`) inside an "agent" sandbox, which is
- * sbx's `claude` kit. Model access is the Claude subscription login that sbx
+ * Claude Code, run headless (`claude -p`) inside an "agent" sandbox: Forge's
+ * agent template (templates/forge-agent.dockerfile) on sbx's `claude` kit. Model access is the Claude subscription login that sbx
  * copies into each sandbox; the agent can read that token, by choice. No other
  * credential enters the sandbox (docs/sbx-notes.md, "Model credential").
  */
 import { MODEL_HOSTS } from "../core/egress";
 import type { TokenUsage } from "../core/pricing";
 import type { OutputLine } from "../runner/runner";
+import { TEMPLATES } from "../runner/templates";
 import type { AgentAdapter, AgentEvent, AgentRun, AgentRunInput, RateWindow } from "./adapter";
 
-/** Where Claude Code reads managed settings on Linux. Root-owned, so the agent can't change them. */
+/** Where Claude Code reads managed settings on Linux. Root-owned in Forge's agent template, so the agent can't change them. */
 export const MANAGED_SETTINGS_PATH = "/etc/claude-code/managed-settings.json";
 
 /**
- * File edits are accepted inside the run folder only: anything else would need
- * a permission prompt, and in `-p` mode nobody answers, so it's refused. Shell
- * commands are allowed; the sandbox, not Claude Code, is what contains them.
+ * Forge's managed settings, baked into the agent template
+ * (templates/managed-settings.json): file edits accepted inside the run folder
+ * only, shell commands allowed (the sandbox contains them), bypass mode off,
+ * only these hooks, and the guard hook that blocks git push, CI edits and
+ * credential reads. Self-update is off.
  */
-export const MANAGED_SETTINGS = {
-  permissions: {
-    defaultMode: "acceptEdits",
-    allow: ["Bash"],
-    disableBypassPermissionsMode: "disable",
-  },
-  env: { DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+export const MANAGED_SETTINGS_TEXT = TEMPLATES.agent.files["managed-settings.json"] as string;
+export const MANAGED_SETTINGS = JSON.parse(MANAGED_SETTINGS_TEXT) as {
+  permissions: { defaultMode: string; allow: string[]; disableBypassPermissionsMode: string };
+  allowManagedHooksOnly: boolean;
+  hooks: { PreToolUse: { matcher: string; hooks: { type: string; command: string }[] }[] };
+  env: Record<string, string>;
 };
 
 export class AgentError extends Error {
@@ -45,15 +47,14 @@ export class ClaudeCodeAdapter implements AgentAdapter {
 
   async run(input: AgentRunInput): Promise<AgentRun> {
     const { sandbox } = input;
+    // The settings come with Forge's agent template. Refuse to start Claude Code
+    // in a sandbox whose settings aren't exactly Forge's.
     const settingsPath = this.opts.settingsPath ?? MANAGED_SETTINGS_PATH;
-    const install = sandbox.exec(
-      ["sh", "-c", 'mkdir -p "$(dirname "$1")" && printf "%s\\n" "$2" > "$1" && chmod 644 "$1"', "sh", settingsPath, JSON.stringify(MANAGED_SETTINGS, null, 2)],
-      { root: true },
-    );
-    const said: string[] = [];
-    for await (const l of install.lines) said.push(l.line);
-    const code = await install.exited;
-    if (code !== 0) throw new AgentError(`couldn't install Claude Code's managed settings (exit ${code}): ${said.join("\n")}`);
+    const check = sandbox.exec(["sh", "-c", '[ "$(cat "$1" 2>/dev/null)" = "$2" ]', "sh", settingsPath, MANAGED_SETTINGS_TEXT.trimEnd()]);
+    for await (const _ of check.lines);
+    if ((await check.exited) !== 0) {
+      throw new AgentError(`Claude Code's managed settings at ${settingsPath} aren't Forge's, so this sandbox isn't from Forge's agent template (${TEMPLATES.agent.ref})`);
+    }
 
     // The prompt goes in as an argument read from its file inside the sandbox,
     // so it never appears on the host's command line. Empty stdin, or `claude -p`

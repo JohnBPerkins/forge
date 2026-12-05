@@ -63,6 +63,14 @@ To keep the rules in a GitHub repo instead of `~/.forge/control`, set `control: 
 
 Before every run Forge checks each github.com repo with its token: a ruleset on the default branch requiring a review and status checks, which the token can't bypass; CODEOWNERS covering `always_needs_you`; no `pull_request_target` workflows; no secrets in workflows that agent branches trigger. A project's page in the app shows what's missing and how to fix it. Until it passes, Forge won't run that project, unless its manifest says `github_check: warn`. Private repos on GitHub Free have no rulesets, so they need `warn`, a public repo, or a paid plan.
 
+### Sandbox templates
+
+Sandboxes start from Forge's own images (`templates/`): Docker's kit image pinned by digest, without sudo, with Bun 1.4.5 and gitleaks 8.30.1, and for agents Claude Code's managed settings and Forge's guard hook. On first start, `forge up` downloads the ones its release was built with into `~/.forge-templates/`, checks them against the release's `SHA256SUMS` and loads them into sbx. Later starts find them loaded. From a checkout, build and load them with `bun run templates --load` (needs docker).
+
+A project's check command no longer needs to download Bun or gitleaks: they're in the check sandbox.
+
+Each new sandbox still costs one Docker Hub pull (sbx looks up Docker's kit on every create), against the Docker account's limit of 200 an hour. A ticket uses two.
+
 A manifest's `egress` lists only the project's own hosts: Forge adds the model API (`api.anthropic.com`) for agent sandboxes itself, and check sandboxes never get it, even if a manifest lists it.
 
 Add a project in the app (New project in the sidebar), or copy `~/.forge/control/projects/example.yaml` to `<name>.yaml`, edit it, and commit it in `~/.forge/control`.

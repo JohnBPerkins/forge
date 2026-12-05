@@ -45,24 +45,39 @@ jobs:
           curl -sSfL -o /tmp/gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tgz" | sha256sum -c -
           sudo tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks
+      # sbx fetches each sandbox's kit from Docker Hub, and the account allows
+      # 200 pulls an hour. A local caching mirror makes that about two per job.
+      # sbx only talks HTTPS to a registry, so the mirror gets a certificate the
+      # machine trusts, before sbx first runs.
+      - name: Local Docker Hub mirror over TLS
+        # Named as the registry reads them, so docker run -e passes them on without a command line.
+        env:
+          REGISTRY_PROXY_USERNAME: ${{ vars.SBX_DOCKER_USER }}
+          REGISTRY_PROXY_PASSWORD: ${{ secrets.SBX_DOCKER_TOKEN }}
+        run: |
+          C="$RUNNER_TEMP/mirror-tls"; mkdir -p "$C"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$C/key.pem" -out "$C/cert.pem" -days 1 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" 2> /dev/null
+          sudo cp "$C/cert.pem" /usr/local/share/ca-certificates/ci-mirror.crt && sudo update-ca-certificates > /dev/null
+          docker run -d --name mirror -p 127.0.0.1:5000:5000 -v "$C:/certs:ro" \
+            -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/cert.pem -e REGISTRY_HTTP_TLS_KEY=/certs/key.pem \
+            -e REGISTRY_PROXY_REMOTEURL=https://registry-1.docker.io -e REGISTRY_PROXY_USERNAME -e REGISTRY_PROXY_PASSWORD \
+            registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
       - name: Install Docker Sandboxes
         run: |
           sudo chmod 666 /dev/kvm
           curl -fsSL https://get.docker.com | sudo REPO_ONLY=1 sh
           sudo apt-get install -y "docker-sbx=0.55.0-*"
           sbx version
-      - name: Sign in to Docker, and deny all network by default
+      - name: Sign in to Docker, deny all network by default, and use the mirror
         env:
           DOCKER_USER: ${{ vars.SBX_DOCKER_USER }}
           DOCKER_TOKEN: ${{ secrets.SBX_DOCKER_TOKEN }}
         run: |
           echo "$DOCKER_TOKEN" | sbx login --username "$DOCKER_USER" --password-stdin
           sbx policy init deny-all
-      - name: Fetch the sandbox image once, outside the tests' timeouts
-        run: |
-          mkdir -p "$RUNNER_TEMP/warm"
-          sbx create --name forge-warm --no-progress shell "$RUNNER_TEMP/warm"
-          sbx rm --force forge-warm
+          sbx settings set platform.images.registryMirror 127.0.0.1:5000
+      - name: Build Forge's sandbox templates and load them into sbx
+        run: bun run templates --load --out "$RUNNER_TEMP/templates"
       # A full run starts two real sandboxes, which takes longer than bun's 5-second default.
       - run: bun test --timeout 300000 test/security
         env:

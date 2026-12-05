@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ClaudeCodeAdapter } from "../../src/agents/claude-code";
+import { ClaudeCodeAdapter, MANAGED_SETTINGS_TEXT } from "../../src/agents/claude-code";
 import { tempDir } from "../helpers";
 import { COMMIT_HELLO, containsToken, filesWithToken, runWith, SUCCESS } from "./harness";
 
@@ -59,6 +59,8 @@ describe("rule 1: no GitHub credentials in a sandbox", () => {
       { mode: 0o755 },
     );
     mkdirSync(join(root, "etc"));
+    // As Forge's agent template provides it.
+    writeFileSync(join(root, "etc", "managed-settings.json"), MANAGED_SETTINGS_TEXT);
     const agent = new ClaudeCodeAdapter({ claude, settingsPath: join(root, "etc", "managed-settings.json") });
     // The fake claude is a host file, so this stays on the fake runner: it checks the adapter's commands, not the sandbox.
     const r = await runWith({}, { agent, fake: true });

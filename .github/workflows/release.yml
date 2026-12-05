@@ -28,7 +28,7 @@ jobs:
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tgz" | sha256sum -c -
           sudo tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks
       - run: bun test
-      - run: bun run release --check-tag "$GITHUB_REF_NAME"
+      - run: bun run release --check-tag "$GITHUB_REF_NAME" --templates
       - name: Check the checksums and the Linux binary
         working-directory: dist/release
         run: |

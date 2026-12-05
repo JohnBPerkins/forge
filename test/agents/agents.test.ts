@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentEvent, AgentRun } from "../../src/agents/adapter";
-import { ClaudeCodeAdapter, MANAGED_SETTINGS, parseStreamLine } from "../../src/agents/claude-code";
+import { ClaudeCodeAdapter, MANAGED_SETTINGS, MANAGED_SETTINGS_TEXT, parseStreamLine } from "../../src/agents/claude-code";
 import { FakeAgent } from "../../src/agents/fake";
 import { FakeRunner } from "../../src/runner/fake";
 import { tempDir } from "../helpers";
@@ -73,18 +73,17 @@ describe("ClaudeCodeAdapter", () => {
     return bin;
   }
 
-  test("installs root-owned managed settings, then runs claude -p with the prompt file's text", async () => {
+  test("checks the template's managed settings, then runs claude -p with the prompt file's text", async () => {
     const { root, mount, runner, box } = await sandbox("agent");
     writeFileSync(join(mount, ".forge", "prompt.md"), "Do the ticket.\nLine two.");
-    const settingsPath = join(root, "etc", "managed-settings.json");
+    const settingsPath = join(root, "managed-settings.json");
+    writeFileSync(settingsPath, MANAGED_SETTINGS_TEXT);
     const adapter = new ClaudeCodeAdapter({ claude: fakeClaude(root), settingsPath });
 
     const { events, code } = await drain(await adapter.run({ sandbox: box, promptFile: ".forge/prompt.md", model: "sonnet" }));
 
     expect(code).toBe(0);
-    expect(JSON.parse(readFileSync(settingsPath, "utf8"))).toEqual(MANAGED_SETTINGS);
-    expect(statSync(settingsPath).mode & 0o777).toBe(0o644);
-    expect(runner.execs.map((e) => e.root)).toEqual([true, false]);
+    expect(runner.execs.map((e) => e.root === true)).toEqual([false, false]);
     expect(runner.execs[1]?.env).toMatchObject(MANAGED_SETTINGS.env);
 
     const args = readFileSync(join(root, "args.txt"), "utf8").trimEnd().split("\n");
@@ -97,17 +96,21 @@ describe("ClaudeCodeAdapter", () => {
     expect(events).toContainEqual({ kind: "result", ok: true, costUsd: 0.1076628, turns: 1 });
   });
 
-  test("the settings never allow bypassing permissions and turn off self-update", () => {
+  test("the settings never allow bypassing permissions, run only Forge's guard hook, and turn off self-update", () => {
     expect(MANAGED_SETTINGS.permissions.disableBypassPermissionsMode).toBe("disable");
+    expect(MANAGED_SETTINGS.allowManagedHooksOnly).toBe(true);
+    expect(MANAGED_SETTINGS.hooks.PreToolUse.flatMap((h) => h.hooks.map((x) => x.command))).toEqual(["/usr/local/lib/forge/guard"]);
     expect(MANAGED_SETTINGS.env.DISABLE_AUTOUPDATER).toBe("1");
   });
 
-  test("refuses to run the agent if the settings can't be installed", async () => {
+  test("refuses to run the agent when the sandbox's settings are missing or aren't Forge's", async () => {
     const { root, box, runner } = await sandbox("agent");
-    writeFileSync(join(root, "etc"), "a file, not a folder");
-    const adapter = new ClaudeCodeAdapter({ claude: fakeClaude(root), settingsPath: join(root, "etc", "managed-settings.json") });
-    await expect(adapter.run({ sandbox: box, promptFile: ".forge/prompt.md", model: "sonnet" })).rejects.toThrow("managed settings");
-    expect(runner.execs).toHaveLength(1);
+    const settingsPath = join(root, "managed-settings.json");
+    const adapter = new ClaudeCodeAdapter({ claude: fakeClaude(root), settingsPath });
+    await expect(adapter.run({ sandbox: box, promptFile: ".forge/prompt.md", model: "sonnet" })).rejects.toThrow("aren't Forge's");
+    writeFileSync(settingsPath, MANAGED_SETTINGS_TEXT.replace('"disable"', '"enable"'));
+    await expect(adapter.run({ sandbox: box, promptFile: ".forge/prompt.md", model: "sonnet" })).rejects.toThrow("aren't Forge's");
+    expect(runner.execs).toHaveLength(2);
     expect(existsSync(join(root, "args.txt"))).toBe(false);
   });
 
