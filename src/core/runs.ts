@@ -12,6 +12,8 @@ export interface Run {
   reason: string | null;
   started_at: string;
   ended_at: string | null;
+  /** The model its agent ran on; null before the agent starts. */
+  model: string | null;
 }
 
 export function startRun(db: Db, ticketId: number, stage: string, at: Date = new Date()): Run {

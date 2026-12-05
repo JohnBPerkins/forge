@@ -103,9 +103,10 @@ Out:
   - **Dependent tickets** start from the epic's branch rather than their dependency's branch: a child only starts once what it depends on is done, and done means merged into the epic's branch, so the branch already holds it.
   - **A child's code review** isn't posted anywhere, as it has no PR; it stays in the child's history. Needs git 2.38 or later on the server.
 
-- [ ] **9. Model step-up**
+- [x] **9. Model step-up**
   After two failed check runs, the next attempt uses the manifest's larger model. Tickets touching always-needs-you paths use it from the start.
   *Done when:* tests show both rules, and the model used is recorded per run.
+  *Changed:* "The manifest's larger model" is the planner's (`agents.planner`, Opus by the 2026-12-05 decision); when it's the same as the implementer's there's nothing to step up to. A failed check run is an implement run that ended on a failed check; other failures (no commits, a refused result, a code review's rejection) don't count. "Touching an always-needs-you path" is judged from the ticket's declared paths, so a ticket the owner added without paths doesn't step up for it. Each run's model is in `runs.model` (migration 10), and a step-up is logged with its reason (`src/core/step-up.ts`).
 
 - [ ] **10. Resumable runs**
   After a crash or a drain, a run that had committed work resumes from its branch instead of starting over.

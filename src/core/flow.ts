@@ -24,6 +24,7 @@ import { paths } from "./paths";
 import { buildPrompt, loadPromptTemplate } from "./prompt";
 import { parseResult, RESULT_PATH, type ParseResult, type ResultFor, type ReviewResult } from "./result";
 import { prReview, renderChange, returnOrWait } from "./reviews";
+import { implementAgent } from "./step-up";
 import { openEpicPrIfDone } from "./epics";
 import { mergeIntoEpic } from "../git/epic-branch";
 import { epicBranch } from "../git/push";
@@ -221,7 +222,10 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     mkdirSync(join(ws.root, ".forge"));
     writeFileSync(join(ws.root, PROMPT_PATH), buildPrompt(loadPromptTemplate(deps.home, "implement"), ticket, manifest));
 
-    const agent = await runAgent(deps, run, planFor(deps, ws, manifest, "implement"));
+    // Step up to the larger model after repeated check failures, or for always-needs-you paths (task 9).
+    const chosen = implementAgent(db, ticket, manifest);
+    if (chosen.why !== null) recordEvent(db, { kind: "model.step_up", ticketId, runId: run.id, data: { model: chosen.agent.model, why: chosen.why } });
+    const agent = await runAgent(deps, run, { ...planFor(deps, ws, manifest, "implement"), agent: chosen.agent });
     const commits = await collectCommits(ws);
     const made = [...commits.values()].reduce((n, c) => n + c.length, 0);
     recordEvent(db, { kind: "commits", ticketId, runId: run.id, data: Object.fromEntries([...commits].map(([dir, cs]) => [dir, cs.length])) });
@@ -404,6 +408,7 @@ async function runAgentIn(deps: FlowDeps, run: Run, plan: AgentPlan, mcp: { port
   deps.signal?.addEventListener("abort", onShutdown);
   try {
     const { tool, model } = plan.agent;
+    db.run("UPDATE runs SET model = ? WHERE id = ?", [model, run.id]);
     recordEvent(db, { kind: "agent.start", ticketId: plan.ticketId, runId: run.id, data: { tool, model } });
     const agent = await deps.agent.run({
       sandbox: box,

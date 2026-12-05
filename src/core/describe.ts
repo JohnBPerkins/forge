@@ -27,6 +27,8 @@ export function describe(e: ForgeEvent): string[] {
       return [`started (${s(d.stage)})`];
     case "workspace":
       return (d.repos as string[]).length === 0 ? ["an empty run folder, no repos"] : [`cloned ${(d.repos as string[]).join(", ")} on ${s(d.branch)}`];
+    case "model.step_up":
+      return [`stepping up to ${s(d.model)}: ${s(d.why)}`];
     case "epic.merged":
       return [`merged into epic #${s(d.epic)}'s branch in ${s(d.repo)} (${s(d.sha).slice(0, 12)})`];
     case "epic.conflict":
