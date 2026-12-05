@@ -302,4 +302,34 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    id: 12,
+    name: "problems",
+    sql: `
+      -- Things that go wrong, grouped by signature so repeats count up instead of piling up.
+      CREATE TABLE problems (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        signature  TEXT NOT NULL UNIQUE,
+        kind       TEXT NOT NULL,
+        project    TEXT NOT NULL,
+        title      TEXT NOT NULL,
+        status     TEXT NOT NULL CHECK (status IN ('open', 'watching', 'resolved', 'wont_fix')),
+        first_seen TEXT NOT NULL,
+        last_seen  TEXT NOT NULL,
+        count      INTEGER NOT NULL DEFAULT 1,
+        -- Why it was closed as won't fix, or who resolved it.
+        note       TEXT
+      );
+      CREATE INDEX problems_status ON problems (status, last_seen);
+      CREATE TABLE problem_occurrences (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        problem_id INTEGER NOT NULL REFERENCES problems (id),
+        at         TEXT NOT NULL,
+        ticket_id  INTEGER REFERENCES tickets (id),
+        run_id     INTEGER REFERENCES runs (id),
+        detail     TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX problem_occurrences_problem ON problem_occurrences (problem_id, id);
+    `,
+  },
 ];

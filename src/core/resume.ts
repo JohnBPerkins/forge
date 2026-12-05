@@ -17,7 +17,8 @@ import { recordEvent, ticketEvents } from "./events";
 import type { Manifest } from "./manifest";
 import { paths } from "./paths";
 import type { Run } from "./runs";
-import { transition, type TicketState } from "./tickets";
+import { getTicket, transition, type TicketState } from "./tickets";
+import { reportProblem } from "./problems";
 import { agentBranch, collectCommits, type Workspace } from "../git/workspace";
 
 export const CRASH_REASON = "Forge stopped while this ticket was running (crash or restart)";
@@ -42,6 +43,8 @@ export function interruptions(db: Db, ticketId: number): number {
 /** Put an interrupted ticket back in the queue, or fail it if Forge has interrupted it too often. */
 export function requeueOrFail(db: Db, ticketId: number, at: Date = new Date()): TicketState {
   const n = interruptions(db, ticketId);
+  const t = getTicket(db, ticketId);
+  if (t !== null) reportProblem(db, { kind: "interrupted", project: t.project, title: `Forge stopped mid-run in ${t.project || "intake"}`, key: "interrupted", ticketId }, at);
   if (n >= MAX_INTERRUPTIONS) {
     transition(db, ticketId, "failed", `Forge was interrupted ${n} times while running it; queue it again to retry`, at);
     return "failed";

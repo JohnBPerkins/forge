@@ -2,6 +2,7 @@
 import type { Db } from "./db";
 import { recordEvent } from "./events";
 import type { PlannedTicket, Spec } from "./result";
+import { reportProblem } from "./problems";
 
 // parked: in the backlog, accepted but not scheduled (src/core/backlog.ts).
 export const TICKET_STATES = ["queued", "running", "needs_you", "done", "failed", "closed", "parked"] as const;
@@ -189,6 +190,8 @@ export function sendBack(db: Db, id: number, note: string, at: Date = new Date()
     if (t !== null && t.state !== "needs_you" && t.state !== "failed") throw new TransitionError(id, t.state, "queued");
     transition(db, id, "queued", undefined, at);
     const text = note.trim() === "" ? null : note.trim();
+    // A send-back with a reason is a problem too: the same mistake coming back shows up as one.
+    if (text !== null && t !== null) reportProblem(db, { kind: "sent_back", project: t.project, title: `Sent back in ${t.project}: ${text.split("\n")[0]!.slice(0, 120)}`, key: text, ticketId: id }, at);
     recordEvent(db, { kind: "ticket.sent_back", ticketId: id, data: { note: text } }, at);
     return db.query<Ticket, [string | null, string, number]>("UPDATE tickets SET note = ?, unblocked_at = ? WHERE id = ? RETURNING *").get(text, at.toISOString(), id) as Ticket;
   })();

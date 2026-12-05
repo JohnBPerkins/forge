@@ -27,6 +27,8 @@ export function describe(e: ForgeEvent): string[] {
       return [`started (${s(d.stage)})`];
     case "workspace":
       return (d.repos as string[]).length === 0 ? ["an empty run folder, no repos"] : [`cloned ${(d.repos as string[]).join(", ")} on ${s(d.branch)}`];
+    case "problem":
+      return [`problem #${s(d.problem)}: ${s(d.title)}${typeof d.count === "number" && d.count > 1 ? ` (seen ${d.count} times)` : ""}`];
     case "job.fired":
       return [`queued by the ${s(d.job)} job`];
     case "job.output":

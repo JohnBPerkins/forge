@@ -130,7 +130,7 @@ describe("end to end", () => {
     expect(r.kinds).toEqual([
       "ticket.added", "ticket.state", "ticket.claimed", "run.start", "workspace",
       "sandbox.start", "agent.start", "sandbox.stop", "spend", "agent.exit",
-      "commits", "result", "check", "check", "check",
+      "commits", "result", "check", "check", "check", "problem",
       "run.end", "ticket.state",
     ]);
     expect(r.detail.ticket.reason).toContain("check failed: secret-scan (site)");
