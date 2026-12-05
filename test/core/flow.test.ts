@@ -7,6 +7,7 @@ import { readResult, runStage, runTicket, SHUTDOWN_REASON } from "../../src/core
 import { isInside, paths } from "../../src/core/paths";
 import { ticketPrs } from "../../src/core/prs";
 import { runLogAfter } from "../../src/core/runlog";
+import { RESUME_REASON } from "../../src/core/resume";
 import { getRun } from "../../src/core/runs";
 import { addTicket, getTicket } from "../../src/core/tickets";
 import { git } from "../../src/git/git";
@@ -244,7 +245,8 @@ describe("Docker Hub's pull limit", () => {
     const runner = new BusyRunner([s.home], 1, () => setTimeout(() => ctl.abort(), 10));
     const deps = { db: s.db, home: s.home, config: s.config, runner, agent: new FakeAgent({ script: COMMIT_HELLO, result: SUCCESS }), github: new FakeGitHubClient(), signal: ctl.signal };
     const outcome = await runTicket(deps, s.ticketId);
-    expect(outcome).toMatchObject({ state: "failed", reason: SHUTDOWN_REASON });
+    expect(outcome).toMatchObject({ state: "queued", reason: RESUME_REASON });
+    expect(getRun(s.db, outcome.runId)).toMatchObject({ state: "stopped", reason: SHUTDOWN_REASON });
   });
 });
 

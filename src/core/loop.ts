@@ -11,6 +11,7 @@ import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { OWNER_STOP, runTicket, type FlowDeps, type FlowOutcome } from "./flow";
 import { revisitDue } from "./backlog";
+import { CRASH_REASON, requeueOrFail } from "./resume";
 import { epicHold, runPlan } from "./epics";
 import { queueOrder, writerHold } from "./scheduler";
 import { runIntake } from "./intake";
@@ -20,7 +21,7 @@ import { transition, type Ticket } from "./tickets";
 
 /** How long a shutdown waits for running tickets before stopping them. */
 export const DRAIN_MS = 30 * 60_000;
-export const CRASH_REASON = "Forge stopped while this ticket was running (crash or restart)";
+export { CRASH_REASON } from "./resume";
 
 /**
  * Move the first queued ticket that may start to `running`, in one
@@ -128,7 +129,8 @@ export async function recover(db: Db, runner: Runner): Promise<{ sandboxes: stri
   const runs = db.query<Run, []>("SELECT * FROM runs WHERE state = 'running'").all();
   for (const run of runs) endRun(db, run, "failed", CRASH_REASON);
   const tickets = db.query<{ id: number }, []>("SELECT id FROM tickets WHERE state = 'running' ORDER BY id").all().map((t) => t.id);
-  for (const id of tickets) transition(db, id, "failed", CRASH_REASON);
+  // Interrupted by Forge, not by anything the ticket did: back to the queue, to resume from its last commit (task 10).
+  for (const id of tickets) requeueOrFail(db, id);
   if (sandboxes.length > 0 || runs.length > 0 || tickets.length > 0) {
     recordEvent(db, { kind: "recovery", data: { sandboxes, runs: runs.map((r) => r.id), tickets } });
   }

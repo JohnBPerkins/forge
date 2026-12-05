@@ -206,4 +206,6 @@ sudo /usr/local/bin/forge update v0.1.1
 
 It downloads the Linux binary and `SHA256SUMS` (with `secrets/github-token` if there is one; public releases don't need it), checks the checksum and the version, stops the service (draining up to 30 minutes), backs up `state.db` to `state.db.before-<tag>`, keeps the old binary as `/usr/local/bin/forge.<old version>`, installs the new one and starts the service. It prints the command that puts the old binary back.
 
+A ticket still running when the drain's 30 minutes run out, or when Forge crashes, isn't failed: it goes back to the queue with its run folder kept, and its next run starts from the agent's last commit. After three such interruptions it fails instead.
+
 `forge install --dry-run` prints the unit without writing anything. The unit runs `forge up` as `forge`. A crash restarts it after 10 seconds, and crash recovery then stops leftover sandboxes and fails the tickets that were mid-run. A stop sends SIGTERM to Forge alone, which stops claiming work and waits up to 30 minutes for running tickets.
