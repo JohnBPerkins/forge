@@ -81,3 +81,11 @@ export function assertSpecAllowed(spec: SandboxSpec, forbidden: readonly string[
     throw new SandboxSpecError("every sandbox needs a CPU and memory cap");
   }
 }
+
+/**
+ * The runner can't start sandboxes for now, for a reason outside Forge that
+ * passes on its own (Docker Hub's pull limit). Trying again later may work.
+ */
+export class RunnerBusyError extends Error {
+  override name = "RunnerBusyError";
+}

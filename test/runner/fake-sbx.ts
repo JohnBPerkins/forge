@@ -4,7 +4,8 @@
  * call in $FAKE_SBX_STATE/calls.jsonl and keeps sandboxes in sandboxes.json.
  * `exec` runs the command on the host in the -w folder with only the -e env.
  * Set FAKE_SBX_LOGGED_OUT=1 to make `ls` fail as if not signed in, and
- * FAKE_SBX_FAIL_POLICY=1 to make `policy` fail. `policy ls` prints
+ * FAKE_SBX_FAIL_POLICY=1 to make `policy` fail, FAKE_SBX_PULL_LIMIT=1 to make
+ * `create` fail as Docker Hub's pull limit does. `policy ls` prints
  * $FAKE_SBX_POLICY_TABLE, or validator's deny-all table. `template load <tar>`
  * records the template its file name names (`forge-agent-<tag>.tar`), and
  * `template ls --json` lists those; FAKE_SBX_TEMPLATES=all starts with every
@@ -44,6 +45,9 @@ switch (cmd) {
     console.log(JSON.stringify(Object.keys(load()).map((name) => ({ name }))));
     break;
   case "create": {
+    if (process.env.FAKE_SBX_PULL_LIMIT === "1") {
+      fail('error: resolve kits: kit "docker.io/sbx/shell:latest": fetch manifest: response status code 429: toomanyrequests: You have reached your pull rate limit');
+    }
     const name = rest[rest.indexOf("--name") + 1] as string;
     const s = load();
     if (s[name] !== undefined) fail(`sandbox ${name} already exists`);

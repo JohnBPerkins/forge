@@ -11,7 +11,8 @@
  * Sandboxes start from Forge's templates (src/runner/templates.ts) with
  * `--pull never`, on Docker's kit for that kind of sandbox pinned by digest.
  * sbx still fetches that kit's manifest from Docker Hub on each create, which
- * counts against the Docker account's pull limit.
+ * counts against the Docker account's pull limit. Hitting that limit throws
+ * RunnerBusyError, and the run waits (src/runner/patient.ts).
  */
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -19,6 +20,7 @@ import { TEMPLATES, templateFile, type Template } from "./templates";
 import { execHandle } from "./process";
 import {
   assertSpecAllowed,
+  RunnerBusyError,
   SANDBOX_PREFIX,
   type ExecHandle,
   type ExecOptions,
@@ -30,6 +32,9 @@ import {
 export class SbxError extends Error {
   override name = "SbxError";
 }
+
+/** What sbx prints when Docker Hub refuses a pull for the account's rate limit (HTTP 429). */
+export const PULL_LIMIT = /toomanyrequests|pull rate limit/i;
 
 /** Where preflight finds template tars, and how it gets one that's missing (a release download). */
 export interface TemplateSource {
@@ -140,7 +145,7 @@ export class SbxRunner implements Runner {
     assertSpecAllowed(spec, this.forbidden);
     if (!existsSync(spec.mount)) throw new SbxError(`mount ${spec.mount} doesn't exist`);
     const template = TEMPLATES[spec.kind ?? "plain"];
-    await this.must([
+    const create = [
       "create",
       "--name",
       spec.name,
@@ -155,7 +160,17 @@ export class SbxRunner implements Runner {
       template.ref,
       template.base,
       spec.mount,
-    ]);
+    ];
+    const created = await this.run(create);
+    if (created.code !== 0) {
+      const why = created.stderr.trim() || created.stdout.trim();
+      if (PULL_LIMIT.test(why)) {
+        // Nothing should exist yet, but a later try reuses the name.
+        await this.stop(spec.name).catch(() => {});
+        throw new RunnerBusyError(`Docker Hub's pull limit for sbx's Docker account was reached: ${why}`);
+      }
+      throw new SbxError(`sbx ${create.join(" ")} exited ${created.code}: ${why}`);
+    }
     const handles = new Set<ExecHandle>();
     this.live.set(spec.name, handles);
     try {
