@@ -163,7 +163,7 @@ To look at the app without validator, `bun run demo` serves it on `http://127.0.
 
 `bun run bench` runs every case in the control repo's `bench/` folder through Forge's real flow, in real sandboxes on the Claude login, and compares pass rate, cost and time with `bench/baseline.json`. It exits 1 when a case that passed in the baseline fails. It spends model usage: four starter cases, a few dollars API-equivalent.
 
-The starter cases are in this repo's `docs/bench/`. Copy them into the control repo's `bench/` folder. Each names a repo and the commit the agent starts from, the ticket, and an acceptance command. The three code cases add a hidden test of the fix's behavior; each was checked to fail at its start and pass at the real fix.
+The starter cases are in this repo's `docs/bench/`. Copy them into the control repo's `bench/` folder. Each names a repo and the commit the agent starts from, the ticket, and an acceptance command. The three code cases' acceptance commands add a test of the fix's behavior, which the agent sees in its prompt as on any ticket; each was checked to fail at its start and pass at the real fix. No baseline is stored yet: record one the first time the implement prompt or the model changes (docs/phase-2.md, task 11).
 
 Run it as `forge` from a checkout, with the service stopped (bench sandboxes are named like the service's):
 
