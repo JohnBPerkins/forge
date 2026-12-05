@@ -2,11 +2,12 @@
 import type { LogLine } from "../core/runlog";
 import type { Ticket } from "../core/tickets";
 import type { PlannedTicket, Spec } from "../core/result";
+import type { Occurrence, Problem, ProblemStatus } from "../core/problems";
 import type { Pause, Spent } from "../core/caps";
 import type { DiffLine, ProjectDetail as ProjectFile } from "../server/projects";
 import type { Board, Item, TicketDetail } from "../server/views";
 
-export type { Board, DiffLine, Item, LogLine, Pause, PlannedTicket, Spec, Ticket, TicketDetail };
+export type { Board, DiffLine, Item, LogLine, Occurrence, Pause, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
 export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
 export class ApiError extends Error {
@@ -53,6 +54,10 @@ export const promote = (id: number) => post(`/api/tickets/${id}/promote`);
 export const drop = (id: number) => post(`/api/tickets/${id}/drop`);
 export const editBacklog = (id: number, f: { why?: string | null; size?: "S" | "M" | "L" | null; priority?: number; tags?: string[]; revisit_on?: string | null }) =>
   post<{ ticket: Ticket }>(`/api/tickets/${id}/backlog`, f);
+export const problems = () => get<{ problems: Problem[] }>("/api/problems");
+export const problem = (id: number) => get<{ problem: Problem; occurrences: Occurrence[] }>(`/api/problems/${id}`);
+export const noteProblem = (project: string, title: string, detail: string) => post<{ problem: Problem }>("/api/problems", { project, title, detail });
+export const problemStatus = (id: number, status: ProblemStatus, note: string | null) => post<{ problem: Problem }>(`/api/problems/${id}/status`, { status, note });
 export const addToBacklog = (project: string, text: string) => post<{ ticket: Ticket }>("/api/backlog", { project, text });
 export const remove = (id: number) => post(`/api/tickets/${id}/remove`);
 export const runNext = (id: number) => post(`/api/tickets/${id}/run-next`);

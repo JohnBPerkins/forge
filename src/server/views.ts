@@ -49,6 +49,8 @@ export interface Board {
   machine: { name: string; sandboxes: number; running: number; paused: Pause | null; control: string };
   projects: { name: string; needs_you: number; problem: string | null; paused: Pause | null }[];
   items: Item[];
+  /** Problems still open (Phase 3, task 12). */
+  problems_open: number;
 }
 
 export interface TicketDetail {
@@ -134,6 +136,7 @@ export function board(db: Db, home: string, sandboxes: number, control = "local"
   const paused = new Map(pauses(db).map((p) => [p.scope, p]));
   return {
     machine: { name: hostname(), sandboxes, running: items.filter((i) => i.kind === "running").length, paused: paused.get(MACHINE) ?? null, control },
+    problems_open: db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM problems WHERE status = 'open'").get()?.n ?? 0,
     projects: listProjects(home).map((p) => ({
       name: p.name,
       needs_you: needs.get(p.name) ?? 0,

@@ -25,6 +25,7 @@ import { buildPrompt, loadPromptTemplate } from "./prompt";
 import { parseResult, RESULT_PATH, type ParseResult, type ResultFor, type ReviewResult } from "./result";
 import { prReview, renderChange, returnOrWait } from "./reviews";
 import { implementAgent } from "./step-up";
+import { failingTest, reportProblem } from "./problems";
 import { jobBudget } from "./jobs";
 import { DRAINED_REASON, requeueOrFail, salvage, STUCK_REASON } from "./resume";
 import { openEpicPrIfDone } from "./epics";
@@ -254,6 +255,13 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     recordEvent(db, { kind: "commits", ticketId, runId: run.id, data: Object.fromEntries([...commits].map(([dir, cs]) => [dir, cs.length])) });
 
     if (agent.stopped === "shutdown") return stopped();
+    // Problems (task 12): a limit hit, a blocker the agent reported, a failed check.
+    const problem = (kind: "limit" | "blocker" | "check", title: string, key: string, detail = "") =>
+      reportProblem(db, { kind, project: manifest.project, title, key, ticketId, runId: run.id, detail });
+    if (agent.stopped !== null) {
+      const which = agent.stopped === "cap" ? (agent.cap?.label ?? "a spend cap") : agent.stopped === "time" ? "the time limit" : "the spend limit";
+      problem("limit", `Runs in ${manifest.project} hit ${which}`, `${agent.stopped} ${agent.stopped === "cap" ? which : ""}`, `#${ticketId} ${ticket.title}`);
+    }
     if (agent.stopped === "time") return end("needs_you", "stopped", `stopped after the ${manifest.limits.minutes_per_run}-minute limit`);
     if (agent.stopped === "cap") return end("needs_you", "stopped", `stopped at ${agent.cap?.label}; work is paused until you resume it`);
     if (agent.stopped === "spend") {
@@ -265,6 +273,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     if (!result.ok) return end("needs_you", "failed", `${RESULT_PATH} is invalid: ${result.errors.join("; ")}`);
     if (result.value.outcome !== "success") {
       const why = result.value.notes ?? result.value.summary;
+      problem("blocker", `An agent in ${manifest.project} was blocked: ${why.split("\n")[0]!.slice(0, 120)}`, why, `#${ticketId} ${ticket.title}`);
       return end("needs_you", "failed", `the agent reported ${result.value.outcome}: ${why}`);
     }
     if (made === 0) return end("needs_you", "failed", "the agent made no commits");
@@ -287,6 +296,12 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     if (aborted(deps)) return stopped();
     if (!checks.ok) {
       const failed = checks.results.find((r) => !r.ok);
+      if (failed !== undefined) {
+        // The same test failing again is the same problem, whatever else the output says.
+        const test = failingTest(failed.detail ?? "");
+        const where = `${failed.name}${failed.repo !== undefined ? ` in ${failed.repo}` : ""}`;
+        problem("check", `${where} fails: ${test ?? failed.summary}`, `${failed.name} ${failed.repo ?? ""} ${test ?? failed.summary}`, failed.detail ?? "");
+      }
       return end("needs_you", "failed", `check failed: ${failed?.name}${failed?.repo !== undefined ? ` (${failed.repo})` : ""}: ${failed?.summary}`);
     }
 
@@ -322,6 +337,8 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
         const m = await mergeIntoEpic(repo, ws.branch, epicId, await tokenForUrl(deps.credentials, repo.url));
         if (!m.ok) {
           recordEvent(db, { kind: "epic.conflict", ticketId, runId: run.id, data: { epic: epicId, repo: repo.name, files: m.conflicts } });
+          const files = [...m.conflicts].sort().join(" ");
+          reportProblem(db, { kind: "conflict", project: manifest.project, title: `Epic #${epicId}'s work collides in ${repo.name}: ${files}`, key: `${epicId} ${repo.name} ${files}`, ticketId, runId: run.id });
           cleanUp();
           return end("needs_you", "failed", `it conflicts with epic #${epicId}'s branch in ${repo.name}: ${m.conflicts.join(", ")}`);
         }

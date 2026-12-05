@@ -8,7 +8,7 @@
  *   project: site
  *   prompt: deps.md           # the job's instructions, in the control repo's prompts/
  *   access: read-only         # or read-write: its changes become a PR through every check
- *   output: history           # read-only: history (default) or backlog
+ *   output: history           # read-only: history (default), backlog or problem
  *   missed: skip              # a firing missed while Forge was down: skip (default) or run-once
  *   budget: { per_run_usd: 2, per_month_usd: 20 }
  *   wait_for_window: false    # on a subscription, wait for room in the 5-hour window
@@ -34,7 +34,7 @@ export interface Job {
   project: string;
   prompt: string;
   access: "read-only" | "read-write";
-  output: "history" | "backlog" | "pr";
+  output: "history" | "backlog" | "problem" | "pr";
   missed: "skip" | "run-once";
   perRunUsd: number;
   perMonthUsd: number;
@@ -90,7 +90,7 @@ export function parseJob(name: string, text: string): Job {
   if (access !== "read-only" && access !== "read-write") problems.push(`"access": read-only or read-write`);
   const output = j.output ?? (access === "read-write" ? "pr" : "history");
   if (access === "read-write" && output !== "pr") problems.push(`"output": a read-write job's changes always become a PR`);
-  if (access === "read-only" && output !== "history" && output !== "backlog") problems.push(`"output": history or backlog`);
+  if (access === "read-only" && output !== "history" && output !== "backlog" && output !== "problem") problems.push(`"output": history, backlog or problem`);
   const missed = j.missed ?? "skip";
   if (missed !== "skip" && missed !== "run-once") problems.push(`"missed": skip or run-once`);
   const budget = (j.budget ?? {}) as Record<string, unknown>;

@@ -219,6 +219,22 @@ describe("admin API: the main window", () => {
     expect((await a.call("POST", `/api/tickets/${idea.id}/approve`)).status).toBe(409); // already approved
   });
 
+  test("problems: note one, list them, see one's occurrences, change its status", async () => {
+    const a = await api();
+    const noted = await a.call("POST", "/api/problems", { project: "toy", title: "Staging is slow", detail: "20 minutes a deploy." });
+    expect(noted.status).toBe(201);
+    const id = (noted.body.problem as { id: number }).id;
+    expect((await a.call("POST", "/api/problems", { title: "" })).status).toBe(400);
+    expect((await a.call("POST", "/api/problems", { project: "nope", title: "x" })).status).toBe(422);
+    expect(((await a.call("GET", "/api/problems")).body.problems as { title: string }[]).map((p) => p.title)).toEqual(["Staging is slow"]);
+    const one = await a.call("GET", `/api/problems/${id}`);
+    expect((one.body.occurrences as { detail: string }[])[0]?.detail).toBe("20 minutes a deploy.");
+    expect((await a.call("GET", "/api/board")).body.problems_open).toBe(1);
+    expect((await a.call("POST", `/api/problems/${id}/status`, { status: "wont_fix" })).status).toBe(400);
+    expect((await a.call("POST", `/api/problems/${id}/status`, { status: "resolved" })).body.problem).toMatchObject({ status: "resolved" });
+    expect((await a.call("POST", "/api/problems/999/status", { status: "open" })).status).toBe(404);
+  });
+
   test("the backlog: add, park, edit, promote and drop", async () => {
     const a = await api();
     const { db, ticketId } = a.forge;

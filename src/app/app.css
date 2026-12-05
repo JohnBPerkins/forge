@@ -325,3 +325,7 @@ pre.log { display: block; }
 .plan p { margin: 2px 0; }
 .plan .sub { font-size: 11px; color: var(--text-2); }
 input.narrow { width: 4em; }
+
+/* Problems: each occurrence with its detail. */
+.occurrence { margin: 0 0 10px; }
+.occurrence pre.log { max-height: 160px; overflow: auto; }

@@ -15,6 +15,7 @@ import { recordPr } from "../../src/core/prs";
 import { RunLog } from "../../src/core/runlog";
 import { endRun, startRun } from "../../src/core/runs";
 import { addToBacklog } from "../../src/core/backlog";
+import { noteProblem, reportProblem } from "../../src/core/problems";
 import { addIdea, addTicket, runNext, setSpec, transition } from "../../src/core/tickets";
 import app from "../../src/app/index.html";
 import { adminHandler, OWNER_HEADER } from "../../src/server/admin";
@@ -101,6 +102,10 @@ db.run("UPDATE tickets SET plan = ? WHERE id = ?", [
 transition(db, epic, "needs_you", "plan ready: 2 tickets", ago(22));
 addToBacklog(db, "site", "Dark mode\nFor the docs pages.", { why: "Readers asked for it twice.", size: "M", tags: ["design"], revisit_on: "2027-01-15" }, ago(70));
 addToBacklog(db, "", "A podcast feed", { size: "L" }, ago(65));
+for (const [i, when] of [ago(48 * 60), ago(26 * 60), ago(19)].entries()) {
+  reportProblem(db, { kind: "check", project: "forge", title: "check in forge fails: the loop > drains", key: "check forge the loop > drains", ticketId: failing, detail: `(fail) the loop > drains [${5000 + i}ms]\n  ^ this test timed out after 5000ms.` }, when);
+}
+noteProblem(db, "site", "The preview deploy takes 20 minutes", "Noticed on the RSS ticket.", ago(300));
 
 const handle = adminHandler({ db, home, owners: [OWNER], sandboxes: 3 });
 const server = Bun.serve({

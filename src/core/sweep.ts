@@ -16,6 +16,7 @@ import { loadManifest } from "./manifest";
 import { endRun, type Run } from "./runs";
 import { requeueOrFail, STUCK_REASON } from "./resume";
 import { getTicket, type Ticket } from "./tickets";
+import { reportProblem } from "./problems";
 
 /** How far past its time limit a run is before the sweep calls it stuck. */
 export const STUCK_AFTER_MINUTES = 15;
@@ -49,6 +50,7 @@ export function sweep(db: Db, home: string, config: Pick<Config, "flag_waiting_d
     if (now.getTime() - Date.parse(run.started_at) < limit) continue;
     stuck.push(t.id);
     recordEvent(db, { kind: "sweep.stuck", ticketId: t.id, runId: run.id, data: { minutes: Math.round((now.getTime() - Date.parse(run.started_at)) / 60_000) } }, now);
+    reportProblem(db, { kind: "stuck", project: t.project, title: `Runs in ${t.project || "intake"} get stuck past their time limit`, key: run.stage, ticketId: t.id, runId: run.id }, now);
     if (!restart(t.id)) {
       endRun(db, run, "stopped", STUCK_REASON, now);
       requeueOrFail(db, t.id, now);
