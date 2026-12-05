@@ -1,0 +1,9 @@
+# Processes start in one place each, so their environment and cleanup stay consistent.
+id: spawn-in-runner-and-git
+language: TypeScript
+severity: error
+message: Only src/runner and src/git start processes; go through them
+files: ["src/**"]
+ignores: ["src/runner/**", "src/git/**"]
+rule:
+  pattern: Bun.spawn($$$ARGS)

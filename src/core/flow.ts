@@ -8,7 +8,7 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentAdapter } from "../agents/adapter";
-import { runChecks } from "../checks/index";
+import { needsReview, runChecks } from "../checks/index";
 import { tokenForUrl, type Credentials } from "../git/credentials";
 import type { GitHubClient } from "../git/github";
 import { publish, type Published } from "../git/publish";
@@ -331,7 +331,8 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     }
 
     // An epic's child is merged into the epic's branch instead of getting a PR; the epic gets one PR when they're all in.
-    if (ticket.parent_id !== null) {
+    // One that touches an always-needs-you path (such as .forge/rules/) gets its own PR, which waits for the owner, even inside an epic.
+    if (ticket.parent_id !== null && needsReview(checks).length === 0) {
       const epicId = ticket.parent_id;
       for (const repo of ws.repos.filter((x) => (commits.get(x.dir) ?? []).length > 0)) {
         const m = await mergeIntoEpic(repo, ws.branch, epicId, await tokenForUrl(deps.credentials, repo.url));

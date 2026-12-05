@@ -1,0 +1,10 @@
+# src/core holds Forge's rules and state; sandboxes, agents and git sit behind it.
+# Existing imports are the baseline; this keeps new ones from adding to them.
+id: core-boundary
+language: TypeScript
+severity: error
+message: src/core doesn't import from runner, agents or git; pass what it needs in
+files: ["src/core/**"]
+rule:
+  kind: import_statement
+  regex: from ["'](\.\./)(runner|agents|git)/

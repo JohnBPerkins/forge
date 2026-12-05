@@ -1,5 +1,6 @@
 /**
- * The repo `check` commands and the ticket's acceptance command.
+ * The repo `check` commands, its architecture rules (src/checks/rules.ts), and
+ * the ticket's acceptance command.
  *
  * They run code the agent wrote, so they never run on the host: Forge checks
  * out the agent's commits from the trusted copies into a fresh folder, starts a
@@ -11,6 +12,7 @@ import { join } from "node:path";
 import { git } from "../git/git";
 import type { Commit, Workspace } from "../git/workspace";
 import type { Runner, Sandbox } from "../runner/runner";
+import { prepareRules, rulesCheck } from "./rules";
 import type { CheckResult } from "./types";
 
 const TAIL_LINES = 40;
@@ -42,6 +44,11 @@ export async function commandChecks(input: CommandCheckInput, onResult: (r: Chec
     const ref = changed ? ws.branch : repo.defaultBranch;
     await git(root, ["clone", "--quiet", "--no-hardlinks", "--branch", ref, repo.trusted, join(root, repo.dir)]);
   }
+  // Architecture rules (task 13), from each changed repo's default branch, with the commit it started from.
+  const ruled = new Set<string>();
+  for (const repo of ws.repos) {
+    if ((input.commits.get(repo.dir) ?? []).length > 0 && (await prepareRules(root, repo))) ruled.add(repo.dir);
+  }
 
   const name = `forge-check-${ws.runId}`;
   const results: CheckResult[] = [];
@@ -62,6 +69,7 @@ export async function commandChecks(input: CommandCheckInput, onResult: (r: Chec
     input.onSandbox?.("sandbox.start", name);
     for (const repo of ws.repos) {
       if ((input.commits.get(repo.dir) ?? []).length === 0) continue;
+      if (ruled.has(repo.dir) && !done(await rulesCheck(box, repo.dir))) return results;
       if (!done(await runOne(box, "check", repo.check, repo.dir, input.timeoutMs, repo.dir))) return results;
     }
     if (input.accept !== null) done(await runOne(box, "accept", input.accept, ".", input.timeoutMs));
