@@ -69,6 +69,9 @@ export interface ToyOptions {
   project?: string;
   egress?: string[];
   model?: string;
+  /** The planner's and reviewer's models; unset, they default to the implementer's. */
+  planner?: string;
+  reviewer?: string;
   /** More lines under `limits:`, e.g. "  spend_per_day_usd: 5\n". */
   limitsExtra?: string;
   /** More manifest lines, appended as written. */
@@ -93,7 +96,7 @@ repos:
     check: test -f hello.txt
 agents:
   implementer: claude-code/${opts.model ?? "sonnet"}
-limits:
+${opts.planner === undefined ? "" : `  planner: claude-code/${opts.planner}\n`}${opts.reviewer === undefined ? "" : `  reviewer: claude-code/${opts.reviewer}\n`}limits:
   spend_per_run_usd: 1
   minutes_per_run: ${opts.minutes ?? 1}
 ${opts.limitsExtra ?? ""}concurrency:

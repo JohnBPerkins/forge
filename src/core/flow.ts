@@ -21,7 +21,8 @@ import { recordEvent } from "./events";
 import { loadManifest, type Manifest } from "./manifest";
 import { paths } from "./paths";
 import { buildPrompt, loadPromptTemplate } from "./prompt";
-import { parseResult, RESULT_PATH, type ParseResult } from "./result";
+import { parseResult, RESULT_PATH, type ParseResult, type ResultFor } from "./result";
+import { agentFor, STAGES, type StageName } from "./stages";
 import { endRun, startRun, type Run, type RunState } from "./runs";
 import { getTicket, transition, type Ticket } from "./tickets";
 import { headroom, pauseAtCap, type Headroom } from "./caps";
@@ -92,17 +93,84 @@ export async function runTicket(deps: FlowDeps, ticketId: number): Promise<FlowO
   // On shutdown, also stop the check sandbox if the run is in its checks.
   const stopChecks = () => void deps.runner.stop(`forge-check-${run.id}`).catch(() => {});
   deps.signal?.addEventListener("abort", stopChecks);
-  // At Docker Hub's pull limit, wait for sandboxes rather than fail (src/runner/patient.ts).
-  const runner = patientRunner(deps.runner, {
+  try {
+    return await runStages({ ...deps, runner: patient(deps, run) }, ticket, run);
+  } finally {
+    deps.signal?.removeEventListener("abort", stopChecks);
+  }
+}
+
+/** The runner, waiting at Docker Hub's pull limit rather than failing (src/runner/patient.ts). */
+function patient(deps: FlowDeps, run: Run): Runner {
+  return patientRunner(deps.runner, {
     ...(deps.signal !== undefined && { signal: deps.signal }),
     ...(deps.busyDelaysMs !== undefined && { delaysMs: deps.busyDelaysMs }),
     onWait: (spec, ms, e) =>
-      recordEvent(db, { kind: "sandbox.wait", ticketId, runId: run.id, data: { name: spec.name, minutes: ms / 60_000, error: e.message } }),
+      recordEvent(deps.db, { kind: "sandbox.wait", ticketId: run.ticket_id, runId: run.id, data: { name: spec.name, minutes: ms / 60_000, error: e.message } }),
   });
+}
+
+export type StageOutcome<S extends StageName> =
+  | { runId: number; ok: true; result: ResultFor<S> }
+  | { runId: number; ok: false; reason: string };
+
+/**
+ * One run of a read-only stage (intake, planning, review) for a ticket: the
+ * project's repos in a sandbox, the stage's prompt and model, and its
+ * result.json. Forge never fetches, checks or pushes what such a run commits;
+ * its folders are deleted when it ends. The ticket's state is the caller's to
+ * change.
+ */
+export async function runStage<S extends StageName>(deps: FlowDeps, ticketId: number, stage: S): Promise<StageOutcome<S>> {
+  if (STAGES[stage].access !== "read-only") throw new Error(`${stage} isn't a read-only stage; runTicket runs it`);
+  const { db } = deps;
+  const ticket = getTicket(db, ticketId);
+  if (ticket === null) throw new Error(`ticket ${ticketId} doesn't exist`);
+  const run = startRun(db, ticketId, stage);
+  const fail = (state: "failed" | "stopped", reason: string): StageOutcome<S> => {
+    endRun(db, run, state, reason);
+    return { runId: run.id, ok: false, reason };
+  };
+  const folders: string[] = [join(paths(deps.home).repos, String(run.id))];
   try {
-    return await runStages({ ...deps, runner }, ticket, run);
+    const manifest = loadManifest(deps.home, ticket.project);
+    const ws = await prepareWorkspace({
+      home: deps.home,
+      runsDir: deps.config.runs_dir,
+      runId: run.id,
+      ticketId,
+      repos: manifest.repos,
+      ...(deps.credentials !== undefined && { credentials: deps.credentials }),
+    });
+    folders.push(ws.root);
+    recordEvent(db, { kind: "workspace", ticketId, runId: run.id, data: { branch: ws.branch, repos: ws.repos.map((r) => r.name) } });
+    mkdirSync(join(ws.root, ".forge"));
+    writeFileSync(join(ws.root, PROMPT_PATH), buildPrompt(loadPromptTemplate(deps.home, stage), ticket, manifest));
+
+    const agent = await runAgent({ ...deps, runner: patient(deps, run) }, run, ws, manifest, stage);
+    if (agent.stopped === "shutdown") return fail("stopped", deps.signal?.reason === OWNER_STOP ? OWNER_STOP_REASON : SHUTDOWN_REASON);
+    if (agent.stopped === "time") return fail("stopped", `stopped after the ${manifest.limits.minutes_per_run}-minute limit`);
+    if (agent.stopped === "cap") return fail("stopped", `stopped at ${agent.cap?.label}; work is paused until you resume it`);
+    if (agent.stopped === "spend") return fail("stopped", `stopped at the $${manifest.limits.spend_per_run_usd} spend limit`);
+    if (agent.code !== 0) return fail("failed", `the agent exited with code ${agent.code}`);
+    const result = readResult(ws.root, stage);
+    recordEvent(db, { kind: "result", ticketId, runId: run.id, data: result.ok ? { ...result.value } : { errors: result.errors } });
+    if (!result.ok) return fail("failed", `${RESULT_PATH} is invalid: ${result.errors.join("; ")}`);
+    if (result.value.outcome !== "success") return fail("failed", `the agent reported ${result.value.outcome}: ${result.value.notes ?? result.value.summary}`);
+    endRun(db, run, "succeeded", null);
+    return { runId: run.id, ok: true, result: result.value };
+  } catch (e) {
+    if (aborted(deps)) return fail("stopped", SHUTDOWN_REASON);
+    return fail("failed", `Forge error: ${(e as Error).message}`);
   } finally {
-    deps.signal?.removeEventListener("abort", stopChecks);
+    // Whatever the stage committed goes with its folders.
+    for (const dir of folders) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch (e) {
+        recordEvent(db, { kind: "cleanup.failed", ticketId, runId: run.id, data: { dir, error: (e as Error).message } });
+      }
+    }
   }
 }
 
@@ -139,9 +207,9 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     recordEvent(db, { kind: "workspace", ticketId, runId: run.id, data: { branch: ws.branch, repos: ws.repos.map((r) => r.name) } });
 
     mkdirSync(join(ws.root, ".forge"));
-    writeFileSync(join(ws.root, PROMPT_PATH), buildPrompt(loadPromptTemplate(deps.home), ticket, manifest));
+    writeFileSync(join(ws.root, PROMPT_PATH), buildPrompt(loadPromptTemplate(deps.home, "implement"), ticket, manifest));
 
-    const agent = await runAgent(deps, run, ws, manifest);
+    const agent = await runAgent(deps, run, ws, manifest, "implement");
     const commits = await collectCommits(ws);
     const made = [...commits.values()].reduce((n, c) => n + c.length, 0);
     recordEvent(db, { kind: "commits", ticketId, runId: run.id, data: Object.fromEntries([...commits].map(([dir, cs]) => [dir, cs.length])) });
@@ -153,7 +221,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       return end("needs_you", "stopped", `stopped at the $${manifest.limits.spend_per_run_usd} spend limit ($${agent.spendUsd?.toFixed(2)} so far)`);
     }
     if (agent.code !== 0) return end("needs_you", "failed", `the agent exited with code ${agent.code}`);
-    const result = readResult(ws.root);
+    const result = readResult(ws.root, "implement");
     recordEvent(db, { kind: "result", ticketId, runId: run.id, data: result.ok ? { ...result.value } : { errors: result.errors } });
     if (!result.ok) return end("needs_you", "failed", `${RESULT_PATH} is invalid: ${result.errors.join("; ")}`);
     if (result.value.outcome !== "success") {
@@ -200,7 +268,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
 }
 
 /** Run the agent in a sandbox holding only the run folder, within the manifest's time and spend limits. */
-async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manifest): Promise<AgentOutcome> {
+async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manifest, stage: StageName): Promise<AgentOutcome> {
   const { db, runner } = deps;
   const name = `forge-run-${run.id}`;
   const box = await runner.start({
@@ -229,8 +297,8 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
   if (deps.signal?.aborted === true) onShutdown();
   deps.signal?.addEventListener("abort", onShutdown);
   try {
-    const model = manifest.agents.implementer.model;
-    recordEvent(db, { kind: "agent.start", ticketId: ws.ticketId, runId: run.id, data: { tool: manifest.agents.implementer.tool, model } });
+    const { tool, model } = agentFor(stage, manifest);
+    recordEvent(db, { kind: "agent.start", ticketId: ws.ticketId, runId: run.id, data: { tool, model } });
     const agent = await deps.agent.run({ sandbox: box, promptFile: PROMPT_PATH, model });
     for await (const e of agent.events) {
       if (e.kind === "usage") {
@@ -288,7 +356,7 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
  * folder, so refuse anything that isn't a plain, small file: a symlink there
  * could point Forge at a file on the host.
  */
-export function readResult(root: string): ParseResult {
+export function readResult<S extends StageName = "implement">(root: string, stage: S = "implement" as S): ParseResult<ResultFor<S>> {
   const dir = lstatSync(join(root, ".forge"), { throwIfNoEntry: false });
   if (dir === undefined || !dir.isDirectory()) return { ok: false, errors: [".forge is missing or not a folder"] };
   let fd: number;
@@ -302,7 +370,7 @@ export function readResult(root: string): ParseResult {
     const st = fstatSync(fd);
     if (!st.isFile()) return { ok: false, errors: ["not a regular file"] };
     if (st.size > MAX_RESULT_BYTES) return { ok: false, errors: [`larger than ${MAX_RESULT_BYTES} bytes`] };
-    return parseResult(readFileSync(fd, "utf8"));
+    return parseResult(readFileSync(fd, "utf8"), stage);
   } finally {
     closeSync(fd);
   }

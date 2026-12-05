@@ -11,6 +11,7 @@ import { ticketEvents } from "../core/events";
 import { loadManifest, type Manifest } from "../core/manifest";
 import { allPrs, ticketPrs, type PrRow } from "../core/prs";
 import type { Run } from "../core/runs";
+import { agentFor, isStageName } from "../core/stages";
 import { getTicket, listTickets, QUEUE_ORDER, type Ticket } from "../core/tickets";
 import { listProjects } from "./projects";
 
@@ -86,7 +87,7 @@ function runInfo(db: Db, ticket: Ticket, manifest: Manifest | null): RunInfo | n
     spend_usd: spend,
     spend_limit_usd: manifest?.limits.spend_per_run_usd ?? null,
     minutes_limit: manifest?.limits.minutes_per_run ?? null,
-    model: manifest?.agents.implementer.model ?? null,
+    model: manifest === null ? null : agentFor(isStageName(run.stage) ? run.stage : "implement", manifest).model,
   };
 }
 
