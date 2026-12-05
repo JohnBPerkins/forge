@@ -1,6 +1,6 @@
 import { duration } from "../core/format";
 
-export type CheckName = "ci-guard" | "paths" | "secret-scan" | "check" | "accept";
+export type CheckName = "ci-guard" | "paths" | "secret-scan" | "rules" | "check" | "accept";
 
 export interface CheckResult {
   name: CheckName;

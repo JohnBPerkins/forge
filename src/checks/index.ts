@@ -9,6 +9,7 @@ import { ciGuard } from "./ci-guard";
 import { pathPolicy, type PathPolicy } from "./path-policy";
 import { commandChecks, type CommandCheckInput } from "./command";
 import { secretScan } from "./secret-scan";
+import { RULES_DIR } from "./rules";
 import type { CheckResult } from "./types";
 
 export { checkLine, type CheckResult } from "./types";
@@ -52,7 +53,9 @@ export async function runChecks(input: ChecksInput): Promise<ChecksOutcome> {
     if (!r.ok) return { ok: false, results };
   }
   for (const repo of changed) {
-    const r = await timed(pathPolicy(repo, input.ws.branch, input.paths ?? { never_touch: [], always_needs_you: [] }));
+    // A repo's architecture rules are always the owner's to change (task 13).
+    const policy = input.paths ?? { never_touch: [], always_needs_you: [] };
+    const r = await timed(pathPolicy(repo, input.ws.branch, { ...policy, always_needs_you: [...policy.always_needs_you, `${RULES_DIR}/`] }));
     record(r);
     if (!r.ok) return { ok: false, results };
   }
