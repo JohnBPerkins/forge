@@ -93,7 +93,7 @@ Out:
   - **"Just unblocked"** is when the owner last sent a ticket back, approved its epic or promoted it (`unblocked_at`, migration 9, cleared when it starts). The order is Run next, then those, newest first, then the project that started work least recently, then oldest. The app's queue positions use the same order, though a ticket that has to wait is passed over.
   - Dependencies and the epic's spend limit were already checked at claim time (task 4).
 
-- [ ] **8. Epic branches**
+- [x] **8. Epic branches**
   Children branch from `agent/epic-<id>` and merge into it after their checks. A dependent ticket branches from the ticket it depends on. Every few minutes Forge dry-runs a merge of active branches (`git merge-tree`) and records a conflict the moment two collide; each conflict is also a problem (task 12). When all children are in, Forge opens one PR from the epic branch. Every branch stays inside `agent/*` (AGENTS.md rule 3).
   *Done when:* an end-to-end test merges three children into an epic branch, and a planted conflict is detected and recorded before any PR.
 
