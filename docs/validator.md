@@ -159,18 +159,6 @@ Spend caps pause work by themselves: `limits.spend_per_day_usd` and `limits.spen
 
 To look at the app without validator, `bun run demo` serves it on `http://127.0.0.1:7499` with sample data.
 
-## Import the backlog
-
-Phase 3 brought the backlog into Forge. To move `docs/backlog.md` into the forge project's backlog, once, as forge from a checkout:
-
-```bash
-cd ~/forge && git pull && bun install
-bun run import-backlog --dry-run      # lists what it would add
-bun run import-backlog                # adds them to forge's backlog
-```
-
-Each section becomes a parked item, and each row of the deferred table its own. After that the items live in the app's Backlog view, and the file can be deleted from the repo.
-
 ## The benchmark
 
 `bun run bench` runs every case in the control repo's `bench/` folder through Forge's real flow, in real sandboxes on the Claude login, and compares pass rate, cost and time with `bench/baseline.json`. It exits 1 when a case that passed in the baseline fails. It spends model usage: four starter cases, a few dollars API-equivalent.

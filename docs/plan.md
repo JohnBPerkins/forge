@@ -218,7 +218,7 @@ Design rules: the system font (SF Pro on Apple devices), IBM Plex Mono only for 
 | 4. Rest of the app, and the server | Settings, Usage, phone view, focus queue and briefs, diff viewer and PR review, typed artifacts, Schedules, the rest of the GitHub App, hardening, staging, model-key handling, app tests, the main project's setup | The main project runs on Forge alongside the old pipeline |
 | 5. Cutover | Parallel run, tuning, benchmark baseline and learning pass, review load, problem escalation, comprehension quizzes, turning off the old pipeline | The old pipeline off with nothing missed for two weeks |
 
-Work not in a phase lives in `docs/backlog.md`.
+Work not in a phase lives in Forge's own backlog: the forge project's Backlog view in the app.
 
 ## Moving off the old pipeline
 
