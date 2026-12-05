@@ -3,6 +3,7 @@ import { approveEpic } from "../../src/core/epics";
 import { ticketEvents } from "../../src/core/events";
 import { Loop } from "../../src/core/loop";
 import { ticketPrs } from "../../src/core/prs";
+import { runTicket } from "../../src/core/flow";
 import { addIdea, getTicket, setSpec, transition } from "../../src/core/tickets";
 import { git } from "../../src/git/git";
 import { FakeGitHubClient } from "../../src/git/github";
@@ -32,7 +33,12 @@ async function approved(plan: object[], script: (origin: string, branch: string)
   const loop = new Loop({ db: s.db, home: s.home, config: s.config, runner: new FakeRunner([s.home]), agent, github, maxAgents: () => 1 });
   const refs = async () => (await git(s.origin, ["for-each-ref", "--format=%(refname)"])).trim().split("\n");
   const files = async (ref: string) => (await git(s.origin, ["ls-tree", "--name-only", ref])).trim().split("\n");
-  return { ...s, epicId: idea.id, kids, github, loop, branch, refs, files };
+  /** Run every child at once, as the loop does when max_agents allows. */
+  const runAll = () => {
+    for (const k of kids) transition(s.db, k.id, "running");
+    return Promise.all(kids.map((k) => runTicket({ db: s.db, home: s.home, config: s.config, runner: new FakeRunner([s.home]), agent, github }, k.id)));
+  };
+  return { ...s, epicId: idea.id, kids, github, loop, branch, refs, files, runAll };
 }
 
 describe("epic branches", () => {
@@ -53,6 +59,15 @@ describe("epic branches", () => {
     // The first child started from main and made the branch; the others started from it.
     const from = e.kids.map((k) => ticketEvents(e.db, k.id).find((x) => x.kind === "workspace")?.data.from);
     expect(from).toEqual(["main", e.branch, e.branch]);
+  });
+
+  test("children that finish together merge one at a time: none fails on a rejected push", async () => {
+    const names = ["a", "b", "c", "d", "e"];
+    const e = await approved(names.map((n) => child(n, `${n}.txt`)), () => WRITE_NAMED);
+    const outcomes = await e.runAll();
+    expect(outcomes.map((o) => o.state)).toEqual(names.map(() => "done"));
+    expect(await e.files(e.branch)).toEqual(expect.arrayContaining(names.map((n) => `${n}.txt`)));
+    expect(e.github.requests).toHaveLength(1);
   });
 
   test("a child whose work collides with the epic's branch is caught by the dry run and waits, before any PR", async () => {
