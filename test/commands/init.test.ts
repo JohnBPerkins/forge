@@ -40,7 +40,11 @@ describe("forge init", () => {
     expect((await git(control, ["status", "--porcelain"])).trim()).toBe("");
     expect((await git(control, ["ls-files"])).trim().split("\n")).toEqual([
       "projects/example.yaml",
+      "prompts/code-review.md",
       "prompts/implement.md",
+      "prompts/intake.md",
+      "prompts/plan-review.md",
+      "prompts/plan.md",
     ]);
     expect(io.stdout.every((l) => l.startsWith("created"))).toBe(true);
   });

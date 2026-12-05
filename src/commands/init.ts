@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigError, loadConfig } from "../core/config";
 import { forgeHome, paths, type Env } from "../core/paths";
-import { CONFIG_YAML, EXAMPLE_MANIFEST, IMPLEMENT_PROMPT } from "../core/templates";
+import { STAGES } from "../core/stages";
+import { CONFIG_YAML, EXAMPLE_MANIFEST, STAGE_PROMPTS } from "../core/templates";
 import { git } from "../git/git";
 import type { Io } from "../cli";
 
@@ -44,9 +45,9 @@ export async function init(io: Io, env: Env): Promise<number> {
     mkdirSync(p.prompts, { recursive: true, mode: 0o700 });
     await git(p.control, ["init", "-q", "-b", "main"]);
     writeFileSync(join(p.projects, "example.yaml"), EXAMPLE_MANIFEST);
-    writeFileSync(join(p.prompts, "implement.md"), IMPLEMENT_PROMPT);
-    await git(p.control, ["add", "projects/example.yaml", "prompts/implement.md"]);
-    await git(p.control, ["commit", "-q", "-m", "forge init: example manifest and implement prompt"]);
+    for (const s of Object.values(STAGES)) writeFileSync(join(p.prompts, s.prompt), STAGE_PROMPTS[s.name]);
+    await git(p.control, ["add", "projects/example.yaml", "prompts"]);
+    await git(p.control, ["commit", "-q", "-m", "forge init: example manifest and stage prompts"]);
   }
   report(newControl, `${p.control} (git repo)`);
   return 0;

@@ -97,6 +97,14 @@ describe("control repo on GitHub", () => {
     expect((await s.sync()).state).toBe("rejected");
   });
 
+  test("every stage's prompt is checked when it's there, and only implement.md must be", async () => {
+    const s = await setup();
+    await s.commit({ "prompts/plan.md": "  \n" }, "empty plan prompt");
+    expect(await s.sync()).toMatchObject({ state: "rejected", problems: ["prompts/plan.md: empty"] });
+    await s.commit({ "prompts/plan.md": "# Plan an epic\n" }, "a plan prompt");
+    expect((await s.sync()).state).toBe("updated");
+  });
+
   test("a running ticket is unaffected by a change that lands mid-run", async () => {
     const s = await setup();
     await s.sync();
