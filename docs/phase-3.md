@@ -45,9 +45,17 @@ Out:
   A backlog per project, plus one for ideas without a project. Items are accepted but not scheduled: they don't run, don't use budget and don't appear in Needs you. The path is inbox → backlog → epic: any idea, proposed ticket or sent-back plan can be parked with one action instead of rejected, and promoting an item sends it to planning with its notes and links. An item holds a title, why it matters, rough size, priority, tags, links to tickets, PRs and problems, and an optional "revisit on" date that brings it back to Needs you. App screens only. Once this works, `docs/backlog.md` is imported as the forge project's backlog and the file is retired.
   *Done when:* an idea can be parked, comes back on its revisit date, and is promoted into a planned epic with its notes carried along.
 
-- [ ] **4. Epics**
+- [x] **4. Epics**
   The planner turns a spec into an epic of child tickets, each with declared paths, an acceptance test, and dependencies. The main window shows each epic with Approve, Send back and Reject, through the admin API. Approval covers every child inside the epic's scope and limits (`spend_per_epic_usd`, `child_tickets_per_epic`, `ticket_depth`).
   *Done when:* an approved epic queues its children in dependency order, a sent-back epic returns to the planner with the owner's note, and a child that would break the epic's limits waits in Needs you.
+  *Changed:*
+  - **Built before task 3,** since task 3's "promoted into a planned epic" needs the planner.
+  - **An epic is the idea's own row** (`type: epic`, migration 6 adds `parent_id`, `depends_on`, `paths` and `plan`). Intake that places an idea in a project Forge runs turns it into an epic and hands it straight to planning (`running → queued`, a new transition for one stage handing on to the next); the loop runs the planner on a claimed epic (`src/core/epics.ts`). The planner gets the spec, with the idea below it, and the project's repos.
+  - **A plan waits in Needs you** with its tickets shown and an Approve button (`POST /api/tickets/:id/approve`). A plan whose paths fall outside the project's repos isn't offered for approval.
+  - **Approving** creates the children as tickets in dependency order, with their paths, dependencies and acceptance commands, and marks the epic done (`needs_you → done`, new). Children beyond `child_tickets_per_epic` (default 5) are created in Needs you (`queued → needs_you`, new).
+  - **Limits while children run:** a child isn't claimed until what it depends on is done, and once the epic's spend (planning and children) reaches `spend_per_epic_usd` (default $40) a queued child moves to Needs you instead of starting. `ticket_depth` waits for task 5, where proposals create deeper tickets. Overlapping paths are task 7.
+  - **Send back** on a waiting plan reruns the planner with the note; Send back now refuses a running ticket explicitly, since `running → queued` is allowed.
+  - `test/core/epics.test.ts` ends with an idea going through intake, planning, one approval and implement to a PR, through the real loop.
 
 - [ ] **5. Agent API and MCP gateway**
   The agent API gets its own listener, separate from the admin API: reachable only from sandboxes, and neither API can call the other's routes. Forge adds the listener to each sandbox's egress itself, as it does the model API. Forge serves MCP to each sandbox over it: `report` and `propose_ticket` first. Proposals inside the epic's scope and limits become tickets; anything else lands in Needs you. The same endpoint forwards calls to external MCP servers listed in the manifest's `mcp`, adding their credentials on Forge's side and exposing only the tools listed for that stage. Every call is logged.
