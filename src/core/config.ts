@@ -4,6 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { validTimeZone } from "./cron";
 import { AGENT, type AgentSpec } from "./manifest";
 import { defaultRunsDir, isInside, paths } from "./paths";
 
@@ -33,6 +34,10 @@ export interface Config {
   spend_per_month_usd: number | null;
   /** The agent that turns ideas into specs. An idea has no project yet, so no manifest names it. */
   intake_agent: AgentSpec;
+  /** The owner's IANA time zone, which job schedules are read in. Defaults to the machine's. */
+  time_zone: string;
+  /** The nightly sweep flags tickets waiting on the owner longer than this many days. */
+  flag_waiting_days: number;
 }
 
 export class ConfigError extends Error {
@@ -45,7 +50,7 @@ export class ConfigError extends Error {
   }
 }
 
-const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd", "intake_agent"]);
+const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd", "intake_agent", "time_zone", "flag_waiting_days"]);
 
 export const DEFAULT_SANDBOXES = 3;
 export const DEFAULT_ADMIN_PORT = 7420;
@@ -129,6 +134,11 @@ export function parseConfig(text: string, file: string, home: string): Config {
   const intakeModel = typeof intake === "string" ? AGENT.exec(intake)?.[1] : undefined;
   if (intakeModel === undefined) problems.push(`"intake_agent": must be "claude-code/<model>"`);
 
+  const tz = data.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (typeof tz !== "string" || !validTimeZone(tz)) problems.push(`"time_zone": must be a time zone name such as Europe/London`);
+  const flagDays = data.flag_waiting_days ?? 3;
+  if (typeof flagDays !== "number" || !Number.isInteger(flagDays) || flagDays < 1) problems.push(`"flag_waiting_days": must be a whole number of days, at least 1`);
+
   if (problems.length > 0) throw new ConfigError(file, problems);
   return {
     control: control as Config["control"],
@@ -140,6 +150,8 @@ export function parseConfig(text: string, file: string, home: string): Config {
     owners: owners as string[],
     spend_per_month_usd: cap as number | null,
     intake_agent: { tool: "claude-code", model: intakeModel as string },
+    time_zone: tz as string,
+    flag_waiting_days: flagDays as number,
   };
 }
 

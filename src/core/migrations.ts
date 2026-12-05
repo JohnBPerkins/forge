@@ -252,4 +252,54 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE runs ADD COLUMN model TEXT;
     `,
   },
+  {
+    id: 11,
+    name: "jobs",
+    rebuilds: true,
+    sql: `
+      -- A new ticket type, 'job' (a read-only job's run), means rebuilding the table for its CHECK.
+      CREATE TABLE tickets_new (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        project      TEXT NOT NULL,
+        title        TEXT NOT NULL,
+        body         TEXT NOT NULL DEFAULT '',
+        accept       TEXT,
+        state        TEXT NOT NULL CHECK (state IN ('queued', 'running', 'needs_you', 'done', 'failed', 'closed', 'parked')),
+        reason       TEXT,
+        note         TEXT,
+        priority     INTEGER NOT NULL DEFAULT 0,
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL,
+        type         TEXT NOT NULL DEFAULT 'ticket' CHECK (type IN ('ticket', 'idea', 'epic', 'job')),
+        spec         TEXT,
+        parent_id    INTEGER REFERENCES tickets (id),
+        depends_on   TEXT NOT NULL DEFAULT '[]',
+        paths        TEXT NOT NULL DEFAULT '[]',
+        plan         TEXT,
+        why          TEXT,
+        size         TEXT CHECK (size IN ('S', 'M', 'L')),
+        tags         TEXT NOT NULL DEFAULT '[]',
+        links        TEXT NOT NULL DEFAULT '[]',
+        revisit_on   TEXT,
+        depth        INTEGER NOT NULL DEFAULT 0,
+        unblocked_at TEXT,
+        -- The job (jobs/<name>.yaml) a ticket was made for, if any.
+        job          TEXT
+      );
+      INSERT INTO tickets_new (id, project, title, body, accept, state, reason, note, priority, created_at, updated_at, type, spec, parent_id, depends_on, paths, plan, why, size, tags, links, revisit_on, depth, unblocked_at)
+        SELECT id, project, title, body, accept, state, reason, note, priority, created_at, updated_at, type, spec, parent_id, depends_on, paths, plan, why, size, tags, links, revisit_on, depth, unblocked_at FROM tickets;
+      DROP TABLE tickets;
+      ALTER TABLE tickets_new RENAME TO tickets;
+      CREATE INDEX tickets_state ON tickets (state, id);
+      CREATE INDEX tickets_parent ON tickets (parent_id);
+      CREATE INDEX tickets_job ON tickets (job);
+
+      -- Each job's place in its schedule: the last minute Forge looked, and when it last fired.
+      CREATE TABLE jobs (
+        name         TEXT PRIMARY KEY,
+        last_checked TEXT NOT NULL,
+        last_fired   TEXT
+      );
+    `,
+  },
 ];
