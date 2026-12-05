@@ -52,7 +52,7 @@ docs/               phase specs and notes; docs/design/ holds the app mockups
 
 ## How to work on a task
 
-1. Pick the next unchecked task in the current phase file (now `docs/phase-2.md`). Do one task per branch and PR.
+1. Pick the next unchecked task in the current phase file (now `docs/phase-3.md`). Do one task per branch and PR.
 2. Write the tests first or alongside the code. A task is done only when its "Done when" line is true and `bun test` and `bun run typecheck` pass.
 3. Keep modules small and the interfaces stable; later phases build on them.
 4. Tick the task's box in the phase file in the same PR, with one line on anything that changed from the spec.

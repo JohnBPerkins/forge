@@ -11,7 +11,8 @@ bun run forge -- help
 ```
 
 - How to contribute, and the rules that are never broken: [AGENTS.md](AGENTS.md)
-- What's being built now: [docs/phase-2.md](docs/phase-2.md)
+- What's being built now: [docs/phase-3.md](docs/phase-3.md)
+- Ideas not in a phase yet: [docs/backlog.md](docs/backlog.md)
 - The overall design: [docs/plan.md](docs/plan.md)
 - Running Forge on a server, including the GitHub App setup: [docs/validator.md](docs/validator.md)
 
