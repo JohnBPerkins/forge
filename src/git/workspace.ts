@@ -29,6 +29,8 @@ export interface WorkspaceRepo {
   workspace: string;
   /** The branch the PR targets, e.g. `main`. */
   defaultBranch: string;
+  /** The branch the agent's branch starts from: an epic's branch, or the default branch. */
+  baseBranch: string;
   /** Commit the agent's branch starts from. */
   baseSha: string;
 }
@@ -56,6 +58,8 @@ export interface WorkspaceInput {
   repos: RepoSpec[];
   /** GitHub tokens for cloning private repos. Used by the clone into the trusted copy only. */
   credentials?: Credentials;
+  /** Start from this branch where a repo has it (an epic's branch), else from the default branch. */
+  baseBranch?: string;
 }
 
 export function agentBranch(ticketId: number): string {
@@ -98,14 +102,17 @@ export async function prepareWorkspace(input: WorkspaceInput): Promise<Workspace
 
     await git(trustedRoot, ["clone", "--quiet", "--bare", spec.url, trusted], tokenEnv(spec.url, await tokenForUrl(input.credentials, spec.url)));
     const defaultBranch = (await git(trusted, ["symbolic-ref", "--short", "HEAD"])).trim();
-    const baseSha = (await git(trusted, ["rev-parse", "HEAD"])).trim();
+    // A bare clone has every branch, so an epic's branch is there if the repo has one yet.
+    const fromEpic = input.baseBranch !== undefined && (await git(trusted, ["for-each-ref", "--format=%(refname)", `refs/heads/${input.baseBranch}`])).trim() !== "";
+    const baseBranch = fromEpic ? input.baseBranch! : defaultBranch;
+    const baseSha = (await git(trusted, ["rev-parse", `refs/heads/${baseBranch}`])).trim();
 
     // --no-hardlinks: the agent must not be able to change the trusted copy's objects in place.
     await git(root, ["clone", "--quiet", "--no-hardlinks", trusted, workspace]);
-    await git(workspace, ["checkout", "--quiet", "-b", branch]);
+    await git(workspace, ["checkout", "--quiet", "-b", branch, baseSha]);
     resetGitDir(workspace, spec.url, branch);
 
-    repos.push({ ...spec, trusted, workspace, defaultBranch, baseSha });
+    repos.push({ ...spec, trusted, workspace, defaultBranch, baseBranch, baseSha });
   }
   return { runId: input.runId, ticketId: input.ticketId, branch, root, repos };
 }

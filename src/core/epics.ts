@@ -15,7 +15,12 @@ import { runStage, SHUTDOWN_REASON, type FlowDeps, type FlowOutcome } from "./fl
 import { loadManifest, type Manifest } from "./manifest";
 import type { PlannedTicket } from "./result";
 import { renderPlan, returnOrWait } from "./reviews";
-import { getTicket, planOf, transition, type Ticket } from "./tickets";
+import { getTicket, planOf, specOf, transition, type Ticket } from "./tickets";
+import { ticketEvents } from "./events";
+import { recordPr, ticketPrs } from "./prs";
+import type { GitHubClient } from "../git/github";
+import { epicBranch } from "../git/push";
+import type { Published } from "../git/publish";
 
 export class EpicError extends Error {
   override name = "EpicError";
@@ -141,4 +146,42 @@ export function epicHold(db: Db, t: Ticket, perEpic: number | null): { wait: tru
     if (spent >= perEpic) return { needsYou: `epic #${t.parent_id} has spent $${spent.toFixed(2)} of its $${perEpic} limit` };
   }
   return null;
+}
+
+/**
+ * Once every child of an epic is done (closed ones aside), open one PR per
+ * repo from the epic's branch to the default branch, on the epic. Does nothing
+ * if a child is still to come, or the epic already has its PRs.
+ */
+export async function openEpicPrIfDone(db: Db, github: GitHubClient, epicId: number, runId: number): Promise<Published[]> {
+  const epic = getTicket(db, epicId);
+  if (epic === null || epic.type !== "epic") return [];
+  const kids = db.query<Ticket, [number]>("SELECT * FROM tickets WHERE parent_id = ? AND state != 'closed' ORDER BY id").all(epicId);
+  if (kids.length === 0 || kids.some((k) => k.state !== "done") || ticketPrs(db, epicId).length > 0) return [];
+  // The repos children were merged into, from their events.
+  const merged = new Map<string, { defaultBranch: string }>();
+  for (const k of kids) {
+    for (const e of ticketEvents(db, k.id).filter((x) => x.kind === "epic.merged")) {
+      merged.set(String(e.data.repo), { defaultBranch: String(e.data.defaultBranch) });
+    }
+  }
+  const spec = specOf(epic);
+  const body = [
+    `## Epic #${epic.id}: ${epic.title}`,
+    spec?.body.trim() ?? epic.body.trim(),
+    "### Tickets",
+    kids.map((k) => `- #${k.id} ${k.title}`).join("\n"),
+    `Forge merged each ticket into \`${epicBranch(epicId)}\` after its checks passed.`,
+  ].join("\n\n");
+  const out: Published[] = [];
+  for (const [repo, { defaultBranch }] of merged) {
+    const pr = await github.createPullRequest({ repo, head: epicBranch(epicId), base: defaultBranch, title: epic.title, body });
+    db.transaction(() => {
+      // The run that merged the last child opened it.
+      recordPr(db, { ticketId: epicId, runId, repo, number: pr.number, url: pr.url });
+      recordEvent(db, { kind: "pr", ticketId: epicId, runId, data: { repo, number: pr.number, url: pr.url } });
+    })();
+    out.push({ repo, pr });
+  }
+  return out;
 }
