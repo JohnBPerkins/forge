@@ -9,7 +9,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFi
 import { join } from "node:path";
 import type { AgentAdapter } from "../agents/adapter";
 import { runChecks } from "../checks/index";
-import type { Credentials } from "../git/credentials";
+import { tokenForUrl, type Credentials } from "../git/credentials";
 import type { GitHubClient } from "../git/github";
 import { publish, type Published } from "../git/publish";
 import { collectCommits, prepareWorkspace, type Workspace } from "../git/workspace";
@@ -24,6 +24,9 @@ import { paths } from "./paths";
 import { buildPrompt, loadPromptTemplate } from "./prompt";
 import { parseResult, RESULT_PATH, type ParseResult, type ResultFor, type ReviewResult } from "./result";
 import { prReview, renderChange, returnOrWait } from "./reviews";
+import { openEpicPrIfDone } from "./epics";
+import { mergeIntoEpic } from "../git/epic-branch";
+import { epicBranch } from "../git/push";
 import { agentFor, STAGES, type StageName } from "./stages";
 import { endRun, startRun, type Run, type RunState } from "./runs";
 import { getTicket, transition, type Ticket } from "./tickets";
@@ -210,8 +213,10 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       ticketId,
       repos: manifest.repos,
       ...(deps.credentials !== undefined && { credentials: deps.credentials }),
+      // An epic's child starts from the epic's branch, which holds the children already done (task 8).
+      ...(ticket.parent_id !== null && { baseBranch: epicBranch(ticket.parent_id) }),
     });
-    recordEvent(db, { kind: "workspace", ticketId, runId: run.id, data: { branch: ws.branch, repos: ws.repos.map((r) => r.name) } });
+    recordEvent(db, { kind: "workspace", ticketId, runId: run.id, data: { branch: ws.branch, repos: ws.repos.map((r) => r.name), from: ws.repos[0]?.baseBranch ?? null } });
 
     mkdirSync(join(ws.root, ".forge"));
     writeFileSync(join(ws.root, PROMPT_PATH), buildPrompt(loadPromptTemplate(deps.home, "implement"), ticket, manifest));
@@ -281,6 +286,29 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
         cleanUp();
         return { runId: run.id, state: back.state, reason: back.reason, prs: [] };
       } else review = r.result;
+    }
+
+    // An epic's child is merged into the epic's branch instead of getting a PR; the epic gets one PR when they're all in.
+    if (ticket.parent_id !== null) {
+      const epicId = ticket.parent_id;
+      for (const repo of ws.repos.filter((x) => (commits.get(x.dir) ?? []).length > 0)) {
+        const m = await mergeIntoEpic(repo, ws.branch, epicId, await tokenForUrl(deps.credentials, repo.url));
+        if (!m.ok) {
+          recordEvent(db, { kind: "epic.conflict", ticketId, runId: run.id, data: { epic: epicId, repo: repo.name, files: m.conflicts } });
+          cleanUp();
+          return end("needs_you", "failed", `it conflicts with epic #${epicId}'s branch in ${repo.name}: ${m.conflicts.join(", ")}`);
+        }
+        recordEvent(db, { kind: "epic.merged", ticketId, runId: run.id, data: { epic: epicId, repo: repo.name, defaultBranch: repo.defaultBranch, sha: m.sha } });
+      }
+      cleanUp();
+      const done = end("done", "succeeded", null);
+      try {
+        const prs = await openEpicPrIfDone(db, deps.github, epicId, run.id);
+        return { ...done, prs };
+      } catch (e) {
+        recordEvent(db, { kind: "epic.pr_failed", ticketId: epicId, runId: run.id, data: { error: (e as Error).message } });
+        return done;
+      }
     }
 
     const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.spendUsd, credentials: deps.credentials, github: deps.github });

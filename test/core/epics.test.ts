@@ -152,6 +152,7 @@ test("end to end: an idea becomes an epic, its plan is approved, and its ticket 
   expect(await loop.runOnce()).toMatchObject({ state: "done" });
   expect(getTicket(s.db, kid!.id)?.state).toBe("done");
   expect(github.requests).toHaveLength(1);
-  expect(github.requests[0]).toMatchObject({ title: "Do hello", head: `agent/${kid!.id}` });
+  // The child was merged into the epic's branch, and the epic got the one PR, from that branch.
+  expect(github.requests[0]).toMatchObject({ title: "Say hello", head: `agent/epic-${idea.id}`, base: "main" });
   expect(agent.runs.map((r) => r.model)).toEqual(["opus", "opus", "sonnet"]);
 });

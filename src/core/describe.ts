@@ -27,6 +27,12 @@ export function describe(e: ForgeEvent): string[] {
       return [`started (${s(d.stage)})`];
     case "workspace":
       return (d.repos as string[]).length === 0 ? ["an empty run folder, no repos"] : [`cloned ${(d.repos as string[]).join(", ")} on ${s(d.branch)}`];
+    case "epic.merged":
+      return [`merged into epic #${s(d.epic)}'s branch in ${s(d.repo)} (${s(d.sha).slice(0, 12)})`];
+    case "epic.conflict":
+      return [`conflicts with epic #${s(d.epic)}'s branch in ${s(d.repo)}: ${(d.files as string[]).join(", ")}`];
+    case "epic.pr_failed":
+      return [`couldn't open the epic's pull request: ${s(d.error)}`];
     case "epic.approved":
       return [`approved by ${s(d.by)}: ${s(d.queued)} queued${typeof d.waiting === "number" && d.waiting > 0 ? `, ${d.waiting} waiting for you` : ""} (${(d.children as number[]).map((id) => `#${id}`).join(", ")})`];
     case "spec": {
