@@ -13,6 +13,7 @@ import type { Credentials } from "../git/credentials";
 import type { GitHubClient } from "../git/github";
 import { publish, type Published } from "../git/publish";
 import { collectCommits, prepareWorkspace, type Workspace } from "../git/workspace";
+import { patientRunner } from "../runner/patient";
 import type { Runner } from "../runner/runner";
 import type { Config } from "./config";
 import type { Db } from "./db";
@@ -53,6 +54,8 @@ export interface FlowDeps {
    * shutting down and the ticket fails with SHUTDOWN_REASON.
    */
   signal?: AbortSignal;
+  /** How long to wait between tries when sandboxes can't start for now (tests shorten it). */
+  busyDelaysMs?: readonly number[];
 }
 
 export const SHUTDOWN_REASON = "Forge shut down before the run finished";
@@ -89,8 +92,15 @@ export async function runTicket(deps: FlowDeps, ticketId: number): Promise<FlowO
   // On shutdown, also stop the check sandbox if the run is in its checks.
   const stopChecks = () => void deps.runner.stop(`forge-check-${run.id}`).catch(() => {});
   deps.signal?.addEventListener("abort", stopChecks);
+  // At Docker Hub's pull limit, wait for sandboxes rather than fail (src/runner/patient.ts).
+  const runner = patientRunner(deps.runner, {
+    ...(deps.signal !== undefined && { signal: deps.signal }),
+    ...(deps.busyDelaysMs !== undefined && { delaysMs: deps.busyDelaysMs }),
+    onWait: (spec, ms, e) =>
+      recordEvent(db, { kind: "sandbox.wait", ticketId, runId: run.id, data: { name: spec.name, minutes: ms / 60_000, error: e.message } }),
+  });
   try {
-    return await runStages(deps, ticket, run);
+    return await runStages({ ...deps, runner }, ticket, run);
   } finally {
     deps.signal?.removeEventListener("abort", stopChecks);
   }

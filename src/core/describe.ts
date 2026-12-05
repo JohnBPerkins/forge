@@ -30,6 +30,8 @@ export function describe(e: ForgeEvent): string[] {
     case "sandbox.start":
     case "sandbox.stop":
       return [s(d.name)];
+    case "sandbox.wait":
+      return [`${s(d.name)} can't start yet, trying again in ${s(d.minutes)} min: ${s(d.error)}`];
     case "agent.start":
       return [`${s(d.tool)}, model ${s(d.model)}`];
     case "agent.exit":

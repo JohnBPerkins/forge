@@ -3,7 +3,7 @@ import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeAgent, type FakeAgentScript } from "../../src/agents/fake";
 import { ticketEvents } from "../../src/core/events";
-import { readResult, runTicket } from "../../src/core/flow";
+import { readResult, runTicket, SHUTDOWN_REASON } from "../../src/core/flow";
 import { isInside, paths } from "../../src/core/paths";
 import { ticketPrs } from "../../src/core/prs";
 import { runLogAfter } from "../../src/core/runlog";
@@ -12,6 +12,7 @@ import { addTicket, getTicket } from "../../src/core/tickets";
 import { git } from "../../src/git/git";
 import { FakeGitHubClient } from "../../src/git/github";
 import { FakeRunner } from "../../src/runner/fake";
+import { RunnerBusyError, type SandboxSpec } from "../../src/runner/runner";
 import { makeToyForge, plantedAwsKey, type ToyOptions } from "../fixtures";
 import { tempDir } from "../helpers";
 
@@ -204,6 +205,46 @@ describe("Forge errors", () => {
     const t = addTicket(s.db, { project: "toy", title: "queued" });
     const deps = { db: s.db, home: s.home, config: s.config, runner: new FakeRunner([s.home]), agent: new FakeAgent(), github: new FakeGitHubClient() };
     await expect(runTicket(deps, t.id)).rejects.toThrow("isn't running");
+  });
+});
+
+/** Its first `busy` starts fail as Docker Hub's pull limit does. */
+class BusyRunner extends FakeRunner {
+  constructor(
+    forbidden: string[],
+    private busy: number,
+    private readonly onBusy: () => void = () => {},
+  ) {
+    super(forbidden);
+  }
+  override async start(spec: SandboxSpec) {
+    if (this.busy > 0) {
+      this.busy -= 1;
+      this.onBusy();
+      throw new RunnerBusyError("Docker Hub's pull limit was reached");
+    }
+    return super.start(spec);
+  }
+}
+
+describe("Docker Hub's pull limit", () => {
+  test("the run waits for its sandboxes instead of failing", async () => {
+    const s = await makeToyForge();
+    const runner = new BusyRunner([s.home], 2);
+    const deps = { db: s.db, home: s.home, config: s.config, runner, agent: new FakeAgent({ script: COMMIT_HELLO, result: SUCCESS }), github: new FakeGitHubClient(), busyDelaysMs: [1, 1, 1] };
+    const outcome = await runTicket(deps, s.ticketId);
+    expect(outcome.state).toBe("done");
+    const waits = ticketEvents(s.db, s.ticketId).filter((e) => e.kind === "sandbox.wait");
+    expect(waits.map((e) => e.data.name)).toEqual([`forge-run-${outcome.runId}`, `forge-run-${outcome.runId}`]);
+  });
+
+  test("a shutdown while waiting ends the run as a shutdown", async () => {
+    const s = await makeToyForge();
+    const ctl = new AbortController();
+    const runner = new BusyRunner([s.home], 1, () => setTimeout(() => ctl.abort(), 10));
+    const deps = { db: s.db, home: s.home, config: s.config, runner, agent: new FakeAgent({ script: COMMIT_HELLO, result: SUCCESS }), github: new FakeGitHubClient(), signal: ctl.signal };
+    const outcome = await runTicket(deps, s.ticketId);
+    expect(outcome).toMatchObject({ state: "failed", reason: SHUTDOWN_REASON });
   });
 });
 
