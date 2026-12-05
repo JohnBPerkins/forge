@@ -40,6 +40,7 @@ export interface Manifest {
     /** How deep proposals may go: planned children are 1, a proposal from one is 2. */
     ticket_depth: number;
   };
+  /** max_agents: this project's sandboxes at once. */
   concurrency: { max_agents: number };
   permissions: { push: "agent/*" };
   egress: string[];
