@@ -66,6 +66,7 @@ runs_dir: ~/.forge-runs   # run folders, outside ~/.forge
 admin_port: 7420          # the app and admin API, on 127.0.0.1; published with tailscale serve
 owners: [you@example.com] # Tailscale logins allowed to use the app
 spend_per_month_usd: 200  # optional: pause all work at this month's spend
+intake_agent: claude-code/opus  # turns ideas into specs; an idea has no project, so no manifest names it
 ```
 
 ## Projects and manifests
