@@ -69,7 +69,55 @@ Sandboxes start from Forge's own images (`templates/`): Docker's kit image pinne
 
 A project's check command no longer needs to download Bun or gitleaks: they're in the check sandbox.
 
-Each new sandbox still costs one Docker Hub pull (sbx looks up Docker's kit on every create), against the Docker account's limit of 200 an hour. A ticket uses two.
+Each new sandbox still costs one Docker Hub pull (sbx looks up Docker's kit on every create), against the Docker account's limit of 200 an hour, which CI shares. A ticket uses two. At the limit a run doesn't fail: it keeps its place and tries again after 1, 2, 4, 8, then 15 minutes, for about an hour in all, and its history says "can't start yet". Only then does the ticket fail. While runs wait they hold their slots, so the queue doesn't start new ones. To stay clear of the limit with more sandboxes or a big batch of tickets, run a Docker Hub cache (below).
+
+### A Docker Hub cache
+
+A local caching copy of Docker Hub, as CI runs: sbx asks it instead of Docker Hub, and it asks Docker Hub about once per image instead of once per sandbox (in CI, 10 sandboxes cost 2 pulls). It needs Docker Engine (`docker version`) and port 5000 free on 127.0.0.1 (`ss -ltn | grep ':5000 '` prints nothing). As you, with sudo:
+
+1. Make a Docker Hub access token for it (Account settings, Personal access tokens, "Public Repo Read-only"), and put it in a root-only file:
+
+   ```bash
+   sudo install -d -m 700 /etc/forge-mirror
+   sudo install -m 600 /dev/null /etc/forge-mirror/env
+   sudoedit /etc/forge-mirror/env
+   # two lines:
+   # REGISTRY_PROXY_USERNAME=<your Docker user>
+   # REGISTRY_PROXY_PASSWORD=<the token>
+   ```
+
+2. sbx talks to registries only over HTTPS, so give the cache a certificate for 127.0.0.1 and have the machine trust it. A certificate the machine trusts is a certificate authority: whoever has its key could make certificates that every program on validator accepts. Its name constraints limit that to 127.0.0.1 (and `localhost`), so even the key can't vouch for github.com, api.anthropic.com or any other site. OpenSSL and Go (which sbx is written in) both enforce them. The key stays in the root-only folder.
+
+   ```bash
+   sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" \
+     -addext "nameConstraints=critical,permitted;IP:127.0.0.1/255.255.255.255,permitted;DNS:localhost" \
+     -keyout /etc/forge-mirror/key.pem -out /etc/forge-mirror/cert.pem
+   sudo cp /etc/forge-mirror/cert.pem /usr/local/share/ca-certificates/forge-mirror.crt && sudo update-ca-certificates
+   ```
+
+3. Start it. It comes back after a reboot, and keeps its cache in the `forge-mirror` volume.
+
+   ```bash
+   sudo docker run -d --name forge-mirror --restart unless-stopped -p 127.0.0.1:5000:5000 \
+     -v /etc/forge-mirror:/certs:ro -v forge-mirror:/var/lib/registry --env-file /etc/forge-mirror/env \
+     -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/cert.pem -e REGISTRY_HTTP_TLS_KEY=/certs/key.pem \
+     -e REGISTRY_PROXY_REMOTEURL=https://registry-1.docker.io \
+     registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+   curl -s https://127.0.0.1:5000/v2/   # prints {} : running, and the certificate is trusted
+   ```
+
+4. Point sbx at it, with Forge stopped. sbx's daemon reads settings and certificates when it starts, so restart it.
+
+   ```bash
+   sudo systemctl stop forge
+   sudo -iu forge sbx settings set platform.images.registryMirror 127.0.0.1:5000
+   sudo -iu forge sbx daemon restart
+   sudo systemctl start forge
+   ```
+
+5. After the next ticket starts, `curl -s https://127.0.0.1:5000/v2/_catalog` lists `sbx/claude` and `sbx/shell`: sbx went through the cache.
+
+With the mirror set, sbx can't start sandboxes while the cache is down: runs then fail with sbx's connection error. To go back to Docker Hub directly: `sudo -iu forge sbx settings unset platform.images.registryMirror`, then restart sbx's daemon as in step 4.
 
 A manifest's `egress` lists only the project's own hosts: Forge adds the model API (`api.anthropic.com`) for agent sandboxes itself, and check sandboxes never get it, even if a manifest lists it.
 

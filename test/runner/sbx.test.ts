@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { RunnerBusyError } from "../../src/runner/runner";
 import { defaultPolicyProblem, SbxError, SbxRunner } from "../../src/runner/sbx";
 import { TEMPLATES, templateFile } from "../../src/runner/templates";
 import { tempDir } from "../helpers";
@@ -84,6 +85,13 @@ describe("SbxRunner commands", () => {
     ).rejects.toThrow("policy: invalid host");
     expect(calls().at(-1)).toEqual(["rm", "--force", "forge-run-7"]);
     expect(await runner.list()).toEqual([]);
+  });
+
+  test("Docker Hub's pull limit on create is a RunnerBusyError, not an SbxError", async () => {
+    const { bin } = fakeSbx("FAKE_SBX_PULL_LIMIT=1");
+    const p = new SbxRunner([], bin).start({ name: "forge-run-9", mount: tempDir(), egress: [], cpus: 1, memoryGb: 1, env: {} });
+    await expect(p).rejects.toBeInstanceOf(RunnerBusyError);
+    await expect(p).rejects.toThrow("pull limit");
   });
 
   test("preflight explains a missing login", async () => {
