@@ -1,55 +1,86 @@
 # Phase 3: loops and gates
 
-> Draft. Revise it at the start of Phase 3 using what Phases 1 and 2 taught.
+> Final, 2026-12-05. Revised after Phases 1 and 2, with items pulled in from `docs/backlog.md` (see "What Phases 1 and 2 changed" at the end).
 
-**Goal:** a one-sentence idea becomes an approved epic, its child tickets run on their own, and the owner is asked only for the epic and the final PR, plus anything on an always-needs-you path.
+**Goal:** a one-sentence idea becomes an approved epic, its child tickets run on their own, and the owner is asked only for the epic and the final PR, plus anything on an always-needs-you path. Ideas that aren't for now wait in a backlog, recurring problems are recorded instead of forgotten, and a project's architecture rules are checked on every run.
 
-**Done when:** a real idea ships as merged work with only two approvals from the owner: the epic and the PR.
+**Done when:**
+- a real idea ships as merged work with only two approvals from the owner: the epic and the PR;
+- the nightly sweep runs as the first job on Forge's scheduler;
+- a failure that happens twice shows up as one problem with two occurrences.
 
 ## Scope
 
-In: stages, the idea inbox, epics, the agent API and MCP gateway, review stages, the smarter scheduler, epic branches, model step-up, resumable runs, nightly sweeps.
+In: stages and models per stage, the idea inbox and intake, the backlog in Forge, epics, the agent API and MCP gateway, review stages, the work scheduler, epic branches, model step-up, resumable runs, the job scheduler and nightly sweeps, automatic problem capture, architecture rules as checks.
 
-Out: the settings window, Usage screen and phone view (Phase 4). Ideas, epics and approvals use the app's main window and admin API from Phase 2, not the CLI. File claims, epic notes and the merge-fixing agent wait until real collisions show they're needed.
+Out:
+- the settings window, Usage screen, phone view, focus queue, diff viewer and artifacts (Phase 4);
+- the Schedules screen, event triggers and owner-defined jobs (Phase 4);
+- problem escalation and the weekly digest (Phase 5);
+- file claims, epic notes and the merge-fixing agent, until real collisions show they're needed;
+- new CLI commands. Everything here gets app screens and admin API routes (AGENTS.md: the CLI only installs and runs Forge).
 
 ## Tasks
 
-- [ ] **1. Stages**
-  Define stages as data: intake, planner, plan reviewer, implementer, code reviewer. Each has a prompt file, a model from the manifest, read-only or read-write access, and its own `result.json` shape (a spec; a plan with child tickets; a review verdict; an implementation summary). Bump the result schema to version 2 and keep reading version 1.
-  *Done when:* each stage runs with `FakeAgent`, and read-only stages provably can't commit.
+- [ ] **1. Stages and models per stage**
+  Define stages as data: intake, planner, plan reviewer, implementer, code reviewer. Each has a prompt file in the control repo (`prompts/<stage>.md`), a model from the manifest's `agents` (`planner`, `implementer`, `reviewer`), read-only or read-write access, and its own `result.json` shape: a spec, a plan with child tickets, a review verdict, an implementation summary. Bump the result schema to version 2 and keep reading version 1. The control repo check validates every stage prompt, not only `implement.md`. Forge discards anything a read-only stage commits.
+  *Done when:* each stage runs with `FakeAgent`, each uses the model its manifest names, and read-only stages provably can't commit.
 
 - [ ] **2. Idea inbox and intake**
-  The main window's quick-entry box stores an idea, through the admin API. The intake agent reads the list of projects, picks one or proposes a new project, and writes a spec.
+  The main window's quick-entry box stores an idea, through the admin API. The intake stage reads the list of projects, picks one or proposes a new project, and writes a spec.
   *Done when:* an idea becomes a stored spec tied to a project, or a proposed new project waiting for the owner.
 
-- [ ] **3. Epics**
-  The planner turns a spec into an epic of child tickets, each with declared paths, an acceptance test, and dependencies. The main window shows each epic with Approve, Send back and Reject, through the admin API. Approval covers every child inside the epic's scope and budget.
-  *Done when:* an approved epic queues its children in dependency order, and a sent-back epic returns to the planner with the owner's note.
+- [ ] **3. Backlog in Forge**
+  A backlog per project, plus one for ideas without a project. Items are accepted but not scheduled: they don't run, don't use budget and don't appear in Needs you. The path is inbox → backlog → epic: any idea, proposed ticket or sent-back plan can be parked with one action instead of rejected, and promoting an item sends it to planning with its notes and links. An item holds a title, why it matters, rough size, priority, tags, links to tickets, PRs and problems, and an optional "revisit on" date that brings it back to Needs you. App screens only. Once this works, `docs/backlog.md` is imported as the forge project's backlog and the file is retired.
+  *Done when:* an idea can be parked, comes back on its revisit date, and is promoted into a planned epic with its notes carried along.
 
-- [ ] **4. Agent API and MCP gateway**
-  The agent API gets its own listener, separate from the admin API (moved from Phase 2, task 1): reachable only from sandboxes, and neither API can call the other's routes. Forge serves MCP to each sandbox over it: `report` and `propose_ticket` first. Proposals inside the epic's scope and limits become tickets; anything else lands in "needs you". The same endpoint forwards calls to external MCP servers listed in the manifest, adding their credentials on Forge's side and exposing only the tools listed for that stage. Every call is logged.
-  *Done when:* tests show proposals inside and outside scope handled correctly, depth and count limits enforced, and an unlisted MCP tool refused.
+- [ ] **4. Epics**
+  The planner turns a spec into an epic of child tickets, each with declared paths, an acceptance test, and dependencies. The main window shows each epic with Approve, Send back and Reject, through the admin API. Approval covers every child inside the epic's scope and limits (`spend_per_epic_usd`, `child_tickets_per_epic`, `ticket_depth`).
+  *Done when:* an approved epic queues its children in dependency order, a sent-back epic returns to the planner with the owner's note, and a child that would break the epic's limits waits in Needs you.
 
-- [ ] **5. Review stages**
+- [ ] **5. Agent API and MCP gateway**
+  The agent API gets its own listener, separate from the admin API: reachable only from sandboxes, and neither API can call the other's routes. Forge adds the listener to each sandbox's egress itself, as it does the model API. Forge serves MCP to each sandbox over it: `report` and `propose_ticket` first. Proposals inside the epic's scope and limits become tickets; anything else lands in Needs you. The same endpoint forwards calls to external MCP servers listed in the manifest's `mcp`, adding their credentials on Forge's side and exposing only the tools listed for that stage. Every call is logged.
+  *Done when:* tests show proposals inside and outside scope handled correctly, depth and count limits enforced, an unlisted MCP tool refused, and a real sandbox reaching the agent API but not the admin API.
+
+- [ ] **6. Review stages**
   Plan review runs before implementation; a rejected plan goes back to the planner once, then to the owner. Code review runs after checks pass; Forge posts the reviewer's comments on the PR.
   *Done when:* both approve-and-continue and reject-and-return paths are covered by tests.
 
-- [ ] **6. Scheduler**
-  Never run two writers whose declared paths overlap; respect dependencies; per-project `max_agents` and `implementers_per_repo`; round-robin between projects; work the owner just unblocked goes first.
+- [ ] **7. Work scheduler**
+  Never run two writers whose declared paths overlap; respect dependencies; per-project `max_agents` and `implementers_per_repo`; round-robin between projects; work the owner just unblocked goes first. Readers (intake, planning, review) may run alongside writers.
   *Done when:* tests cover each rule, including two overlapping tickets running one after the other.
 
-- [ ] **7. Epic branches**
-  Children branch from `agent/epic-<id>` and merge into it after their checks. A dependent ticket branches from the ticket it depends on. Every few minutes Forge dry-runs a merge of active branches (`git merge-tree`) and records a conflict the moment two collide. When all children are in, Forge opens one PR from the epic branch.
-  *Done when:* an end-to-end test merges three children into an epic branch and a planted conflict is detected before any PR.
+- [ ] **8. Epic branches**
+  Children branch from `agent/epic-<id>` and merge into it after their checks. A dependent ticket branches from the ticket it depends on. Every few minutes Forge dry-runs a merge of active branches (`git merge-tree`) and records a conflict the moment two collide; each conflict is also a problem (task 12). When all children are in, Forge opens one PR from the epic branch. Every branch stays inside `agent/*` (AGENTS.md rule 3).
+  *Done when:* an end-to-end test merges three children into an epic branch, and a planted conflict is detected and recorded before any PR.
 
-- [ ] **8. Model step-up**
+- [ ] **9. Model step-up**
   After two failed check runs, the next attempt uses the manifest's larger model. Tickets touching always-needs-you paths use it from the start.
-  *Done when:* tests show both rules and the model used is recorded per run.
+  *Done when:* tests show both rules, and the model used is recorded per run.
 
-- [ ] **9. Resumable runs**
+- [ ] **10. Resumable runs**
   After a crash or a drain, a run that had committed work resumes from its branch instead of starting over.
   *Done when:* a run killed mid-way resumes and finishes with its earlier commits intact.
 
-- [ ] **10. Nightly sweeps**
-  A scheduled pass retries runs stuck past their time limit, flags tickets waiting on the owner longer than a set number of days, and writes a short summary to the log.
-  *Done when:* each case is covered by a test with a fake clock.
+- [ ] **11. Job scheduler and nightly sweeps**
+  One scheduler for recurring work, so Forge's own schedules and the owner's later jobs share it. A job is a file in the control repo (`jobs/<name>.yaml`): a name, a project, a schedule in the owner's time zone, the stage prompt to run, its access (read-only by default), a budget per run and per month, and where its output goes (a PR through the normal checks, a problem, a backlog item, or only the job's history). Jobs run at lower priority than ticket work and wait for a free sandbox; on a subscription a job can wait for room in the 5-hour window, from the limit readings Forge already stores. If the previous run is still going, the next is skipped, not stacked. A run missed while Forge was down runs once or is skipped, set per job. The nightly sweep is built in as the first job: it retries runs stuck past their time limit, flags tickets waiting on the owner longer than a set number of days, and writes a short summary to the log.
+  *Done when:* tests with a fake clock cover firing on schedule, skip-not-stack, both missed-run settings, the monthly budget, and each sweep case.
+
+- [ ] **12. Problems, captured automatically**
+  Problems are records separate from tickets: a title, a signature, first seen, last seen, a count, linked runs and tickets, and a status (open, watching, resolved, won't fix). Failed checks, retries, send-backs with a reason, merge conflicts, limit hits and agent-reported blockers each create or update one, matched by signature (same check, same test, same error shape) so repeats add occurrences instead of duplicates. A resolved problem reopens if its signature appears again. The app lists problems, and "Note a problem" records one the owner noticed.
+  *Done when:* the same failure in two runs gives one problem with two occurrences, two different failures give two problems, and a resolved problem reopens on a repeat.
+
+- [ ] **13. Architecture rules as checks**
+  Rules a machine checks, kept in each repo under `.forge/rules/`: structural rules with ast-grep (banned calls, no `any`, size limits) and import boundaries between folders. Forge runs them as one more check in the check sandbox, with ast-grep pinned in the check template. The rules come from the repo's default branch, never the agent's branch, and `.forge/rules/` counts as an always-needs-you path, so an agent can't relax a rule to get its work through. Existing violations are recorded as a baseline and only new ones fail. A failure names the rule, the file and the line. Forge's own repo adopts it first. `src/core` imports from `runner`, `agents` and `git` today, so that boundary starts as a baseline, not a clean rule. "No comments" isn't adopted; it stays in the backlog.
+  *Done when:* a planted violation fails the check with the rule, file and line; a baseline violation doesn't; and a run that edits `.forge/rules/` waits for the owner.
+
+## What Phases 1 and 2 changed
+
+- **Docker Hub's pull limit.** sbx fetches each sandbox's kit manifest from Docker Hub on every create, against the account's 200 pulls an hour. Runs wait at the limit instead of failing, and validator runs a local Docker Hub cache. Epics start many sandboxes, so keep both in mind when raising `sandboxes`.
+- **Sandbox templates.** Forge's own images pin Claude Code and remove sudo. A stage that needs a new tool in the sandbox changes `templates/`, which changes the template's hash, and the next release carries it.
+- **The GitHub App** came early (Phase 2 task 9). Pushes and PRs are the App's, so the owner can approve them and the ruleset gives Forge no bypass.
+- **Acceptance commands** run from the run folder, so paths need the repo folder in front (`forge/README.md`). The planner writes child tickets' acceptance commands, so its prompt must say so.
+- **The agent sees the acceptance command,** test included, in its prompt. Hidden tests would need their own mechanism; none is planned.
+- **The repo check** misread `pull_request` branch filters (fixed in PR #13). Epic branches may bring new workflow triggers into play; extend the check's tests when they do.
+- **Costs per ticket** haven't been measured across enough runs to set limits. The starting limits are in `docs/plan.md`; Phase 5 tunes them.
+- **The guard hook** inside the sandbox matches text, so it's a second line of defence. Anything a stage must not do needs a check outside the sandbox.

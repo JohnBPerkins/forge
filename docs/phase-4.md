@@ -1,48 +1,78 @@
 # Phase 4: the rest of the app, and the server
 
-> Draft. Revise it at the start of Phase 4. The HTTP server, the app's scaffold and its main window are built in Phase 2.
+> Final, 2026-12-05. Revised after Phases 1 and 2, with items pulled in from `docs/backlog.md`. The HTTP server, the app's scaffold and its main window were built in Phase 2; the GitHub App's installation tokens came early, in Phase 2 task 9.
 
-**Goal:** the owner runs everything from the app on the Mac or the phone, the server uses the GitHub App instead of a personal token, and updates install themselves safely.
+**Goal:** the owner runs everything from the app on the Mac or the phone, decisions arrive one at a time with what's needed to make them, review happens inside Forge, the server is hardened and updates itself safely, and the main project starts running on Forge.
 
-**Done when:** The main project runs on Forge alongside the old pipeline, reviewed and approved from the app.
+**Done when:**
+- the main project runs on Forge alongside the old pipeline, reviewed and approved from the app;
+- a PR is reviewed and approved inside Forge, and GitHub counts the approval;
+- the owner works through Needs you in focus mode, each decision with a brief.
 
 ## Scope
 
-In: the rest of the embedded web app (settings, usage, phone view), push notifications, the GitHub App broker and repo creation, server hardening, the staging instance and update flow, app tests.
+In: the settings window, the Usage screen, the phone view and notifications, the focus queue and briefs, the diff viewer and PR review, typed artifacts (quiz and report), the Schedules screen and owner-defined jobs, the rest of the GitHub App, server hardening, staging and updates, model-key handling, app tests and UI property testing for Forge's own app, the main project's setup.
 
-Out: turning off the old pipeline (Phase 5).
+Out:
+- turning off the old pipeline (Phase 5);
+- comprehension quizzes, problem escalation and the weekly digest (Phase 5);
+- the code viewer, walkthrough, comparison and free-form artifacts, UI property testing for projects (backlog);
+- new CLI commands, except removing `usage`.
 
 ## Tasks
 
 - [ ] **1. Settings window**
-  General (sandbox count, stop all agents), Keys (write-only: show the last four characters and replace in place), Access. Keys are stored in a file readable only by Forge's user, or the Keychain on a Mac. Access asks the owner to sign in again before raising a limit or loosening a permission (moved from Phase 2, task 1).
-  *Done when:* a key can be replaced but never read back through the API.
+  General (sandbox count, stop all agents), Keys (write-only: show the last four characters and replace in place), Access. Keys are stored in a file readable only by Forge's user, or the Keychain on a Mac. Access asks the owner to sign in again before raising a limit or loosening a permission.
+  *Done when:* a key can be replaced but never read back through the API, and raising a limit asks for sign-in.
 
 - [ ] **2. Usage screen**
-  Totals for today, the week and the month; charts over time; breakdowns by project, stage and model; the most expensive tickets; limit gauges with reset countdowns from the `limits` table; API-equivalent cost beside the plan price the owner enters, with a break-even line. Update the pricing table with its date.
+  Totals for today, the week and the month, for each project and for the machine; charts over time; breakdowns by project, stage and model; the most expensive tickets; limit gauges with reset countdowns from the `limits` table; API-equivalent cost beside the plan price the owner enters, with a break-even line. Update the pricing table with its date.
   *Done when:* numbers on screen match the `spend` and `limits` tables for the same period, and Phase 1's stopgap `forge usage` command is removed.
 
 - [ ] **3. Phone view and notifications**
-  A responsive layout installable as a home-screen app over the tailnet's HTTPS. Web Push notifications when something lands in Needs you.
-  *Done when:* an approval from the phone reaches the server, and a notification arrives within a minute of a new decision.
+  A responsive layout installable as a home-screen app over the tailnet's HTTPS. Web Push notifications, quiet by default: only a decision that blocks work notifies at once, everything else waits for the next daily brief (task 5), and quiet hours are respected.
+  *Done when:* an approval from the phone reaches the server, a blocking decision notifies within a minute, and a non-blocking one doesn't notify.
 
-- [ ] **4. GitHub App broker**
-  Create the Forge GitHub App. Its private key lives only on the server. Each push and PR uses an installation token scoped to that project's repos, minted when needed. Forge can create a new repo from a template with branch protection on, for projects that come from ideas.
-  *Done when:* the personal token is removed from the server and everything still works, including creating a test repo.
-  *Moved:* installation tokens per repo came early, in Phase 2 task 9 (`token_source: github-app`). Left here: creating repos from a template, and making the App the only option on the server.
+- [ ] **4. Focus queue**
+  A focus mode that shows one decision at a time with Approve, Send back, Defer and Next; it's the default way through Needs you, and the list stays. Decisions are ordered by what they unblock (agents idle, tickets queued behind them), then risk (always-needs-you paths first), then age, and each shows the reason for its place. Decisions are grouped by project and kind, so one project's PRs come together, then its proposed tickets. Each gets an estimated review time from its diff size and past review times, and the queue shows the total. Defer takes a reason and a date; a deferred item returns on its date and can be deferred at most twice before it must be decided or dropped.
+  *Done when:* tests show the ordering with its reasons, the grouping, a deferred item returning on its date, and the third defer refused.
 
-- [ ] **5. Server hardening**
-  Run as a dedicated user with systemd's sandboxing options, back up `state.db` daily (keep the last 14), and give each sandbox CPU and memory caps that leave room for the other services on validator.
-  *Done when:* backups appear daily and restore cleanly in a test.
+- [ ] **5. Briefs, back-pressure and daily summaries**
+  Each decision comes with a brief written by a read-only stage: what changed and why, what could break, what to check, and the agent's recommendation, citing files and lines; it never replaces the diff. The owner sets a daily review budget in minutes; when waiting work exceeds a set number of days of that budget, Forge stops starting new epics (running work continues) and says why. A morning brief (what happened overnight, what needs you, what's stuck) and an evening summary (what shipped, what's still open) are pushed to the phone.
+  *Done when:* every PR decision has a brief, back-pressure stops a new epic and says why while a running one continues, and both daily summaries arrive on schedule (on the Phase 3 job scheduler).
 
-- [ ] **6. Staging and updates**
-  A staging instance on validator with its own port, data folder and test project. `forge update`, first built in Phase 2 task 14, now installs only releases tagged `stable`: it drains running work (up to 30 minutes), backs up `state.db`, installs beside the old binary, health-checks (app up, a sandbox starts, GitHub and the model reachable), and rolls back on its own if the check fails. Releases that change policy, credential or sandbox code are never promoted automatically.
+- [ ] **6. Diff viewer and PR review**
+  Review inside Forge, beside the brief, checks and run log. The diff viewer has unified and side-by-side views, syntax highlighting and word-level changes; files ordered by importance (always-needs-you paths and files the brief marks risky first; lockfiles, generated files and snapshots collapsed); one view across every repo a ticket or epic touched; per-file "viewed" marks that persist; and "changes since my last review", so after a send-back the owner sees only the new commits. On the phone, one file at a time. The owner comments on a line or range; on Send back the comments become the note the next agent reads. Approve, Send back and Reject sit on the same screen, keyboard-first on the Mac. Forge posts the comments and the review to the PR, and submits the approval as the owner through a user authorization on the GitHub App, so the ruleset counts it. Choose between Shiki plus an existing diff renderer and a small one of Forge's own, and record why.
+  *Done when:* a PR is approved in Forge and GitHub shows the owner's approval satisfying the ruleset, and line comments on a send-back reach the next run's prompt.
+
+- [ ] **7. Typed artifacts: quiz and report**
+  Agents publish artifacts through a `publish_artifact` tool on Forge's MCP endpoint (Phase 3 task 5): content and a type, stored with a version and linked to the run, ticket and project. Republishing adds a version; old ones stay viewable. Only typed artifacts in this phase: the agent produces data and Forge's own templates draw it. A quiz has questions, options and explanations; Forge shuffles them, hides the key, grades and stores results. A report has sections of text, tables and charts. Artifacts open in the app on the Mac and phone, and can be linked from a brief, a PR, a decision, a problem or a backlog item. Contents are scanned for secrets before they're stored.
+  *Done when:* a fake agent publishes a quiz and a report, the quiz grades an answer and never sends the key before it, and a planted secret in an artifact is refused.
+
+- [ ] **8. Schedules screen and owner-defined jobs**
+  The Schedules screen shows each job's next run, last result, cost this month and history, with Pause and Run now. Event triggers join schedules: a merge to the default branch, CI failing on it, a problem recurring, found by polling (no public webhook endpoint). Forge offers starter jobs: weekly dependency updates, a flaky-test hunt, a doc refresh after large merges, a weekly security and secret audit, a monthly cost report, and a weekly backlog grooming pass that suggests duplicates, stale items and rough costs as one batch for the focus queue. Agents can suggest a job; a new job always waits for approval.
+  *Done when:* a job can be paused and run now from the app, an event trigger fires from a polled merge, and an agent-suggested job waits for approval.
+
+- [ ] **9. GitHub App, the rest**
+  Forge creates a new repo from a template with branch protection on, for projects that come from ideas. The App becomes the only token source on the server. The control repo pull uses a read-only token: `control-token`, or an installation token minted with Contents: read only, never the App's write token.
+  *Done when:* the personal token is removed from the server and everything still works, a test repo is created with its ruleset, and the control pull's token is shown to be read-only.
+
+- [ ] **10. Server hardening**
+  Run as a dedicated user with systemd's sandboxing options, back up `state.db` daily (keep the last 14), and give each sandbox CPU and memory caps that leave room for the other services on validator. A health check notices the Docker Hub cache being down and says so, since sandboxes can't start without it.
+  *Done when:* backups appear daily and restore cleanly in a test, and a stopped cache shows as a problem in the app.
+
+- [ ] **11. Staging and updates**
+  A staging instance on validator with its own port, data folder and test project. `forge update` installs only releases tagged `stable`: it drains running work (up to 30 minutes), backs up `state.db`, installs beside the old binary, health-checks (app up, a sandbox starts, GitHub and the model reachable), and rolls back on its own if the check fails. Releases that change policy, credential or sandbox code are never promoted automatically.
   *Done when:* an upgrade succeeds, and a release with a forced health-check failure rolls itself back.
 
-- [ ] **7. App tests**
-  Browser tests in CI for approve, send back, stop a run and replace a key, plus a macOS local-mode integration run nightly.
-  *Done when:* both run in CI and a broken button fails the build.
-
-- [ ] **8. Model-key handling** (moved from Phase 2, task 5)
-  Needed before the main project runs on an API key. First check whether Docker Sandboxes' own secret handling (`sbx secret set anthropic`) keeps the key out of the sandbox while Claude Code streams normally. If it does, use it. If not, build a relay on the host: the sandbox gets `ANTHROPIC_BASE_URL` pointing at it, and the relay adds the key, passes streaming responses through untouched, counts tokens, and refuses requests once the run's spend cap is reached. Projects on the owner's subscription keep the Phase 1 arrangement, where the agent can read the subscription token (accepted 2026-12-03). Record the decision in `docs/sbx-notes.md`.
+- [ ] **12. Model-key handling** (moved from Phase 2, task 5)
+  Needed before the main project runs on an API key. First check whether Docker Sandboxes' own secret handling (`sbx secret set anthropic`) keeps the key out of the sandbox while Claude Code streams normally. If it does, use it. If not, build a relay on the host: the sandbox gets `ANTHROPIC_BASE_URL` pointing at it, and the relay adds the key, passes streaming responses through untouched, counts tokens, and refuses requests once the run's spend cap is reached. Projects on the owner's subscription keep the current arrangement, where the agent can read the subscription login (accepted 2026-12-03). Record the decision in `docs/sbx-notes.md`.
   *Done when:* a security test proves an API key isn't in the sandbox's environment or files, Claude Code streams normally, and a run is cut off at its spend cap.
+
+- [ ] **13. App tests and UI property testing**
+  Browser tests in CI for approve, send back, stop a run and replace a key, plus a macOS local-mode integration run nightly. Model-based property tests (fast-check's model-based commands through Playwright are the candidate) generate random sequences of real actions on Forge's app and check after every step: no uncaught or console errors, the UI matches the server, every control works by keyboard, an accessibility check passes, no text clipped at phone, laptop and wide sizes, and irreversible actions ask first. A failure shrinks to the shortest repro. A short run on every PR that touches the app, a long one nightly as a job. The real-sandbox CI job also runs `test/integration`, so the egress tests stop being validator-only.
+  *Done when:* all of these run in CI, a broken button fails the build, and a planted bug is found and shrunk to a short repro.
+
+- [ ] **14. The main project's setup**
+  Write the main project's manifest in the control repo with its always-needs-you list, starting limits, models per stage and MCP servers, on an API key through task 12. Fix every gap Forge's repo check reports for its repos. Start the parallel run: new work for the main project goes to Forge while the old pipeline finishes what it already has.
+  *Done when:* the manifest validates, the repo check passes on every repo of the main project, and its first ticket ships as a PR reviewed in Forge.

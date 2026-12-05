@@ -1,47 +1,47 @@
 # Phase 5: cutover
 
-> Draft. Revise it at the start of Phase 5.
+> Final, 2026-12-05. Revised after Phases 1 and 2, with items pulled in from `docs/backlog.md`. The main project's setup and the start of the parallel run moved to Phase 4, task 14.
 
-**Goal:** The main project moves fully onto Forge, the old pipeline is turned off, and Forge's limits and prompts are tuned from real data.
+**Goal:** the main project moves fully onto Forge, the old pipeline is turned off, Forge's limits and prompts are tuned from real data, and the owner's understanding of the code keeps up with what agents change.
 
-**Done when:** The old pipeline has been off for two weeks with no missed or stuck work for the main project.
+**Done when:** the old pipeline has been off for two weeks with no missed or stuck work for the main project.
 
 ## Scope
 
-In: the main project's setup, the parallel run, tuning limits and models, the weekly learning pass, review-load tracking, auto-merge paths if chosen, turning off the old pipeline.
+In: finishing the parallel run, tuning limits and models, the benchmark baseline and the weekly learning pass, review-load tracking, problem escalation and the weekly digest, comprehension quizzes, turning off the old pipeline, reviewing deferred features.
 
-Out, unless the data asks for them: file claims, epic notes, the merge-fixing agent, other agent tools.
+Out, unless the data asks for them: auto-merge, file claims, epic notes, the merge-fixing agent, other agent tools (all in the backlog).
 
 ## Tasks
 
-- [ ] **1. The main project's setup**
-  Write the main project's manifest in the control repo with its final always-needs-you list, limits, models per stage and MCP servers. Use an API key, not a subscription. Fix every gap Forge's GitHub repo check (Phase 2) reports for the main project's repos.
-  *Done when:* the manifest validates and the GitHub check passes on every repo of the main project.
+- [ ] **1. Parallel run**
+  New work for the main project goes to Forge (from Phase 4, task 14) while the old pipeline finishes what it already has. Keep a short log of anything Forge handles worse than the old pipeline did; each entry is also a problem.
+  *Done when:* the old pipeline has no work left and the log has no open items.
 
-- [ ] **2. Parallel run**
-  New work for the main project goes to Forge while the old pipeline finishes what it already has. Keep a short log of anything Forge handles worse than the old pipeline did.
-  *Done when:* The old pipeline has no work left and the log has no open items.
-
-- [ ] **3. Tune from real data**
-  Use the usage tables to set each project's spend caps, models per stage and sandbox count. Record the reasoning next to the numbers in the manifests.
+- [ ] **2. Tune from real data**
+  Use the usage tables to set each project's spend caps, models per stage and sandbox count, starting from the limits in `docs/plan.md`. Record the reasoning next to the numbers in the manifests.
   *Done when:* no run has hit a cap for a reason other than real runaway work for two weeks.
 
-- [ ] **4. Weekly learning pass**
-  A weekly job collects review comments, send-backs and failed checks, and proposes changes to prompts and skills as a reviewed change to the control repo. The benchmark must pass before the change is accepted.
-  *Done when:* one proposed change has gone through the benchmark and been accepted or rejected.
+- [ ] **3. Benchmark baseline and weekly learning pass**
+  Store the benchmark's baseline (Phase 2 task 11, deferred) if it isn't already, from the prompts in use, and grow the cases toward about 10 from the main project's real tickets. A weekly job collects review comments, send-backs, failed checks and recurring problems, and proposes changes to prompts and skills as a reviewed change to the control repo. The benchmark runs on the change, and a regression blocks it.
+  *Done when:* a baseline is stored, and one proposed change has gone through the benchmark and been accepted or rejected.
 
-- [ ] **5. Review load**
-  Show time to review and the size of Needs you over time in the Usage screen. If they keep growing, the next step is auto-merge paths, not more sandboxes.
+- [ ] **4. Review load**
+  Show time to review and the size of Needs you over time in the Usage screen. If they keep growing, the next step is auto-merge paths (backlog), not more sandboxes.
   *Done when:* both appear in the app with at least two weeks of data.
 
-- [ ] **6. Auto-merge paths (only if chosen)**
-  For paths the owner approves (for example docs or tests in low-risk repos), merge on their own once every check passes. Never for always-needs-you paths.
-  *Done when:* an eligible PR merges by itself and an ineligible one waits.
+- [ ] **5. Problem escalation and weekly digest**
+  A problem seen three times in a week, or open longer than two weeks, becomes a decision in the focus queue: fix it (one action creates a ticket with the evidence attached), keep watching, or close it as won't fix with a reason. A weekly digest lists new, recurring and resolved problems and the oldest open ones. Recurring problems feed the learning pass (task 3).
+  *Done when:* a problem reaching three occurrences appears in the focus queue, "fix it" creates a ticket with its evidence, and the digest arrives weekly.
+
+- [ ] **6. Comprehension quizzes**
+  Built on Phase 4's typed quiz artifacts, from the owner's `code-quiz` skill (add the saved `SKILL.md` and its shuffle script to `skills/code-quiz/` first). A read-only stage writes about five questions for each PR from the diff and the code around it: why the change was made, what breaks if a value is missing, what else is affected, where a follow-up would go. Every question rests on code the stage actually opened, and option order is shuffled by script. Per project in the manifest: required before approving PRs on always-needs-you paths, optional elsewhere, off for small diffs; passing is 80%, and a miss points to the files to reread and offers a retake with new questions. A short weekly quiz per active project covers the areas agents changed most since the owner last showed understanding there. Each project's main areas show when the owner last passed a question on them and how much has changed since; stale areas on always-needs-you paths add a quiz to the focus queue. Results are private to the owner and kept with dates.
+  *Done when:* a quiz is required before approving an always-needs-you PR, a miss blocks approval and offers a retake, and the knowledge map marks an area stale after enough unreviewed change.
 
 - [ ] **7. Turn off the old pipeline**
-  Stop the old pipeline's workflows and leave the old pipeline installed but idle for two weeks, then remove it.
+  Stop the old pipeline's workflows and leave it installed but idle for two weeks, then remove it.
   *Done when:* two weeks pass with nothing missed, and the old pipeline is removed.
 
 - [ ] **8. Review the deferred features**
-  Look at the conflict and collision records from the epic branches. Build file claims, epic notes or the merge-fixing agent only if they show real need. Same for other agent tools.
+  Look at the conflict and collision records from the epic branches and the review-load data. Build auto-merge, file claims, epic notes or the merge-fixing agent only if they show real need. Same for other agent tools. Move each item from the backlog into a phase, or drop it with a reason.
   *Done when:* each deferred feature is either scheduled with a reason or explicitly dropped.
