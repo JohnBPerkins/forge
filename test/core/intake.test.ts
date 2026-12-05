@@ -7,6 +7,7 @@ import { ticketEvents } from "../../src/core/events";
 import { buildIntakePrompt, runIntake } from "../../src/core/intake";
 import { Loop } from "../../src/core/loop";
 import { getRun } from "../../src/core/runs";
+import { INTAKE_PROMPT } from "../../src/core/templates";
 import { addIdea, getTicket, ideaTitle, NO_PROJECT, specOf, transition } from "../../src/core/tickets";
 import { FakeGitHubClient } from "../../src/git/github";
 import { FakeRunner } from "../../src/runner/fake";
@@ -85,6 +86,12 @@ describe("intake", () => {
     expect(prompt).toContain("## Note from the owner");
     expect(prompt).toContain("Use the blog, not the docs.");
     expect(prompt).toContain("Forge runs no projects yet");
+  });
+
+  test("intake's prompt says it has no code, rather than asking it to read some", () => {
+    expect(INTAKE_PROMPT).toContain("There is no code here");
+    expect(INTAKE_PROMPT).not.toContain("checked out");
+    expect(INTAKE_PROMPT).not.toContain("the code it touches");
   });
 });
 
