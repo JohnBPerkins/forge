@@ -80,7 +80,7 @@ Out:
   *Done when:* tests show each cap pausing work, and Stop all agents leaving no sandbox running.
   *Changed:* caps count Forge's API-equivalent spend in UTC days and months: `limits.spend_per_day_usd` and `limits.spend_per_month_usd` in manifests, `spend_per_month_usd` in config.yaml, all optional. They're checked when a ticket is claimed and on every model call during a run, against live spend, so a project's concurrent runs can't jointly overshoot. A run stopped at a cap comes back to Needs you. Stop all agents also sends running tickets back to Needs you, and Resume undoes the pause. Stop all sits at the bottom of the sidebar, which stays in view.
 
-- [ ] **9. GitHub repo check**
+- [x] **9. GitHub repo check**
   When a project is added and before each run, Forge checks each of its repos:
   - a ruleset on the default branch requiring reviews and checks, with no bypass for Forge's token;
   - CODEOWNERS covering the manifest's `always_needs_you` paths;
@@ -89,7 +89,7 @@ Out:
 
   The project's page in the app shows what's missing and how to fix it. Forge refuses to run a project whose check fails, unless the manifest says `github_check: warn`.
   *Done when:* it passes on the `forge` repo after fixes, and fails on a repo with no ruleset.
-  *Status:* `forge` is now public, so it can have rulesets. A ruleset that requires an approval Forge's token can't bypass can't work with a personal token: Forge's PRs would come from the owner, who can't approve their own. So Forge can now sign in as a GitHub App (`token_source: github-app`), with an installation token per repo. This is the token part of Phase 4's task 4, moved here. `.github/CODEOWNERS` covers everything. Ticks once validator uses the App and the check passes on `forge`.
+  *Changed:* the check can't pass with a personal token: Forge's PRs would come from the owner, who can't approve their own, so a ruleset requiring an approval Forge can't bypass would block them all. Forge now signs in as a GitHub App (`token_source: github-app`), with an installation token per repo. This is the token part of Phase 4's task 4, moved here. `forge` went public (with its history cleaned) to get rulesets. The check also fails when a ruleset can't be read, or when its status check rule names no checks. On validator, the check passes on `forge`, and the App's PR (#5) merged with the owner's approval and no bypass. Failing on a repo with no ruleset is covered by the tests, and it happened on `forge` while it was private.
 
 - [x] **10. Path policy**
   Add `never_touch` paths to manifests. Commits touching them fail the checks. Commits touching `always_needs_you` paths still open a PR, marked as needing review and never eligible for auto-merge.
@@ -100,10 +100,10 @@ Out:
   A `bench/` folder in the control repo: one file per case with the repo, starting commit, ticket text and acceptance command. Start with 3 to 5 real tickets, the first being Phase 1's merge-commit fix (PR #17), and grow to about 10. A developer script in the forge repo, `bun run bench -- [--model m] [--prompts ref]`, not a `forge` command, runs every case in sandboxes and reports pass rate, cost and time against the stored baseline.
   *Done when:* a baseline is stored, and a deliberately worse prompt shows up as a regression.
 
-- [ ] **12. Security tests on real sandboxes in CI**
+- [x] **12. Security tests on real sandboxes in CI**
   Run `test/security/` against real Docker Sandboxes on every PR. GitHub-hosted runners may not offer KVM; if not, use a self-hosted runner in a separate VM on validator, never the Forge host itself.
   *Done when:* every security test runs on every PR, and a PR that breaks one can't merge.
-  *Status:* CI's `security-sandboxes` job runs all of `test/security/` on real Docker Sandboxes on GitHub-hosted runners, which have KVM, on every PR. It signs in with `SBX_DOCKER_TOKEN`, a Public Repo Read-only token that agent PRs could read; the forge manifest lists it in `agent_readable_ci_secrets`. Not ticked: blocking the merge needs a required status check, which a private repo on GitHub Free can't have, as in task 9.
+  *Changed:* GitHub-hosted runners have KVM, so there's no self-hosted runner. The `security-sandboxes` job signs in to Docker with `SBX_DOCKER_TOKEN`, a Public Repo Read-only token that agent PRs could read; the forge manifest lists it in `agent_readable_ci_secrets`. The ruleset on `forge` requires `test` and `security-sandboxes`, so a PR that breaks a security test can't merge, except by the owner's admin bypass, which Forge's App doesn't have.
 
 - [ ] **13. Release build**
   Pushing a version tag builds the Linux and macOS binaries and the sandbox templates, with checksums, as a draft release.
