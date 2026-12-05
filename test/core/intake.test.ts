@@ -37,10 +37,10 @@ describe("ideas", () => {
 });
 
 describe("intake", () => {
-  test("an idea becomes a spec tied to an existing project, waiting for the owner", async () => {
+  test("an idea becomes a spec tied to an existing project, and an epic queued for planning", async () => {
     const r = await intake({ result: intakeResult(spec()) });
-    expect(r.outcome).toMatchObject({ state: "needs_you", reason: "spec ready for toy" });
-    expect(r.idea).toMatchObject({ project: "toy", title: "RSS feed for posts", body: IDEA, state: "needs_you" });
+    expect(r.outcome).toMatchObject({ state: "queued", reason: "spec ready for toy; planning next" });
+    expect(r.idea).toMatchObject({ type: "epic", project: "toy", title: "RSS feed for posts", body: IDEA, state: "queued" });
     expect(specOf(r.idea)).toEqual(spec());
     expect(getRun(r.db, r.outcome.runId)).toMatchObject({ stage: "intake", state: "succeeded" });
     const history = ticketEvents(r.db, r.idea.id).flatMap((e) => describeEvent(e));
@@ -52,7 +52,7 @@ describe("intake", () => {
   test("or a proposed new project, waiting for the owner", async () => {
     const r = await intake({ result: intakeResult(spec({ project: null, new_project: { name: "blog", why: "No project hosts posts." } })) });
     expect(r.outcome).toMatchObject({ state: "needs_you", reason: 'proposes a new project "blog": No project hosts posts.' });
-    expect(r.idea.project).toBe(NO_PROJECT);
+    expect(r.idea).toMatchObject({ type: "idea", project: NO_PROJECT, state: "needs_you" });
     expect(specOf(r.idea)?.new_project).toEqual({ name: "blog", why: "No project hosts posts." });
   });
 
@@ -68,7 +68,7 @@ describe("intake", () => {
       script: "test ! -e site && ls -A | grep -qx .forge && grep -q '^- `toy`: you/site$' .forge/prompt.md && grep -q 'Posts only, newest first.' .forge/prompt.md",
       result: intakeResult(spec()),
     });
-    expect(r.outcome).toMatchObject({ state: "needs_you", reason: "spec ready for toy" });
+    expect(r.outcome).toMatchObject({ state: "queued", reason: "spec ready for toy; planning next" });
     expect(r.agent.runs[0]?.model).toBe("opus");
     expect(r.runner.started[0]).toMatchObject({ egress: ["api.anthropic.com"], kind: "plain" });
     expect(existsSync(join(r.config.runs_dir, String(r.outcome.runId)))).toBe(false);
@@ -95,7 +95,7 @@ test("the loop sends a claimed idea to intake, not the implement flow", async ()
   const agent = new FakeAgent({ result: intakeResult(spec()) });
   const loop = new Loop({ db: s.db, home: s.home, config: s.config, runner: new FakeRunner([s.home]), agent, github: new FakeGitHubClient(), maxAgents: () => 1 });
   const o = await loop.runOnce();
-  expect(o).toMatchObject({ state: "needs_you", reason: "spec ready for toy" });
+  expect(o).toMatchObject({ state: "queued", reason: "spec ready for toy; planning next" });
   expect(getRun(s.db, o!.runId)?.stage).toBe("intake");
-  expect(getTicket(s.db, idea.id)?.state).toBe("needs_you");
+  expect(getTicket(s.db, idea.id)).toMatchObject({ type: "epic", state: "queued" });
 });

@@ -81,7 +81,9 @@ export async function runIntake(deps: FlowDeps, ticketId: number): Promise<FlowO
     }
     setSpec(db, ticketId, spec);
     if (spec.new_project !== null) return end("needs_you", "succeeded", `proposes a new project "${spec.new_project.name}": ${spec.new_project.why}`);
-    return end("needs_you", "succeeded", `spec ready for ${spec.project}`);
+    // A spec for a project Forge runs goes straight on to planning, as an epic (task 4).
+    db.run("UPDATE tickets SET type = 'epic' WHERE id = ?", [ticketId]);
+    return end("queued", "succeeded", `spec ready for ${spec.project}; planning next`);
   } catch (e) {
     if (aborted(deps)) return stopped();
     return end("failed", "failed", `Forge error: ${(e as Error).message}`);

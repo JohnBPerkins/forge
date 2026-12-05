@@ -10,6 +10,7 @@ import type { Config } from "./config";
 import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { OWNER_STOP, runTicket, type FlowDeps, type FlowOutcome } from "./flow";
+import { epicHold, runPlan } from "./epics";
 import { runIntake } from "./intake";
 import { loadManifest } from "./manifest";
 import { endRun, type Run } from "./runs";
@@ -30,6 +31,7 @@ export function claimNext(
   config: Config,
   maxAgents: (project: string) => number,
   caps: (project: string) => Headroom[] = () => [],
+  perEpic: (project: string) => number | null = () => null,
 ): Ticket | null {
   return db.transaction(() => {
     if (pauseOf(db, MACHINE) !== null) return null;
@@ -39,6 +41,12 @@ export function claimNext(
     if (total >= config.sandboxes) return null;
     const queued = db.query<Ticket, []>(`SELECT * FROM tickets WHERE state = 'queued' ORDER BY ${QUEUE_ORDER}`).all();
     for (const t of queued) {
+      // An epic's child waits for its dependencies, and for the owner once the epic's money is spent.
+      const hold = epicHold(db, t, perEpic(t.project));
+      if (hold !== null) {
+        if ("needsYou" in hold) transition(db, t.id, "needs_you", hold.needsYou);
+        continue;
+      }
       if ((perProject.get(t.project) ?? 0) >= maxAgents(t.project)) continue;
       if (pauseOf(db, projectScope(t.project)) !== null) continue;
       if (pauseAtCap(db, caps(t.project)) !== null) {
@@ -55,7 +63,7 @@ export function claimNext(
 
 /** What a claimed ticket runs: intake for an idea, the implement flow for a ticket. */
 function work(t: Ticket): (deps: FlowDeps, id: number) => Promise<FlowOutcome> {
-  return t.type === "idea" ? runIntake : runTicket;
+  return t.type === "idea" ? runIntake : t.type === "epic" ? runPlan : runTicket;
 }
 
 /** The spend caps for a project's next run, from its manifest and config. None if the manifest won't load. */
@@ -70,6 +78,17 @@ export function manifestCaps(db: Db, home: string, config: Config): (project: st
 }
 
 /** A project's `max_agents`. A project whose manifest won't load gets 1, so its ticket fails visibly. */
+/** A project's `spend_per_epic_usd`, or null if its manifest won't load. */
+export function manifestPerEpic(home: string): (project: string) => number | null {
+  return (project) => {
+    try {
+      return loadManifest(home, project).limits.spend_per_epic_usd;
+    } catch {
+      return null;
+    }
+  };
+}
+
 export function manifestMaxAgents(home: string): (project: string) => number {
   return (project) => {
     try {
@@ -196,7 +215,8 @@ export class Loop {
   }
 
   private claim(): Ticket | null {
-    return this.stopping ? null : claimNext(this.deps.db, this.deps.config, this.deps.maxAgents, manifestCaps(this.deps.db, this.deps.home, this.deps.config));
+    const { db, home, config } = this.deps;
+    return this.stopping ? null : claimNext(db, config, this.deps.maxAgents, manifestCaps(db, home, config), manifestPerEpic(home));
   }
 
   private launch(t: Ticket): void {
