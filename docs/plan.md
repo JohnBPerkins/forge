@@ -18,7 +18,7 @@ What it must do:
 
 There is no outside ticket tracker. Tickets live only in Forge's own database; people add and review work in the web app and the phone view.
 
-**The app is the interface; the CLI only installs and runs Forge.** The CLI has `init`, `install` and `uninstall`, `up` and `update`. New features get app screens and the admin API behind them, never new CLI commands. Phase 1's `ticket`, `run-once`, `log`, `usage` and `status` are stopgaps, because there's no app yet. They're removed once the app covers them: Phase 2 for all but `usage`, Phase 4 for `usage`.
+**The app is the interface; the CLI only installs and runs Forge.** The CLI has `init`, `install` and `uninstall`, `up`, `update` and `version`. New features get app screens and the admin API behind them, never new CLI commands. Phase 1's stopgaps `ticket`, `run-once`, `log` and `status` were removed in Phase 2; `usage` goes in Phase 4, when the Usage screen replaces it.
 
 ## Architecture
 
@@ -30,7 +30,7 @@ orchestrator (one binary)
           │                         │
    starts sandboxes          pushes branches, opens PRs
           │                         │
-sandbox per run ──► egress proxy ──► GitHub, model APIs, npm (allowlist only)
+sandbox per run ──► sbx network policy ──► model API, the project's own hosts (allowlist only)
           ▲
    control repo/folder (manifests, prompts) is read by the orchestrator only
 ```
@@ -50,64 +50,74 @@ Swappable parts, each behind an interface with a fake for tests:
 | Part | Options |
 | --- | --- |
 | Manifests | GitHub control repo (server), or a local folder |
-| Sandbox | Docker Sandboxes (`sbx`, a microVM per run); plain Docker only as a fallback |
-| Credentials | GitHub App broker (server, later), or a token file / Keychain PAT |
+| Sandbox | Docker Sandboxes (`sbx`, a microVM per run), started from Forge's own templates |
+| Credentials | GitHub App (an installation token per repo), or a personal token file; a Keychain PAT on a Mac, later |
 | Agent tool | Claude Code; Codex or Cursor only if ever needed |
 
-Per-machine config is two values plus sizing:
+Per-machine config, as `forge init` writes it (unknown fields are errors):
 
 ```yaml
 # ~/.forge/config.yaml
 control: local            # or: github:<owner>/forge-control
-token_source: file        # or: github-app, keychain-pat
-sandboxes: 6
+token_source: github-app  # or: file (secrets/github-token); keychain-pat on a Mac, later
+github_app_id: 123456     # its key in secrets/github-app.pem
+sandboxes: 3
+runs_dir: ~/.forge-runs   # run folders, outside ~/.forge
+admin_port: 7420          # the app and admin API, on 127.0.0.1; published with tailscale serve
+owners: [you@example.com] # Tailscale logins allowed to use the app
+spend_per_month_usd: 200  # optional: pause all work at this month's spend
 ```
 
 ## Projects and manifests
 
-Each project is one manifest. Unknown fields are errors. Full shape (Phase 1 uses a subset):
+Each project is one manifest. Unknown fields are errors. The full shape; fields marked `# Phase N` aren't built yet:
 
 ```yaml
 project: app
 repos:
   - name: acme/app-api
+    url: https://github.com/acme/app-api.git
     check: pnpm test
   - name: acme/app-web
+    url: https://github.com/acme/app-web.git
     check: pnpm test:e2e
 agents:
-  planner: claude-code/opus
-  implementer: claude-code/sonnet   # steps up to opus after 2 failed check runs
-  reviewer: claude-code/opus
+  planner: claude-code/opus         # Phase 3
+  implementer: claude-code/sonnet   # steps up to opus after 2 failed check runs (Phase 3)
+  reviewer: claude-code/opus        # Phase 3
 limits:
   spend_per_run_usd: 4
-  spend_per_epic_usd: 40
   minutes_per_run: 45
-  child_tickets_per_epic: 5
-  ticket_depth: 2
+  spend_per_day_usd: 20             # optional: pause the project at today's spend
+  spend_per_month_usd: 100          # optional
+  spend_per_epic_usd: 40            # Phase 3
+  child_tickets_per_epic: 5         # Phase 3
+  ticket_depth: 2                   # Phase 3
 concurrency:
   max_agents: 3
-  implementers_per_repo: 1
-always_needs_you:
+  implementers_per_repo: 1          # Phase 3
+always_needs_you:                   # PRs touching these wait for the owner
   - "**/billing/**"
   - "**/auth/**"
+never_touch: [secrets/, "**/*.pem"] # commits touching these fail the checks
 permissions:
   push: "agent/*"
-  merge: never
-  workflows: deny
-egress: [api.anthropic.com, github.com, registry.npmjs.org]
-auto_merge: none
-mcp:
+egress: [github.com, registry.npmjs.org]   # the project's own hosts; Forge adds the model API for agents
+github_check: enforce               # or warn: run even if the repo check fails
+agent_readable_ci_secrets: [NPM_READ_TOKEN]  # CI secrets agent PRs may read, if harmless when leaked
+mcp:                                # Phase 3
   sentry: { stages: [planner, implementer], tools: read-only }
 ```
 
 - Every run gets a whole-project workspace: all of the project's repos, cloned fresh.
 - Manifests are policy: checked before every dispatch, never writable by agents.
 - On the server they live in a separate `forge-control` repo, so an agent working on the `forge` repo can never edit its own policy. In local mode they live in `~/.forge/control`, a local git repo that's never pushed and never mounted into a sandbox.
-- New repos are created only by Forge itself, from a template with branch protection on.
+- New repos are created only by Forge itself, from a template with branch protection on (Phase 4).
+- Before every run, Forge checks each GitHub repo: a ruleset on the default branch requiring a review and named status checks that Forge can't bypass, CODEOWNERS covering always-needs-you paths, no `pull_request_target`, and no secrets in workflows agent PRs trigger.
 
 ## Stages and loops (Phase 3 onward)
 
-1. An idea comes in. The intake agent picks the project and writes a spec.
+1. An idea comes in. The intake agent picks the project and writes a spec, or the owner parks it in the project's backlog.
 2. The planner splits it into an epic with child tickets, each with declared paths and an acceptance test.
 3. The owner approves the epic once; children inside its scope then run without asking.
 4. Each child: plan, plan review, implement, code review, each in its own sandbox.
@@ -126,10 +136,12 @@ Rules:
 - Agents report through `result.json`, never stdout words. Forge verifies with its own checks.
 - Agents propose tickets through Forge's `propose_ticket` tool; Forge applies budgets and depth.
 - Crash recovery: on start, orphaned runs are found, their sandboxes stopped, and they're resumed or failed.
-- Nightly sweeps retry stuck runs and flag tickets waiting too long.
-- A weekly learning pass folds repeated review feedback into prompts, through a reviewed change.
-- A benchmark set of about 10 past tickets reruns after every prompt or model change.
-- Review load (time to review, size of "needs you") is tracked.
+- One job scheduler runs everything recurring: the nightly sweep (retry stuck runs, flag tickets waiting too long) first, then the owner's jobs, the daily briefs and the learning pass. Jobs are files in the control repo.
+- Failures, retries, send-backs and conflicts become problems, grouped by signature, so repeats are counted instead of forgotten.
+- Each repo's architecture rules (`.forge/rules/`) run as a check on every run.
+- A weekly learning pass folds repeated review feedback and recurring problems into prompts, through a reviewed change.
+- A benchmark set of past tickets (`bun run bench`) reruns after every prompt or model change.
+- Review load (time to review, size of "needs you") is tracked, and decisions come one at a time in a focus queue, each with a brief.
 
 Sharing a machine: a per-machine sandbox cap, a per-project `max_agents`, readers (intake, planning, review) in parallel, one writer per repo by default, dependencies respected, round-robin between projects.
 
@@ -146,21 +158,22 @@ Parallel work on the same code, in the order to build it:
 These hold in every phase. `AGENTS.md` lists the ones Phase 1 enforces.
 
 - **Agents never push.** They commit inside the sandbox. Forge scans for secrets, runs checks, then pushes `agent/*` branches and opens PRs itself. No sandbox holds a GitHub write token.
-- **Model keys** reach the sandbox through Docker Sandboxes' secret handling or, later, a local relay set via `ANTHROPIC_BASE_URL` that adds the key and counts spend.
-- **No host Docker socket** anywhere; sandboxes are managed through the `sbx` CLI.
-- **Claude Code locked down inside:** a settings file the agent can't edit keeps writes in the workspace, blocks risky commands with hooks, and turns off self-update.
+- **Model keys:** on the owner's subscription, sbx copies the Claude login into each agent sandbox, where the agent can read it (accepted 2026-12-03). An API key (the main project) must never be readable there: Docker Sandboxes' secret handling or a relay on the host (Phase 4 task 12).
+- **No host Docker socket** anywhere; sandboxes are managed through the `sbx` CLI, on a machine whose default network policy is deny-all.
+- **Claude Code locked down inside:** Forge's agent template pins Claude Code, removes sudo, and bakes in a root-owned managed settings file (writes stay in the workspace, auto-update off) and a guard hook that blocks risky commands. The guard matches text, so it's a second line of defence behind the checks outside the sandbox.
 - **Untrusted input** (web pages, issue text, MCP results) only reaches read-only stages; implementers work from the approved spec.
 - **No stage** can merge, change `.github/workflows`, or write to the control repo.
-- **GitHub as backstop:** rulesets on `main` with required reviews and checks, Forge never a bypass actor, CODEOWNERS on high-risk paths, CI on agent branches without secrets.
+- **GitHub as backstop:** rulesets on the default branch with required reviews and named checks, Forge (a GitHub App) never a bypass actor, CODEOWNERS on high-risk paths, CI on agent branches without secrets.
 - **MCP** goes through Forge only: Forge is the one MCP endpoint in the sandbox, holds the credentials, and exposes per-stage tool lists from the manifest.
-- **The app:** agents reach only a narrow agent API; the admin API is unreachable from sandboxes; keys are write-only in the UI; the server UI is served on the tailnet only.
-- **Everything is logged** with its run ID, and a kill switch stops all sandboxes.
+- **The app:** agents reach only a narrow agent API (Phase 3); the admin API listens on 127.0.0.1, answers only the Tailscale logins in `owners`, and is unreachable from sandboxes; keys are write-only in the UI; the server UI is served on the tailnet only. Agent-written artifacts never run in the app's origin.
+- **Rules as code:** a repo's `.forge/rules/` come from its default branch and are an always-needs-you path, so an agent can't relax them.
+- **Everything is logged** with its run ID, and a kill switch (Stop all agents) stops all sandboxes.
 
 ## Agent tools and models
 
 Adapter contract: in, a prompt, workspace path and environment; during, a stream of events; out, `result.json`. Prompts and skills are plain markdown, never one tool's own format. Only the Claude Code adapter is built at launch.
 
-Models per stage: a larger model plans and reviews, a cheaper one implements, stepping up after two failed check runs and always on always-needs-you paths.
+Models per stage (decided 2026-12-05): Opus plans and reviews, Sonnet implements, stepping up to Opus after two failed check runs and always on always-needs-you paths. Each stage's model is set in the manifest's `agents`.
 
 Auth: an API key for the main project (business use); a Claude subscription is fine for personal projects. Never set `ANTHROPIC_API_KEY` in a subscription setup, or billing silently switches to the API.
 
@@ -174,9 +187,10 @@ The later Usage screen shows totals (today, week, month), charts over time, brea
 
 ## The app (Phase 2 onward)
 
-The HTTP server, the app's scaffold and the main window come in Phase 2; the settings window, Usage screen and phone view in Phase 4. A web app embedded in the binary, styled as a dark, native-feeling Mac app, plus a phone view (PWA over Tailscale).
+The HTTP server, the app's scaffold and the main window came in Phase 2; the backlog and problems views in Phase 3; the settings window, Usage screen, phone view, focus queue, diff viewer and artifacts in Phase 4. A web app embedded in the binary, styled as a dark, native-feeling Mac app, plus a phone view (PWA over Tailscale).
 
-- **Main window:** sidebar with Needs you, Running, Queued and projects. A list in the middle; the selected item on the right. Waiting items get Approve, Send back and Reject plus a note for the next agent. Running items show a live log and their limits. Projects show their rules as grouped settings.
+- **Main window:** sidebar with Needs you, Running, Queued and projects. A list in the middle; the selected item on the right. Waiting items get Approve, Send back and Reject plus a note for the next agent. Running items show a live log and their limits. Projects show their rules as grouped settings. Each ticket has its history (the audit log).
+- **Focus queue and review:** one decision at a time, ordered by what it unblocks, with a brief; PRs reviewed in Forge's own diff viewer, with the approval submitted to GitHub as the owner.
 - **Settings window:** General (sandbox count, stop all agents), Keys (write-only, replace in place), Access.
 - **Usage screen:** as above.
 - **Phone:** Needs you and Running lists; tapping a decision opens a sheet with Approve and Send back.
@@ -185,20 +199,23 @@ Design rules: the system font (SF Pro on Apple devices), IBM Plex Mono only for 
 
 ## Running and updating
 
-- **Server:** systemd service, GitHub App broker (Phase 4), Docker Sandboxes on Ubuntu with KVM, UI on the tailnet.
+- **Server:** systemd service, the GitHub App (installation tokens since Phase 2; repo creation in Phase 4), Docker Sandboxes on Ubuntu with KVM, a local Docker Hub cache (sbx fetches each sandbox's kit from Docker Hub, against a limit of 200 pulls an hour), UI on the tailnet.
 - **Mac (local mode):** launchd service, local control folder, Keychain PAT, Docker Sandboxes on Apple silicon (macOS 14+).
-- **Release pipeline tests:** unit, adapter contract (fake agent), security (from inside a sandbox), Linux integration on real sandboxes, macOS integration nightly, upgrade-and-rollback, app browser tests, and the benchmark set.
+- **Releases:** pushing a tag `vX.Y.Z` builds the binaries and both sandbox templates with checksums as a draft release; the tag is the version, stamped in at build time. `forge update vX.Y.Z` installs a published release and, on first start, its templates.
+- **Release pipeline tests:** unit, adapter contract (fake agent), security on real sandboxes in CI, Linux integration on real sandboxes, macOS integration nightly, upgrade-and-rollback, app browser and UI property tests, and the benchmark set.
 - **Server updates:** CI builds a candidate; a staging instance on the server works scripted tickets; the owner promotes it by moving the `stable` tag (always manual for policy, credential or sandbox changes); the server drains running work (up to 30 minutes), backs up `state.db`, installs beside the old binary, health-checks, and rolls back on its own if the check fails. Each release pins its Claude Code and sandbox template versions.
 
 ## Build phases
 
 | Phase | What | Done when |
 | --- | --- | --- |
-| 1. Smallest useful slice | validator in local mode, one project, stopgap CLI, Docker Sandboxes, manifests, budgets, secret scan, Forge pushes and opens PRs | A real ticket ships as a reviewed PR |
-| 2. App foundation, policy and security | HTTP server and admin API, the app's main window, sandbox templates, egress rules, limits, GitHub rulesets and CODEOWNERS, benchmark set | Work is managed in the app, and an agent can't push to main or read the GitHub token |
-| 3. Loops and gates | Idea inbox, intake, epics, nightly sweeps, proposed tickets, declared paths, MCP, epic branches, retries, crash recovery | An idea ships as PRs with only two approvals (epic and PR) |
-| 4. Rest of the app, and the server | Settings window, phone view, GitHub App broker, model-key relay, Usage screen, tailnet-only access | The main project runs on Forge alongside the old pipeline |
-| 5. Cutover | Move the main project over and turn off the old pipeline, tune limits from real costs, weekly learning pass | The old pipeline off with nothing missed for two weeks |
+| 1. Smallest useful slice (done) | validator in local mode, one project, stopgap CLI, Docker Sandboxes, manifests, budgets, secret scan, Forge pushes and opens PRs | A real ticket ships as a reviewed PR |
+| 2. App foundation, policy and security (done, 2026-12-05) | HTTP server and admin API, the app's main window, sandbox templates, egress rules, limits, GitHub rulesets and CODEOWNERS, the GitHub App, the benchmark script (baseline deferred), release build and `forge update` | Work is managed in the app, and an agent can't push to main or read the GitHub token |
+| 3. Loops and gates | Stages and models per stage, idea inbox, backlog, epics, MCP, review stages, scheduler, epic branches, step-up, resumable runs, job scheduler and nightly sweeps, problems, architecture rules | An idea ships as PRs with only two approvals (epic and PR) |
+| 4. Rest of the app, and the server | Settings, Usage, phone view, focus queue and briefs, diff viewer and PR review, typed artifacts, Schedules, the rest of the GitHub App, hardening, staging, model-key handling, app tests, the main project's setup | The main project runs on Forge alongside the old pipeline |
+| 5. Cutover | Parallel run, tuning, benchmark baseline and learning pass, review load, problem escalation, comprehension quizzes, turning off the old pipeline | The old pipeline off with nothing missed for two weeks |
+
+Work not in a phase lives in `docs/backlog.md`.
 
 ## Moving off the old pipeline
 
@@ -210,11 +227,15 @@ Design rules: the system font (SF Pro on Apple devices), IBM Plex Mono only for 
 
 ## Open decisions
 
-Six choices are still yours to make; none of them blocks Phase 1.
+Decided on 2026-12-05:
 
-- [ ] **Starting limits.** Spend per run and per epic, child tickets per epic, and ticket depth for each project.
-- [ ] **The main project's always-needs-you list.** Billing, graph schema and auth so far; anything else?
-- [ ] **Auto-merge.** Which projects and paths, if any, merge on their own once checks pass.
-- [ ] **Models per stage for the main project.** Which model plans, implements and reviews, and when it steps up.
-- [ ] **Other agent tools.** Add Codex or Cursor adapters only if Claude Code falls short.
+- [x] **Starting limits:** per run $4 and 45 minutes, per epic $40, 5 child tickets per epic, depth 2. Phase 5 tunes them from real costs.
+- [x] **Auto-merge:** none for now; it's in the backlog until review load shows a need.
+- [x] **Models per stage:** Opus plans and reviews, Sonnet implements and steps up to Opus after two failed check runs or on always-needs-you paths.
+- [x] **Other agent tools:** none; Claude Code only, unless it falls short.
+- [x] **CLI scope:** unchanged. The CLI only installs and runs Forge; the backlog's suggested CLI commands became app screens.
+
+Still open; neither blocks Phase 3:
+
+- [ ] **The main project's always-needs-you list.** Billing, graph schema and auth so far; anything else? Needed by Phase 4 task 14.
 - [ ] **The name.** Forge is a working name.
