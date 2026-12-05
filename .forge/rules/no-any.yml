@@ -1,0 +1,9 @@
+# Name the type, or use unknown and narrow it.
+id: no-any
+language: TypeScript
+severity: error
+message: "No any: name the type, or use unknown and narrow it"
+files: ["src/**"]
+rule:
+  kind: predefined_type
+  regex: ^any$
