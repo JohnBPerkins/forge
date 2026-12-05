@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { FakeAgent, type FakeAgentScript } from "../../src/agents/fake";
+import { describe as describeEvent } from "../../src/core/describe";
 import { ticketEvents } from "../../src/core/events";
 import { buildIntakePrompt, runIntake } from "../../src/core/intake";
 import { Loop } from "../../src/core/loop";
@@ -42,7 +43,10 @@ describe("intake", () => {
     expect(r.idea).toMatchObject({ project: "toy", title: "RSS feed for posts", body: IDEA, state: "needs_you" });
     expect(specOf(r.idea)).toEqual(spec());
     expect(getRun(r.db, r.outcome.runId)).toMatchObject({ stage: "intake", state: "succeeded" });
-    expect(ticketEvents(r.db, r.idea.id).map((e) => e.kind)).toContain("spec");
+    const history = ticketEvents(r.db, r.idea.id).flatMap((e) => describeEvent(e));
+    expect(history).toContain("idea added: Add an RSS feed to the site.");
+    expect(history).toContain("an empty run folder, no repos");
+    expect(history).toContain("spec for toy: RSS feed for posts");
   });
 
   test("or a proposed new project, waiting for the owner", async () => {

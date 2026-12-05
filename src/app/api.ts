@@ -1,11 +1,12 @@
 /** The app's side of the admin API. */
 import type { LogLine } from "../core/runlog";
 import type { Ticket } from "../core/tickets";
+import type { Spec } from "../core/result";
 import type { Pause, Spent } from "../core/caps";
 import type { DiffLine, ProjectDetail as ProjectFile } from "../server/projects";
 import type { Board, Item, TicketDetail } from "../server/views";
 
-export type { Board, DiffLine, Item, LogLine, Pause, Ticket, TicketDetail };
+export type { Board, DiffLine, Item, LogLine, Pause, Spec, Ticket, TicketDetail };
 export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
 export class ApiError extends Error {
@@ -43,6 +44,7 @@ export const runLog = async (runId: number, after: number) => (await get<{ lines
 export const project = (name: string) => get<ProjectDetail>(`/api/projects/${encodeURIComponent(name)}`);
 
 export const addTicket = (t: { project: string; title: string; body?: string; accept?: string }) => post<{ ticket: Ticket }>("/api/tickets", t);
+export const addIdea = (text: string) => post<{ ticket: Ticket }>("/api/ideas", { text });
 export const sendBack = (id: number, note: string) => post(`/api/tickets/${id}/send-back`, { note });
 export const reject = (id: number) => post(`/api/tickets/${id}/reject`);
 export const remove = (id: number) => post(`/api/tickets/${id}/remove`);

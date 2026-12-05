@@ -7,7 +7,7 @@ import { render, type ComponentChildren } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { checkLine, type CheckResult } from "../checks/types";
 import * as api from "./api";
-import type { Board, DiffLine, Item, LogLine, ProjectDetail, TicketDetail } from "./api";
+import type { Board, DiffLine, Item, LogLine, ProjectDetail, Spec, TicketDetail } from "./api";
 
 type View = "needs_you" | "running" | "queued" | `p:${string}`;
 /** A ticket id, or "rules" for a project's rules. */
@@ -68,6 +68,7 @@ function listFor(b: Board, view: View): Item[] {
 
 function subline(i: Item): string {
   if (i.kind === "pr") return `${i.prs.filter((p) => p.state === "open").map((p) => `Pull request #${p.number}`).join(", ")} in ${i.project}`;
+  if (i.type === "idea") return i.project === "" ? `#${i.id}, an idea` : `#${i.id}, an idea for ${i.project}`;
   return `#${i.id} in ${i.project}`;
 }
 
@@ -370,6 +371,9 @@ function Row(p: { on: boolean; next: boolean; onClick: () => void; title: string
   );
 }
 
+/** The quick entry's project choice for an idea. Project names are never empty. */
+const IDEA = "";
+
 function QuickEntry(p: { projects: string[]; initial: string | null; close: () => void; added: (id: number, project: string) => void }) {
   const [project, setProject] = useState(p.initial !== null && p.projects.includes(p.initial) ? p.initial : (p.projects.find((x) => x !== "example") ?? p.projects[0] ?? ""));
   const [text, setText] = useState("");
@@ -378,10 +382,12 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
   const [busy, setBusy] = useState(false);
   const box = useFocus<HTMLTextAreaElement>();
   const [title = "", ...rest] = text.split("\n");
+  // No project chosen: an idea, which intake places in a project and specs.
+  const idea = project === IDEA;
   const submit = () => {
     if (title.trim() === "" || busy) return;
     setBusy(true);
-    api.addTicket({ project, title: title.trim(), body: rest.join("\n").trim(), accept: accept.trim() }).then(
+    (idea ? api.addIdea(text) : api.addTicket({ project, title: title.trim(), body: rest.join("\n").trim(), accept: accept.trim() })).then(
       (r) => p.added(r.ticket.id, project),
       (e: unknown) => {
         setBusy(false);
@@ -411,29 +417,36 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
         id="entry-text"
         rows={3}
         ref={box}
-        placeholder="What should get built? The first line is the title; anything below is the detail the agent reads."
+        placeholder={
+          idea
+            ? "An idea, in a sentence or a few. Forge picks the project and writes a spec for you to look at."
+            : "What should get built? The first line is the title; anything below is the detail the agent reads."
+        }
         value={text}
         onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
         onKeyDown={keys}
       />
-      <input
-        class="mono-input"
-        aria-label="Acceptance command"
-        placeholder="Acceptance command (optional), e.g. bun test feed"
-        value={accept}
-        onInput={(e) => setAccept((e.target as HTMLInputElement).value)}
-        onKeyDown={keys}
-      />
+      {!idea && (
+        <input
+          class="mono-input"
+          aria-label="Acceptance command"
+          placeholder="Acceptance command (optional), e.g. bun test feed"
+          value={accept}
+          onInput={(e) => setAccept((e.target as HTMLInputElement).value)}
+          onKeyDown={keys}
+        />
+      )}
       {error !== null && <span class="field-problem">{error}</span>}
       <div class="entry-foot">
         <select aria-label="Project" value={project} onChange={(e) => setProject((e.target as HTMLSelectElement).value)}>
           {p.projects.map((x) => (
             <option value={x}>{x}</option>
           ))}
+          <option value={IDEA}>An idea: Forge picks the project</option>
         </select>
         <span class="hint">⌘↩ to add, Esc to cancel</span>
         <button type="submit" class="btn primary" disabled={title.trim() === "" || busy}>
-          Add ticket
+          {idea ? "Add idea" : "Add ticket"}
         </button>
       </div>
     </form>
@@ -571,6 +584,28 @@ function Checks({ checks }: { checks: CheckResult[] }) {
   );
 }
 
+/** An idea's spec from intake, and the idea it came from. */
+function IdeaSpec({ item }: { item: Item }) {
+  const spec = item.spec === null ? null : (JSON.parse(item.spec) as Spec);
+  return (
+    <>
+      {spec !== null && (
+        <section class="block">
+          <h3>{spec.new_project === null ? `Spec for ${spec.project}` : `Spec for a new project, ${spec.new_project.name}`}</h3>
+          <p>
+            <strong>{spec.title}</strong>
+          </p>
+          <p class="pre">{spec.body}</p>
+        </section>
+      )}
+      <section class="block">
+        <h3>The idea</h3>
+        <p class="pre">{item.body}</p>
+      </section>
+    </>
+  );
+}
+
 function NeedsYou({ item, d, note, setNote }: { item: Item; d: TicketDetail | null; note: string; setNote: (s: string) => void }) {
   const body = d?.result?.summary ?? item.body;
   return (
@@ -586,6 +621,7 @@ function NeedsYou({ item, d, note, setNote }: { item: Item; d: TicketDetail | nu
           <p class="pre">{d.result.notes}</p>
         </section>
       )}
+      {item.type === "idea" && <IdeaSpec item={item} />}
       {d !== null && <Checks checks={d.checks} />}
       <div class="note-box">
         <label for="note">Note for the next agent</label>
