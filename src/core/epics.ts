@@ -15,6 +15,7 @@ import { runStage, SHUTDOWN_REASON, type FlowDeps, type FlowOutcome } from "./fl
 import { loadManifest, type Manifest } from "./manifest";
 import type { PlannedTicket } from "./result";
 import { renderPlan, returnOrWait } from "./reviews";
+import { requeueOrFail } from "./resume";
 import { getTicket, planOf, specOf, transition, type Ticket } from "./tickets";
 import { ticketEvents } from "./events";
 import { recordPr, ticketPrs } from "./prs";
@@ -47,8 +48,9 @@ export async function runPlan(deps: FlowDeps, epicId: number): Promise<FlowOutco
     transition(db, epicId, state, reason);
     return { runId: out.runId, state, reason, prs: [] };
   };
-  // As in the implement flow: Forge's own trouble and shutdowns fail; anything else waits for the owner.
-  if (!out.ok) return end(out.reason === SHUTDOWN_REASON || out.reason.startsWith("Forge error:") ? "failed" : "needs_you", out.reason);
+  // A shutdown sends it back to the queue (task 10); Forge's own trouble fails; anything else waits for the owner.
+  if (!out.ok && out.reason === SHUTDOWN_REASON) return requeued(db, epicId, out.runId);
+  if (!out.ok) return end(out.reason.startsWith("Forge error:") ? "failed" : "needs_you", out.reason);
   const manifest = loadManifest(deps.home, epic.project);
   const plan = out.result.children;
   const problems = planProblems(plan, manifest);
@@ -60,16 +62,22 @@ export async function runPlan(deps: FlowDeps, epicId: number): Promise<FlowOutco
 
   // Plan review (task 6) before the owner sees it; a rejected plan goes back to the planner once.
   if (!manifest.reviews.includes("plan")) return end("needs_you", ready);
-  if (deps.signal?.aborted === true) return end("failed", SHUTDOWN_REASON);
+  if (deps.signal?.aborted === true) return requeued(db, epicId, out.runId);
   const review = await runStage(deps, epicId, "plan_review", renderPlan(plan));
   if (!review.ok) {
-    if (review.reason === SHUTDOWN_REASON) return end("failed", SHUTDOWN_REASON);
+    if (review.reason === SHUTDOWN_REASON) return requeued(db, epicId, review.runId);
     return end("needs_you", `${ready}; its review didn't finish: ${review.reason}`);
   }
   // Its summary and comments are the latest result, which the app shows with the plan.
   if (review.result.verdict === "approve") return end("needs_you", `${ready}; the plan reviewer approved it`);
   const back = returnOrWait(db, getTicket(db, epicId)!, "plan_review", review.result);
   return { runId: review.runId, state: back.state, reason: back.reason, prs: [] };
+}
+
+/** A drained planning run: the epic goes back to the queue, unless Forge has interrupted it too often. */
+function requeued(db: Db, epicId: number, runId: number): FlowOutcome {
+  const state = requeueOrFail(db, epicId);
+  return { runId, state: state === "queued" ? "queued" : "failed", reason: getTicket(db, epicId)?.reason ?? null, prs: [] };
 }
 
 /** Children in an order where each comes after what it depends on. The plan has no cycles (result.ts refuses them). */

@@ -8,6 +8,7 @@ import { OWNER_STOP_REASON, SHUTDOWN_REASON } from "../../src/core/flow";
 import { acquireLock, LockError } from "../../src/core/lock";
 import { claimNext, CRASH_REASON, Loop, recover, type LoopDeps } from "../../src/core/loop";
 import { paths } from "../../src/core/paths";
+import { RESUME_REASON } from "../../src/core/resume";
 import { getRun } from "../../src/core/runs";
 import { addTicket, getTicket, listTickets } from "../../src/core/tickets";
 import { FakeGitHubClient } from "../../src/git/github";
@@ -133,7 +134,7 @@ describe("the loop", () => {
     expect(await s.runner.list()).toEqual([]);
   }, 20_000);
 
-  test("past the grace period, running tickets are stopped and fail with the reason", async () => {
+  test("past the grace period, running tickets are stopped and go back to the queue", async () => {
     const s = await setup({ sandboxes: 3, toy: 3, other: 3 });
     s.forge.db.run("UPDATE tickets SET state = 'queued' WHERE id = ?", [s.forge.ticketId]);
     const loop = new Loop(s.deps, { pollMs: 50 });
@@ -143,7 +144,8 @@ describe("the loop", () => {
     await loop.stop(200); // the gate never opens
     await running;
     const t = getTicket(s.forge.db, s.forge.ticketId);
-    expect(t).toMatchObject({ state: "failed", reason: SHUTDOWN_REASON });
+    // Interrupted by Forge, not the ticket: back to the queue, to resume (Phase 3 task 10).
+    expect(t).toMatchObject({ state: "queued", reason: RESUME_REASON });
     const runId = s.forge.db.query<{ id: number }, []>("SELECT id FROM runs ORDER BY id DESC LIMIT 1").get()?.id as number;
     expect(getRun(s.forge.db, runId)?.state).toBe("stopped");
     expect(await s.runner.list()).toEqual([]);
@@ -151,7 +153,7 @@ describe("the loop", () => {
 });
 
 describe("crash recovery", () => {
-  test("stops leftover sandboxes and fails the runs and tickets left running", async () => {
+  test("stops leftover sandboxes, fails the runs left running, and puts their tickets back in the queue", async () => {
     const forge = await makeToyForge();
     forge.db.run("INSERT INTO runs (ticket_id, stage, state, started_at) VALUES (?, 'implement', 'running', 'x')", [forge.ticketId]);
     const runner = new FakeRunner([forge.home], ["forge-run-1", "forge-check-1"]);
@@ -160,7 +162,7 @@ describe("crash recovery", () => {
     expect(r).toEqual({ sandboxes: ["forge-run-1", "forge-check-1"], tickets: [forge.ticketId] });
     expect(await runner.list()).toEqual([]);
     expect(getRun(forge.db, 1)).toMatchObject({ state: "failed", reason: CRASH_REASON });
-    expect(getTicket(forge.db, forge.ticketId)).toMatchObject({ state: "failed", reason: CRASH_REASON });
+    expect(getTicket(forge.db, forge.ticketId)).toMatchObject({ state: "queued", reason: RESUME_REASON });
     expect(ticketEvents(forge.db, forge.ticketId).map((e) => e.kind)).toContain("ticket.state");
   });
 

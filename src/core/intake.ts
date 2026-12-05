@@ -18,6 +18,7 @@ import { loadPromptTemplate } from "./prompt";
 import { RESULT_PATH } from "./result";
 import { endRun, startRun, type RunState } from "./runs";
 import { getTicket, setSpec, transition, type Ticket } from "./tickets";
+import { requeueOrFail } from "./resume";
 
 /** Intake reads and writes a page; it needs far less than an implement run. */
 export const INTAKE_LIMITS = { minutes: 15, spendUsd: 2 };
@@ -45,8 +46,13 @@ export async function runIntake(deps: FlowDeps, ticketId: number): Promise<FlowO
     transition(db, ticketId, state, reason ?? undefined);
     return { runId: run.id, state, reason, prs: [] };
   };
-  const stopped = (): FlowOutcome =>
-    deps.signal?.reason === OWNER_STOP ? end("needs_you", "stopped", OWNER_STOP_REASON) : end("failed", "stopped", SHUTDOWN_REASON);
+  // Drained by Forge's shutdown: back to the queue to run again (task 10); intake keeps nothing to resume from.
+  const stopped = (): FlowOutcome => {
+    if (deps.signal?.reason === OWNER_STOP) return end("needs_you", "stopped", OWNER_STOP_REASON);
+    endRun(db, run, "stopped", SHUTDOWN_REASON);
+    const state = requeueOrFail(db, ticketId);
+    return { runId: run.id, state: state === "queued" ? "queued" : "failed", reason: getTicket(db, ticketId)?.reason ?? null, prs: [] };
+  };
 
   const root = join(deps.config.runs_dir, String(run.id));
   try {
