@@ -48,7 +48,8 @@ jobs:
       # sbx fetches each sandbox's kit from Docker Hub, and the account allows
       # 200 pulls an hour. A local caching mirror makes that about two per job.
       # sbx only talks HTTPS to a registry, so the mirror gets a certificate the
-      # machine trusts, before sbx first runs.
+      # machine trusts, before sbx first runs. Its name constraints make it good
+      # for 127.0.0.1 alone, as on validator (docs/validator.md).
       - name: Local Docker Hub mirror over TLS
         # Named as the registry reads them, so docker run -e passes them on without a command line.
         env:
@@ -56,7 +57,8 @@ jobs:
           REGISTRY_PROXY_PASSWORD: ${{ secrets.SBX_DOCKER_TOKEN }}
         run: |
           C="$RUNNER_TEMP/mirror-tls"; mkdir -p "$C"
-          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$C/key.pem" -out "$C/cert.pem" -days 1 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" 2> /dev/null
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$C/key.pem" -out "$C/cert.pem" -days 1 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" \
+            -addext "nameConstraints=critical,permitted;IP:127.0.0.1/255.255.255.255,permitted;DNS:localhost" 2> /dev/null
           sudo cp "$C/cert.pem" /usr/local/share/ca-certificates/ci-mirror.crt && sudo update-ca-certificates > /dev/null
           docker run -d --name mirror -p 127.0.0.1:5000:5000 -v "$C:/certs:ro" \
             -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/cert.pem -e REGISTRY_HTTP_TLS_KEY=/certs/key.pem \
