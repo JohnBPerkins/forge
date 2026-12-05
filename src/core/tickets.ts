@@ -46,6 +46,8 @@ export interface Ticket {
   links: string;
   /** YYYY-MM-DD: a parked item comes back to Needs you on this day. */
   revisit_on: string | null;
+  /** 0 for the owner's work, 1 for a planned child, +1 per proposal below it. */
+  depth: number;
   created_at: string;
   updated_at: string;
 }

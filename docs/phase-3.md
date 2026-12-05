@@ -64,9 +64,15 @@ Out:
   - **Send back** on a waiting plan reruns the planner with the note; Send back now refuses a running ticket explicitly, since `running → queued` is allowed.
   - `test/core/epics.test.ts` ends with an idea going through intake, planning, one approval and implement to a PR, through the real loop.
 
-- [ ] **5. Agent API and MCP gateway**
+- [x] **5. Agent API and MCP gateway**
   The agent API gets its own listener, separate from the admin API: reachable only from sandboxes, and neither API can call the other's routes. Forge adds the listener to each sandbox's egress itself, as it does the model API. Forge serves MCP to each sandbox over it: `report` and `propose_ticket` first. Proposals inside the epic's scope and limits become tickets; anything else lands in Needs you. The same endpoint forwards calls to external MCP servers listed in the manifest's `mcp`, adding their credentials on Forge's side and exposing only the tools listed for that stage. Every call is logged.
   *Done when:* tests show proposals inside and outside scope handled correctly, depth and count limits enforced, an unlisted MCP tool refused, and a real sandbox reaching the agent API but not the admin API.
+  *Changed:*
+  - **How a sandbox reaches it:** the agent API (`src/server/agent.ts`) listens on 127.0.0.1 on a port of its own, picked when `forge up` starts. An agent sandbox's policy allows `localhost:<port>`, which sbx's proxy serves as `host.docker.internal:<port>` inside; nothing else of the host is reachable, and check sandboxes don't get it. `test/security/agent-api.test.ts` checks this in real sandboxes in CI.
+  - **A token per run,** valid only while it runs, names the run, ticket and stage, so a sandbox acts only as itself. It isn't a GitHub credential (rule 1).
+  - **MCP** is a small JSON-RPC-over-HTTP implementation (`src/server/mcp.ts`, `mcp-upstream.ts`), no new dependency. Claude Code gets it through `--mcp-config` with `--strict-mcp-config`, and may call `mcp__forge`.
+  - **Scope** for a proposal (`src/core/proposals.ts`): an approved epic, paths inside its plan's paths and the project's repos, depth up to `ticket_depth` (new, default 2; planned children are depth 1), the epic under `child_tickets_per_epic` and `spend_per_epic_usd`. Outside that, the ticket is still created, waiting in Needs you with the reasons.
+  - **External servers** are the manifest's `mcp` map: `url` (https), an optional `secret` file in `secrets/` sent as a Bearer token, and the `stages` and `tools` allowed. They appear to the agent as `<server>__<tool>`.
 
 - [ ] **6. Review stages**
   Plan review runs before implementation; a rejected plan goes back to the planner once, then to the owner. Code review runs after checks pass; Forge posts the reviewer's comments on the PR.

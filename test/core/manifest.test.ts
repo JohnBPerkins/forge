@@ -51,7 +51,7 @@ describe("parseManifest", () => {
       { name: "you/site", url: "https://github.com/you/site.git", check: "bun test", dir: "site" },
     ]);
     expect(m.agents.implementer).toEqual({ tool: "claude-code", model: "sonnet" });
-    expect(m.limits).toEqual({ spend_per_run_usd: 4, minutes_per_run: 30, spend_per_day_usd: null, spend_per_month_usd: null, spend_per_epic_usd: 40, child_tickets_per_epic: 5 });
+    expect(m.limits).toEqual({ spend_per_run_usd: 4, minutes_per_run: 30, spend_per_day_usd: null, spend_per_month_usd: null, spend_per_epic_usd: 40, child_tickets_per_epic: 5, ticket_depth: 2 });
     expect(m.concurrency.max_agents).toBe(1);
     expect(m.permissions.push).toBe("agent/*");
     expect(m.egress).toEqual(["api.anthropic.com", "github.com"]);
@@ -78,6 +78,11 @@ describe("parseManifest", () => {
     ["limits.minutes_per_run", 45, "30", "positive number"],
     ["limits.spend_per_epic_usd", 25, -1, "positive number"],
     ["limits.child_tickets_per_epic", 8, 2.5, "whole number"],
+    ["limits.ticket_depth", 3, 0, "whole number"],
+    ["mcp", { sentry: { url: "https://mcp.sentry.dev/mcp", secret: "mcp-sentry", stages: ["plan"], tools: ["get_issue"] } }, { sentry: { url: "http://mcp.sentry.dev/mcp", stages: ["plan"], tools: ["get_issue"] } }, "https://"],
+    ["mcp", { a: { url: "https://x.example/mcp", stages: ["implement"], tools: ["t"] } }, { a: { url: "https://x.example/mcp", stages: ["deploy"], tools: ["t"] } }, "must list stages"],
+    ["mcp", { a: { url: "https://x.example/mcp", stages: ["plan"], tools: ["t"] } }, { a: { url: "https://x.example/mcp", stages: ["plan"], tools: [] } }, "tool names"],
+    ["mcp", { a: { url: "https://x.example/mcp", stages: ["plan"], tools: ["t"] } }, { a: { url: "https://x.example/mcp", secret: "../token", stages: ["plan"], tools: ["t"] } }, "file name in secrets/"],
     ["concurrency.max_agents", 2, 1.5, "whole number"],
     ["permissions.push", "agent/*", "main", `"agent/*"`],
     ["egress", [], "github.com", "list of host names"],
@@ -147,8 +152,8 @@ describe("parseManifest", () => {
 
   test("unknown fields are errors at every level", () => {
     expect(problems(withField("auto_merge", "all"))).toEqual(["(top level).auto_merge: unknown field"]);
-    expect(problems(withField("limits.ticket_depth", 2))).toEqual([
-      "limits.ticket_depth: unknown field",
+    expect(problems(withField("limits.max_retries", 2))).toEqual([
+      "limits.max_retries: unknown field",
     ]);
     expect(problems(withField("repos.branch", "main"))).toEqual(["repos[0].branch: unknown field"]);
   });

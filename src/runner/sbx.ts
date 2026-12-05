@@ -70,6 +70,8 @@ export function defaultPolicyProblem(table: string): string | null {
 }
 
 export class SbxRunner implements Runner {
+  /** sbx's proxy maps this to the host's localhost, for ports a sandbox's policy allows as `localhost:<port>`. */
+  readonly hostAlias = "host.docker.internal";
   private readonly live = new Map<string, Set<ExecHandle>>();
 
   /** `forbidden`: folders that may never be mounted (the control folder). `sbx`: the CLI to call. */

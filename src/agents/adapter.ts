@@ -43,6 +43,8 @@ export interface AgentRunInput {
   promptFile: string;
   /** Model name for the tool, e.g. `sonnet`. */
   model: string;
+  /** Forge's MCP endpoint for this run (the agent API), and the run's token for it. */
+  mcp?: { url: string; token: string };
 }
 
 export interface AgentRun {

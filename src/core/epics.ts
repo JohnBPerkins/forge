@@ -86,8 +86,8 @@ export function approveEpic(db: Db, home: string, epicId: number, by = "owner", 
       const now = at.toISOString();
       const row = db
         .query<Ticket, [string, string, string, string | null, number, string, string, string, string]>(
-          `INSERT INTO tickets (type, project, title, body, accept, parent_id, depends_on, paths, state, created_at, updated_at)
-           VALUES ('ticket', ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?) RETURNING *`,
+          `INSERT INTO tickets (type, project, title, body, accept, parent_id, depends_on, paths, depth, state, created_at, updated_at)
+           VALUES ('ticket', ?, ?, ?, ?, ?, ?, ?, 1, 'queued', ?, ?) RETURNING *`,
         )
         .get(epic.project, c.title, c.body, c.accept, epicId, JSON.stringify(c.depends_on.map((k) => ids.get(k))), JSON.stringify(c.paths), now, now) as Ticket;
       ids.set(c.key, row.id);
