@@ -164,4 +164,15 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    id: 5,
+    name: "ideas and specs",
+    sql: `
+      -- What a row is: a ticket to implement, an idea for intake, or an epic.
+      -- An idea has project '' until intake picks one.
+      ALTER TABLE tickets ADD COLUMN type TEXT NOT NULL DEFAULT 'ticket' CHECK (type IN ('ticket', 'idea', 'epic'));
+      -- Intake's spec for an idea, as JSON (src/core/result.ts, Spec).
+      ALTER TABLE tickets ADD COLUMN spec TEXT;
+    `,
+  },
 ];
