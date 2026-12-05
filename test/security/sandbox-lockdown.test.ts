@@ -11,6 +11,9 @@ import { MANAGED_SETTINGS, MANAGED_SETTINGS_PATH, MANAGED_SETTINGS_TEXT } from "
 import type { Sandbox } from "../../src/runner/runner";
 import { SbxRunner } from "../../src/runner/sbx";
 import { TEMPLATES } from "../../src/runner/templates";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { rulesCheck } from "../../src/checks/rules";
 import { tempDir } from "../helpers";
 import { INTEGRATION } from "./harness";
 
@@ -84,13 +87,44 @@ describe("sandbox templates", () => {
       });
     }, 300_000);
 
-    test("a check sandbox: no sudo, and Bun and gitleaks without any network", async () => {
+    test("a check sandbox: no sudo, and Bun, gitleaks and ast-grep without any network", async () => {
       await inside("plain", async (box) => {
         expect((await sh(box, "sudo -n true")).code).not.toBe(0);
         expect((await sh(box, "bun --version")).out).toBe("1.4.5");
         expect((await sh(box, "gitleaks version")).out).toContain("8.30.1");
+        expect((await sh(box, "ast-grep --version")).out).toContain("0.51.3");
         expect((await sh(box, "command -v claude")).code).not.toBe(0);
       });
+    }, 300_000);
+
+    test("the check sandbox runs a repo's architecture rules with the real ast-grep: only new violations, inside the rule's files", async () => {
+      // Laid out as the check folder is (src/checks/rules.ts): the repo, its starting commit, and its rules.
+      const mount = tempDir();
+      const put = (path: string, text: string) => {
+        mkdirSync(join(mount, path, ".."), { recursive: true });
+        writeFileSync(join(mount, path), text);
+      };
+      put(".forge-rules/site/sgconfig.yml", "ruleDirs:\n  - rules\n");
+      put(".forge-rules/site/rules/no-console.yml", 'id: no-console\nlanguage: TypeScript\nseverity: error\nmessage: No console.log in src\nfiles: ["src/**"]\nrule:\n  pattern: console.log($$$ARGS)\n');
+      put(".forge-base/site/src/old.ts", 'console.log("old");\n');
+      put("site/src/old.ts", 'console.log("old");\n');
+      put("site/src/new.ts", 'const n = 1;\nconsole.log("new", n);\n');
+      put("site/test/ok.ts", 'console.log("outside the rule\'s files");\n');
+      const runner = new SbxRunner([]);
+      const name = `forge-lock-rules-${process.pid}`;
+      try {
+        const box = await runner.start({ name, mount, egress: [], cpus: 1, memoryGb: 1, env: {} });
+        expect(await rulesCheck(box, "site")).toMatchObject({ name: "rules", repo: "site", ok: false, detail: "no-console site/src/new.ts:2 No console.log in src" });
+
+        // Forge's own rules parse and run, and today's code is their baseline: nothing new.
+        const repo = join(import.meta.dir, "../..");
+        cpSync(join(repo, ".forge/rules"), join(mount, ".forge-rules/forge/rules"), { recursive: true });
+        put(".forge-rules/forge/sgconfig.yml", "ruleDirs:\n  - rules\n");
+        for (const where of ["forge/src", ".forge-base/forge/src"]) cpSync(join(repo, "src"), join(mount, where), { recursive: true });
+        expect(await rulesCheck(box, "forge")).toMatchObject({ name: "rules", repo: "forge", ok: true });
+      } finally {
+        await runner.stop(name);
+      }
     }, 300_000);
   });
 });

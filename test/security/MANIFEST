@@ -7,4 +7,4 @@ rule4-checks-outside-sandbox.test.ts 9
 rule5-no-ci-changes.test.ts 3
 rule6-guard.test.ts 10
 agent-api.test.ts 4
-sandbox-lockdown.test.ts 5
+sandbox-lockdown.test.ts 6
