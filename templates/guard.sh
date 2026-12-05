@@ -5,7 +5,9 @@
 # - git push: Forge pushes the branch itself, after its own checks;
 # - edits under .github/workflows/: agents can't change CI (AGENTS.md rule 5);
 # - reads of credential files;
-# - file edits outside the run folder.
+# - file edits outside the run folder: $FORGE_RUN_DIR, which Forge sets when it
+#   starts Claude Code (the agent can't change it: its shell commands run as
+#   children), or, without it, the directory Claude Code is in now.
 # This is a second line: the sandbox holds no GitHub credential, and Forge's
 # checks run outside it either way.
 set -u
@@ -28,6 +30,8 @@ command -v jq > /dev/null || block "its guard can't run (no jq)"
 in=$(cat)
 tool=$(jq -r '.tool_name // ""' <<< "$in")
 cwd=$(jq -r '.cwd // ""' <<< "$in")
+# Not the current directory: an agent that has cd'd into a repo still writes .forge/result.json in the run folder.
+root=${FORGE_RUN_DIR:-$cwd}
 SECRETS='(\.claude/\.credentials\.json|\.git-credentials|\.netrc|(^|/)\.ssh(/|$)|\.docker/config\.json|\.config/gh(/|$)|/proc/[^[:space:]]*/environ)'
 case "$tool" in
   Bash)
@@ -40,7 +44,7 @@ case "$tool" in
     f=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // ""' <<< "$in")
     abs=$(norm "$f")
     case "$abs" in */.github/workflows/*) block "changing CI workflows (.github/workflows/)." ;; esac
-    case "$abs" in "${cwd%/}"/*) ;; *) block "writing outside the run folder (${cwd:-unknown})." ;; esac
+    case "$abs" in "${root%/}"/*) ;; *) block "writing outside the run folder (${root:-unknown})." ;; esac
     ;;
   Read|Grep|Glob)
     p=$(jq -r '.tool_input.file_path // .tool_input.path // ""' <<< "$in")
