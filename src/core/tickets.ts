@@ -3,7 +3,8 @@ import type { Db } from "./db";
 import { recordEvent } from "./events";
 import type { PlannedTicket, Spec } from "./result";
 
-export const TICKET_STATES = ["queued", "running", "needs_you", "done", "failed", "closed"] as const;
+// parked: in the backlog, accepted but not scheduled (src/core/backlog.ts).
+export const TICKET_STATES = ["queued", "running", "needs_you", "done", "failed", "closed", "parked"] as const;
 export type TicketState = (typeof TICKET_STATES)[number];
 
 /** A ticket to implement, an idea for intake (Phase 3 task 2), or an epic (task 4). */
@@ -36,21 +37,32 @@ export interface Ticket {
   paths: string;
   /** An epic's plan, as JSON; null until the planner writes one. */
   plan: string | null;
+  /** A backlog item's details (src/core/backlog.ts). */
+  why: string | null;
+  size: "S" | "M" | "L" | null;
+  /** JSON list of strings. */
+  tags: string;
+  /** JSON list of BacklogLink. */
+  links: string;
+  /** YYYY-MM-DD: a parked item comes back to Needs you on this day. */
+  revisit_on: string | null;
   created_at: string;
   updated_at: string;
 }
 
 /** Every allowed state change. Anything else throws. */
 const ALLOWED: Record<TicketState, readonly TicketState[]> = {
-  // needs_you: a child held back by its epic's limits before it runs.
-  queued: ["running", "closed", "needs_you"],
+  // needs_you: a child held back by its epic's limits before it runs. parked: into the backlog.
+  queued: ["running", "closed", "needs_you", "parked"],
   // queued: one stage handing the ticket to the next (intake to planning).
   running: ["done", "needs_you", "failed", "queued"],
   // done: an epic the owner approved; its children carry the work on.
-  needs_you: ["queued", "closed", "done"],
-  failed: ["queued", "closed"],
+  needs_you: ["queued", "closed", "done", "parked"],
+  failed: ["queued", "closed", "parked"],
   done: [],
   closed: [],
+  // queued: promoted; needs_you: its revisit day came; closed: dropped.
+  parked: ["queued", "needs_you", "closed"],
 };
 
 /** The queue's order: Run next first, then oldest. */

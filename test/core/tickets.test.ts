@@ -27,6 +27,12 @@ const ALLOWED: [TicketState, TicketState][] = [
   ["running", "queued"],
   ["queued", "needs_you"],
   ["needs_you", "done"],
+  ["queued", "parked"],
+  ["needs_you", "parked"],
+  ["failed", "parked"],
+  ["parked", "queued"],
+  ["parked", "needs_you"],
+  ["parked", "closed"],
 ];
 
 /** A ticket already moved into `state` along allowed steps. */
@@ -40,6 +46,7 @@ function ticketIn(state: TicketState) {
     needs_you: ["running", "needs_you"],
     failed: ["running", "failed"],
     closed: ["closed"],
+    parked: ["parked"],
   };
   for (const s of path[state]) transition(db, t.id, s);
   return { db, id: t.id };

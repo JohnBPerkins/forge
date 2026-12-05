@@ -10,6 +10,7 @@ import type { Config } from "./config";
 import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { OWNER_STOP, runTicket, type FlowDeps, type FlowOutcome } from "./flow";
+import { revisitDue } from "./backlog";
 import { epicHold, runPlan } from "./epics";
 import { runIntake } from "./intake";
 import { loadManifest } from "./manifest";
@@ -201,6 +202,8 @@ export class Loop {
   /** Claim and run tickets until `stop()`, then wait for the running ones. */
   async run(): Promise<void> {
     while (!this.stopping) {
+      // Backlog items whose revisit day came go back to Needs you (task 11's scheduler takes this over).
+      for (const t of revisitDue(this.deps.db)) this.log(`ticket ${t.id}: back from the backlog`);
       for (let t = this.claim(); t !== null; t = this.claim()) this.launch(t);
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, this.pollMs);
