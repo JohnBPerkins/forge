@@ -60,6 +60,12 @@ export interface WorkspaceInput {
   credentials?: Credentials;
   /** Start from this branch where a repo has it (an epic's branch), else from the default branch. */
   baseBranch?: string;
+  /**
+   * Resume an interrupted run (task 10): per repo folder, Forge's copy holding
+   * that run's agent branch, and the commit it started from. The working copy
+   * starts from the agent's last commit instead.
+   */
+  resume?: Map<string, { trusted: string; baseSha: string }>;
 }
 
 export function agentBranch(ticketId: number): string {
@@ -105,11 +111,19 @@ export async function prepareWorkspace(input: WorkspaceInput): Promise<Workspace
     // A bare clone has every branch, so an epic's branch is there if the repo has one yet.
     const fromEpic = input.baseBranch !== undefined && (await git(trusted, ["for-each-ref", "--format=%(refname)", `refs/heads/${input.baseBranch}`])).trim() !== "";
     const baseBranch = fromEpic ? input.baseBranch! : defaultBranch;
-    const baseSha = (await git(trusted, ["rev-parse", `refs/heads/${baseBranch}`])).trim();
+    let baseSha = (await git(trusted, ["rev-parse", `refs/heads/${baseBranch}`])).trim();
+    let start = baseSha;
+    const resume = input.resume?.get(spec.dir);
+    if (resume !== undefined) {
+      // From Forge's own copy of the interrupted run, where its commits were already collected safely.
+      await git(trusted, ["-c", "core.hooksPath=/dev/null", "fetch", "--quiet", resume.trusted, `+refs/heads/${branch}:refs/heads/${branch}`]);
+      start = (await git(trusted, ["rev-parse", `refs/heads/${branch}`])).trim();
+      baseSha = resume.baseSha;
+    }
 
     // --no-hardlinks: the agent must not be able to change the trusted copy's objects in place.
     await git(root, ["clone", "--quiet", "--no-hardlinks", trusted, workspace]);
-    await git(workspace, ["checkout", "--quiet", "-b", branch, baseSha]);
+    await git(workspace, ["checkout", "--quiet", "-b", branch, start]);
     resetGitDir(workspace, spec.url, branch);
 
     repos.push({ ...spec, trusted, workspace, defaultBranch, baseBranch, baseSha });

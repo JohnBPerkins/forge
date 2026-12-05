@@ -25,6 +25,7 @@ import { buildPrompt, loadPromptTemplate } from "./prompt";
 import { parseResult, RESULT_PATH, type ParseResult, type ResultFor, type ReviewResult } from "./result";
 import { prReview, renderChange, returnOrWait } from "./reviews";
 import { implementAgent } from "./step-up";
+import { DRAINED_REASON, requeueOrFail, salvage } from "./resume";
 import { openEpicPrIfDone } from "./epics";
 import { mergeIntoEpic } from "../git/epic-branch";
 import { epicBranch } from "../git/push";
@@ -67,7 +68,7 @@ export interface FlowDeps {
   agentApi?: AgentAccess;
 }
 
-export const SHUTDOWN_REASON = "Forge shut down before the run finished";
+export const SHUTDOWN_REASON = DRAINED_REASON;
 /** The abort reason for Stop in the app. */
 export const OWNER_STOP = "owner";
 export const OWNER_STOP_REASON = "Stopped by you";
@@ -194,8 +195,13 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     transition(db, ticketId, state, reason ?? undefined);
     return { runId: run.id, state, reason, prs };
   };
-  const stopped = (): FlowOutcome =>
-    deps.signal?.reason === OWNER_STOP ? end("needs_you", "stopped", OWNER_STOP_REASON) : end("failed", "stopped", SHUTDOWN_REASON);
+  // Stopped by the owner: it waits for them. Drained by Forge's own shutdown: it goes back to the queue and resumes (task 10).
+  const stopped = (): FlowOutcome => {
+    if (deps.signal?.reason === OWNER_STOP) return end("needs_you", "stopped", OWNER_STOP_REASON);
+    endRun(db, run, "stopped", SHUTDOWN_REASON);
+    const state = requeueOrFail(db, ticketId);
+    return { runId: run.id, state: state === "queued" ? "queued" : "failed", reason: getTicket(db, ticketId)?.reason ?? null, prs: [] };
+  };
 
   try {
     const manifest = loadManifest(deps.home, ticket.project);
@@ -207,6 +213,8 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       const first = failing[0]!;
       return end("needs_you", "failed", `GitHub repo check failed for ${first.repo}: ${first.problems.map((p) => p.what).join("; ")}. The project's page says how to fix it.`);
     }
+    // An interrupted run's commits, so this one picks up where it left off (task 10).
+    const resumed = await salvage(db, deps.home, deps.config.runs_dir, ticketId, manifest);
     const ws = await prepareWorkspace({
       home: deps.home,
       runsDir: deps.config.runs_dir,
@@ -216,8 +224,15 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       ...(deps.credentials !== undefined && { credentials: deps.credentials }),
       // An epic's child starts from the epic's branch, which holds the children already done (task 8).
       ...(ticket.parent_id !== null && { baseBranch: epicBranch(ticket.parent_id) }),
+      ...(resumed !== null && { resume: resumed.repos }),
     });
-    recordEvent(db, { kind: "workspace", ticketId, runId: run.id, data: { branch: ws.branch, repos: ws.repos.map((r) => r.name), from: ws.repos[0]?.baseBranch ?? null } });
+    // Each repo's starting point, so a later run can rebuild this one's folder if it's interrupted.
+    const base = Object.fromEntries(ws.repos.map((r) => [r.dir, { sha: r.baseSha, branch: r.baseBranch, default: r.defaultBranch }]));
+    recordEvent(db, { kind: "workspace", ticketId, runId: run.id, data: { branch: ws.branch, repos: ws.repos.map((r) => r.name), from: ws.repos[0]?.baseBranch ?? null, base } });
+    if (resumed !== null) {
+      recordEvent(db, { kind: "run.resumed", ticketId, runId: run.id, data: { from: resumed.from, commits: resumed.commits } });
+      for (const f of resumed.folders) rmSync(f, { recursive: true, force: true });
+    }
 
     mkdirSync(join(ws.root, ".forge"));
     writeFileSync(join(ws.root, PROMPT_PATH), buildPrompt(loadPromptTemplate(deps.home, "implement"), ticket, manifest));

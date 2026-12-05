@@ -108,9 +108,13 @@ Out:
   *Done when:* tests show both rules, and the model used is recorded per run.
   *Changed:* "The manifest's larger model" is the planner's (`agents.planner`, Opus by the 2026-12-05 decision); when it's the same as the implementer's there's nothing to step up to. A failed check run is an implement run that ended on a failed check; other failures (no commits, a refused result, a code review's rejection) don't count. "Touching an always-needs-you path" is judged from the ticket's declared paths, so a ticket the owner added without paths doesn't step up for it. Each run's model is in `runs.model` (migration 10), and a step-up is logged with its reason (`src/core/step-up.ts`).
 
-- [ ] **10. Resumable runs**
+- [x] **10. Resumable runs**
   After a crash or a drain, a run that had committed work resumes from its branch instead of starting over.
   *Done when:* a run killed mid-way resumes and finishes with its earlier commits intact.
+  *Changed:*
+  - **Interrupted tickets go back to the queue** instead of failing: on a drain (shutdown) and when Forge finds a run left running after a crash (`recover`). Phase 1 failed them. After three interruptions a ticket fails, so one that keeps bringing Forge down can't loop. A run the owner stopped still waits for them, and its next attempt starts afresh.
+  - **Resuming** (`src/core/resume.ts`): the interrupted run's folder is kept; the next run collects its agent's commits from it the same way any run's end does (`.git` reset, then fetched into Forge's own copy, with hooks off), starts its working copy from them, and deletes the old folders. Those commits count as the new run's, so every check covers them. Each run's workspace event now records each repo's starting commit, which is what lets a later run rebuild it.
+  - Intake and planning runs keep nothing to resume from: an interrupted one goes back to the queue and runs again.
 
 - [ ] **11. Job scheduler and nightly sweeps**
   One scheduler for recurring work, so Forge's own schedules and the owner's later jobs share it. A job is a file in the control repo (`jobs/<name>.yaml`): a name, a project, a schedule in the owner's time zone, the stage prompt to run, its access (read-only by default), a budget per run and per month, and where its output goes (a PR through the normal checks, a problem, a backlog item, or only the job's history). Jobs run at lower priority than ticket work and wait for a free sandbox; on a subscription a job can wait for room in the 5-hour window, from the limit readings Forge already stores. If the previous run is still going, the next is skipped, not stacked. A run missed while Forge was down runs once or is skipped, set per job. The nightly sweep is built in as the first job: it retries runs stuck past their time limit, flags tickets waiting on the owner longer than a set number of days, and writes a short summary to the log.
