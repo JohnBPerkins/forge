@@ -130,6 +130,7 @@ const STAGE_HEADINGS: Record<StageName, string> = {
   plan_review: "# Review a plan",
   implement: "# Implement a ticket",
   code_review: "# Review a change",
+  job: "# Run a scheduled job",
 };
 
 /**

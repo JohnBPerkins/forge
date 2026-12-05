@@ -11,7 +11,7 @@
 import type { Manifest } from "./manifest";
 
 // Run rows store these names; Phase 1 runs are all "implement".
-export const STAGE_NAMES = ["intake", "plan", "plan_review", "implement", "code_review"] as const;
+export const STAGE_NAMES = ["intake", "plan", "plan_review", "implement", "code_review", "job"] as const;
 export type StageName = (typeof STAGE_NAMES)[number];
 
 /** The manifest's `agents` keys: which model a stage runs on. */
@@ -31,6 +31,8 @@ export const STAGES: Record<StageName, Stage> = {
   plan_review: { name: "plan_review", prompt: "plan-review.md", role: "reviewer", access: "read-only" },
   implement: { name: "implement", prompt: "implement.md", role: "implementer", access: "read-write" },
   code_review: { name: "code_review", prompt: "code-review.md", role: "reviewer", access: "read-only" },
+  // A read-only job (task 11): the job's own instructions follow this prompt.
+  job: { name: "job", prompt: "job.md", role: "implementer", access: "read-only" },
 };
 
 export function isStageName(s: string): s is StageName {

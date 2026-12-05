@@ -23,6 +23,7 @@ test("each stage runs on its role's model", () => {
     plan_review: "opus-review",
     implement: "sonnet",
     code_review: "opus-review",
+    job: "sonnet",
   });
 });
 

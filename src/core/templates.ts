@@ -214,6 +214,31 @@ ${REVIEW_RESULT("code_review")}
 The change follows.
 `;
 
+export const JOB_PROMPT = `# Run a scheduled job
+
+${READ_ONLY}
+
+A job runs on a schedule. Its instructions follow this prompt. Do what they ask,
+and report what you found: what's worth the owner's attention, and nothing if
+nothing is. Your summary and notes are the job's output.
+
+When you are done, write \`.forge/result.json\` in this folder:
+
+\`\`\`json
+{
+  "version": 2,
+  "stage": "job",
+  "outcome": "success",
+  "summary": "What you found, in a few sentences.",
+  "notes": "The details, if there are any."
+}
+\`\`\`
+
+${OUTCOMES}
+
+The job's instructions follow.
+`;
+
 /** Each stage's built-in prompt; the control repo's `prompts/<file>` replaces it. */
 export const STAGE_PROMPTS: Record<StageName, string> = {
   intake: INTAKE_PROMPT,
@@ -221,4 +246,5 @@ export const STAGE_PROMPTS: Record<StageName, string> = {
   plan_review: PLAN_REVIEW_PROMPT,
   implement: IMPLEMENT_PROMPT,
   code_review: CODE_REVIEW_PROMPT,
+  job: JOB_PROMPT,
 };
