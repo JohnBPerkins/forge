@@ -3,9 +3,11 @@
  *
  * - Writers are tickets the implement flow runs (type `ticket`); intake and
  *   planning (ideas, epics) are readers and may run alongside them.
- * - Two writers whose declared paths overlap never run at once. A writer that
- *   declares no paths (a ticket the owner added) touches its whole project.
- * - A project's `implementers_per_repo` writers at most on one repo at once.
+ * - Two writers whose declared paths overlap never run at once. Planners
+ *   declare paths for every ticket they plan. A writer with no declared paths
+ *   (a ticket the owner added) isn't held: it gets its own PR, so a clash
+ *   shows up as a merge conflict there. Otherwise writers run side by side, up
+ *   to the project's `max_agents`.
  * - Order: Run next first, then work the owner just unblocked (sent back,
  *   approved, promoted), then round-robin between projects (the one that
  *   started work least recently first), then oldest.
@@ -16,47 +18,27 @@
 import type { Db } from "./db";
 import { pathsOf, type Ticket } from "./tickets";
 
-/** Stands for "the whole project": a writer with no declared paths. */
-const EVERYTHING = "*";
-
 export const isWriter = (t: Ticket): boolean => t.type === "ticket";
 
 const trim = (p: string) => p.replace(/\/+$/, "");
 const overlap = (a: string, b: string) => {
   const x = trim(a);
   const y = trim(b);
-  return x === EVERYTHING || y === EVERYTHING || x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
 };
 
-/** What a writer may change: its declared paths, or the whole project. */
-export function scope(t: Ticket): string[] {
-  const p = pathsOf(t);
-  return p.length === 0 ? [EVERYTHING] : p;
-}
-
-/** Whether two writers may change the same file. */
+/** Whether two writers declared paths that overlap. A writer with no declared paths overlaps nothing. */
 export function overlaps(a: Ticket, b: Ticket): boolean {
   if (a.project !== b.project) return false;
-  return scope(a).some((x) => scope(b).some((y) => overlap(x, y)));
+  const pb = pathsOf(b);
+  return pathsOf(a).some((x) => pb.some((y) => overlap(x, y)));
 }
 
-/** The repo folders a writer works in: the first part of each declared path, or every one. */
-export function reposOf(t: Ticket): string[] {
-  const s = scope(t);
-  return s.includes(EVERYTHING) ? [EVERYTHING] : [...new Set(s.map((p) => trim(p).split("/")[0]!))];
-}
-
-/** Whether `t` must wait for writers already running: an overlap, or its repo at its writer limit. */
-export function writerHold(t: Ticket, running: Ticket[], perRepo: number): string | null {
+/** Whether `t` must wait for a running writer whose declared paths overlap its own. */
+export function writerHold(t: Ticket, running: Ticket[]): string | null {
   if (!isWriter(t)) return null;
-  const writers = running.filter((w) => isWriter(w) && w.project === t.project);
-  const clash = writers.find((w) => overlaps(w, t));
-  if (clash !== undefined) return `its paths overlap #${clash.id}'s`;
-  for (const repo of reposOf(t)) {
-    const on = writers.filter((w) => reposOf(w).some((r) => r === repo || r === EVERYTHING || repo === EVERYTHING)).length;
-    if (on >= perRepo) return `${repo === EVERYTHING ? "its project" : repo} already has ${on} ${on === 1 ? "writer" : "writers"}`;
-  }
-  return null;
+  const clash = running.find((w) => isWriter(w) && overlaps(w, t));
+  return clash === undefined ? null : `its paths overlap #${clash.id}'s`;
 }
 
 /** The queue in the order the scheduler tries it. */
