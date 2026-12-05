@@ -105,6 +105,7 @@ permissions:
   push: "agent/*"
 egress: [github.com, registry.npmjs.org]   # the project's own hosts; Forge adds the model API for agents
 github_check: enforce               # or warn: run even if the repo check fails
+reviews: [plan, code]               # default both; each is a run on the reviewer's model
 agent_readable_ci_secrets: [NPM_READ_TOKEN]  # CI secrets agent PRs may read, if harmless when leaked
 mcp:                                # external MCP servers Forge calls for agents, with a token from secrets/
   sentry: { url: "https://mcp.sentry.dev/mcp", secret: mcp-sentry, stages: [plan, implement], tools: [search_issues, get_issue] }

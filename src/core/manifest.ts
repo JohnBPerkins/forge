@@ -57,6 +57,8 @@ export interface Manifest {
   agent_readable_ci_secrets: string[];
   /** External MCP servers Forge forwards to, by name (Phase 3 task 5). */
   mcp: Record<string, McpServer>;
+  /** Which review stages run (task 6), each a run on the reviewer's model. Default: both. */
+  reviews: ("plan" | "code")[];
 }
 
 /**
@@ -140,7 +142,7 @@ class Checker {
   }
 }
 
-const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress", "never_touch", "always_needs_you", "github_check", "agent_readable_ci_secrets", "mcp"] as const;
+const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress", "never_touch", "always_needs_you", "github_check", "agent_readable_ci_secrets", "mcp", "reviews"] as const;
 
 /** Validate a manifest's text. `file` names it in errors and must be `<project>.yaml`. */
 export function parseManifest(text: string, file: string): Manifest {
@@ -246,6 +248,8 @@ export function parseManifest(text: string, file: string): Manifest {
   }
 
   const mcp = mcpServers(c, top.mcp);
+  const reviews = top.reviews ?? ["plan", "code"];
+  if (!Array.isArray(reviews) || reviews.some((x) => x !== "plan" && x !== "code")) c.fail("reviews", "must list plan, code, both or neither");
 
   if (c.problems.length > 0) throw new ManifestError(file, c.problems);
   return {
@@ -269,6 +273,7 @@ export function parseManifest(text: string, file: string): Manifest {
     github_check: githubCheck as "enforce" | "warn",
     agent_readable_ci_secrets: ciSecrets,
     mcp,
+    reviews: reviews as ("plan" | "code")[],
   };
 }
 

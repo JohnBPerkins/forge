@@ -47,6 +47,7 @@ concurrency:
 permissions:
   push: "agent/*"
 egress: [registry.npmjs.org]
+reviews: []
 `,
   );
 

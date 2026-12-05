@@ -1,11 +1,13 @@
 /** Shared test fixtures: local bare "origins", run workspaces and a scripted agent's commits. */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { FakeAgent, type FakeAgentScript } from "../src/agents/fake";
 import { init } from "../src/commands/init";
 import { loadConfig } from "../src/core/config";
 import { openState } from "../src/core/db";
 import type { RepoSpec } from "../src/core/manifest";
 import { paths } from "../src/core/paths";
+import type { StageName } from "../src/core/stages";
 import { addTicket, transition } from "../src/core/tickets";
 import { git } from "../src/git/git";
 import { prepareWorkspace, type Workspace } from "../src/git/workspace";
@@ -76,6 +78,8 @@ export interface ToyOptions {
   limitsExtra?: string;
   /** More manifest lines, appended as written. */
   manifestExtra?: string;
+  /** Review stages to run; none unless a test asks, so other tests see one agent run per ticket. */
+  reviews?: ("plan" | "code")[];
 }
 
 /** A Forge home with a "toy" project over a local origin, and one claimed ticket. */
@@ -104,6 +108,7 @@ ${opts.limitsExtra ?? ""}concurrency:
 permissions:
   push: "agent/*"
 egress: [${(opts.egress ?? ["github.com"]).join(", ")}]
+reviews: [${(opts.reviews ?? []).join(", ")}]
 ${opts.manifestExtra ?? ""}`,
   );
   const db = openState(home);
@@ -117,3 +122,34 @@ ${opts.manifestExtra ?? ""}`,
   return { root, home, origin, db, ticketId: t.id, config: loadConfig(home) };
 }
 
+
+/** The first line of each stage's built-in prompt, which a staged agent goes by. */
+const STAGE_HEADINGS: Record<StageName, string> = {
+  intake: "# Turn an idea into a spec",
+  plan: "# Plan an epic",
+  plan_review: "# Review a plan",
+  implement: "# Implement a ticket",
+  code_review: "# Review a change",
+};
+
+/**
+ * One fake agent for several stages: it reads which stage it's in from its
+ * prompt's first line, runs that stage's script, and writes that stage's
+ * result. A list of results is used in turn, one per run of the stage (the
+ * last repeats).
+ */
+export function stagedAgent(stages: Partial<Record<StageName, { script?: string; result?: object | object[] }>>, extra: FakeAgentScript = {}): FakeAgent {
+  const branches = Object.entries(stages).map(([stage, v]) => {
+    const results = v.result === undefined ? [] : Array.isArray(v.result) ? v.result : [v.result];
+    const pick = results.map((r, i) => `${i === 0 ? "if" : "elif"} [ "$n" -le ${i + 1} ]${i === results.length - 1 ? " || true" : ""}; then printf %s '${JSON.stringify(r).replaceAll("'", "'\\''")}' > .forge/result.json`).join("\n");
+    const count = `.forge-${stage}-runs`;
+    return [
+      `if head -1 .forge/prompt.md | grep -qx '${STAGE_HEADINGS[stage as StageName]}'; then`,
+      `  n=$(( $(cat ../${count} 2>/dev/null || echo 0) + 1 )); echo $n > ../${count}`,
+      `  (\n${v.script ?? "true"}\n  )`,
+      results.length === 0 ? "" : `${pick}\nfi`,
+      "fi",
+    ].join("\n");
+  });
+  return new FakeAgent({ ...extra, script: branches.join("\n") });
+}

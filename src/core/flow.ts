@@ -22,7 +22,8 @@ import { recordEvent } from "./events";
 import { loadManifest, type AgentSpec, type Manifest } from "./manifest";
 import { paths } from "./paths";
 import { buildPrompt, loadPromptTemplate } from "./prompt";
-import { parseResult, RESULT_PATH, type ParseResult, type ResultFor } from "./result";
+import { parseResult, RESULT_PATH, type ParseResult, type ResultFor, type ReviewResult } from "./result";
+import { prReview, renderChange, returnOrWait } from "./reviews";
 import { agentFor, STAGES, type StageName } from "./stages";
 import { endRun, startRun, type Run, type RunState } from "./runs";
 import { getTicket, transition, type Ticket } from "./tickets";
@@ -121,11 +122,12 @@ export type StageOutcome<S extends StageName> =
 /**
  * One run of a read-only stage (intake, planning, review) for a ticket: the
  * project's repos in a sandbox, the stage's prompt and model, and its
- * result.json. Forge never fetches, checks or pushes what such a run commits;
+ * result.json, with `extra` (what it works on beyond the ticket) at the end of
+ * its prompt. Forge never fetches, checks or pushes what such a run commits;
  * its folders are deleted when it ends. The ticket's state is the caller's to
  * change.
  */
-export async function runStage<S extends StageName>(deps: FlowDeps, ticketId: number, stage: S): Promise<StageOutcome<S>> {
+export async function runStage<S extends StageName>(deps: FlowDeps, ticketId: number, stage: S, extra = ""): Promise<StageOutcome<S>> {
   if (STAGES[stage].access !== "read-only") throw new Error(`${stage} isn't a read-only stage; runTicket runs it`);
   const { db } = deps;
   const ticket = getTicket(db, ticketId);
@@ -149,7 +151,8 @@ export async function runStage<S extends StageName>(deps: FlowDeps, ticketId: nu
     folders.push(ws.root);
     recordEvent(db, { kind: "workspace", ticketId, runId: run.id, data: { branch: ws.branch, repos: ws.repos.map((r) => r.name) } });
     mkdirSync(join(ws.root, ".forge"));
-    writeFileSync(join(ws.root, PROMPT_PATH), buildPrompt(loadPromptTemplate(deps.home, stage), ticket, manifest));
+    // `extra` is what the stage works on beyond the ticket: a plan to review, a diff.
+    writeFileSync(join(ws.root, PROMPT_PATH), `${buildPrompt(loadPromptTemplate(deps.home, stage), ticket, manifest)}${extra === "" ? "" : `\n${extra.trimEnd()}\n`}`);
 
     const agent = await runAgent({ ...deps, runner: patient(deps, run) }, run, planFor(deps, ws, manifest, stage));
     if (agent.stopped === "shutdown") return fail("stopped", deps.signal?.reason === OWNER_STOP ? OWNER_STOP_REASON : SHUTDOWN_REASON);
@@ -255,15 +258,46 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       return end("needs_you", "failed", `check failed: ${failed?.name}${failed?.repo !== undefined ? ` (${failed.repo})` : ""}: ${failed?.summary}`);
     }
 
+    const cleanUp = () => {
+      for (const dir of [ws.root, join(paths(deps.home).repos, String(run.id))]) {
+        try {
+          rmSync(dir, { recursive: true, force: true });
+        } catch (e) {
+          recordEvent(db, { kind: "cleanup.failed", ticketId, runId: run.id, data: { dir, error: (e as Error).message } });
+        }
+      }
+    };
+
+    // Code review (task 6), before anything is pushed: a rejected change goes back to the implementer once.
+    let review: ReviewResult | null = null;
+    let reviewTrouble: string | null = null;
+    if (manifest.reviews.includes("code")) {
+      const r = await runStage(deps, ticketId, "code_review", await renderChange(ws, commits));
+      if (aborted(deps)) return stopped();
+      if (!r.ok) reviewTrouble = `Forge's code review didn't finish: ${r.reason}`;
+      else if (r.result.verdict === "reject") {
+        endRun(db, run, "failed", "code review asked for changes");
+        const back = returnOrWait(db, getTicket(db, ticketId)!, "code_review", r.result);
+        cleanUp();
+        return { runId: run.id, state: back.state, reason: back.reason, prs: [] };
+      } else review = r.result;
+    }
+
     const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.spendUsd, credentials: deps.credentials, github: deps.github });
-    // The PRs exist now, so a folder that won't delete is logged, not a failed ticket.
-    for (const dir of [ws.root, join(paths(deps.home).repos, String(run.id))]) {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-      } catch (e) {
-        recordEvent(db, { kind: "cleanup.failed", ticketId, runId: run.id, data: { dir, error: (e as Error).message } });
+    // The PRs exist now: a review that won't post, or a folder that won't delete, is logged, not a failed ticket.
+    if (review !== null || reviewTrouble !== null) {
+      for (const p of prs) {
+        const dir = ws.repos.find((x) => x.name === p.repo)?.dir ?? "";
+        const body = review === null ? { body: reviewTrouble!, comments: [] } : prReview(dir, review, null);
+        try {
+          await deps.github.commentReview(p.repo, p.pr.number, body);
+          recordEvent(db, { kind: "review.posted", ticketId, runId: run.id, data: { repo: p.repo, number: p.pr.number, comments: body.comments.length } });
+        } catch (e) {
+          recordEvent(db, { kind: "review.post_failed", ticketId, runId: run.id, data: { repo: p.repo, number: p.pr.number, error: (e as Error).message } });
+        }
       }
     }
+    cleanUp();
     return end("done", "succeeded", null, prs);
   } catch (e) {
     if (aborted(deps)) return stopped();

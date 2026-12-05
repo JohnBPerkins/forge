@@ -78,7 +78,7 @@ describe("a passing run", () => {
     const agent = new FakeAgent({ script: `cp .forge/prompt.md site/seen.md && git -C site add seen.md && ${COMMIT_HELLO}`, result: SUCCESS });
     await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent, github: new FakeGitHubClient() }, s.ticketId);
     const seen = await git(s.origin, ["show", `agent/${s.ticketId}:seen.md`]);
-    expect(seen).toContain("## Note from the owner");
+    expect(seen).toContain("## Note on the last attempt");
     expect(seen).toContain("Keep the file to one line.");
   });
 
