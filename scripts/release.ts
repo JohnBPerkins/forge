@@ -1,10 +1,11 @@
 /**
  * Builds Forge's release binaries into dist/release/ with a SHA256SUMS file:
- * `bun run release [--check-tag vX.Y.Z]`. CI runs it on a version tag (see
+ * `bun run release [--tag vX.Y.Z]`. CI runs it on a version tag (see
  * .github/workflows/release.yml); it also runs locally.
  *
- * `--check-tag` refuses to build unless the tag matches package.json's
- * version, so a release's binaries always report the version it's named for.
+ * `--tag` stamps the tag's version into the binaries, so a release's binaries
+ * always report the version it's named for, and releasing needs no version
+ * bump. Without it they report package.json's placeholder.
  * `--templates` also builds the sandbox templates (needs docker) as
  * `<name>-<hash>.tar.gz`, which an installed `forge up` fetches from its own
  * release.
@@ -14,6 +15,11 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { TEMPLATES, templateFile } from "../src/runner/templates";
 import { join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
+
+/** The version in a release tag (`v1.2.3`), or null if it isn't one. */
+export function tagVersion(tag: string | undefined): string | null {
+  return /^v(\d+\.\d+\.\d+)$/.exec(tag ?? "")?.[1] ?? null;
+}
 
 /** Validator is Linux on x64; the Mac builds are for running Forge locally. */
 export const TARGETS = [
@@ -31,13 +37,15 @@ export function sumsFile(entries: { name: string; sha: string }[]): string {
 }
 
 async function main(argv: string[]): Promise<number> {
-  const at = argv.indexOf("--check-tag");
+  let version = pkg.version;
+  const at = argv.indexOf("--tag");
   if (at >= 0) {
-    const tag = argv[at + 1];
-    if (tag !== `v${pkg.version}`) {
-      console.error(`release: tag ${tag ?? "(none)"} doesn't match package.json's version ${pkg.version}; bump the version, or tag v${pkg.version}`);
+    const v = tagVersion(argv[at + 1]);
+    if (v === null) {
+      console.error(`release: ${argv[at + 1] ?? "(none)"} isn't a version tag like v1.2.3`);
       return 1;
     }
+    version = v;
   }
   const out = join(import.meta.dir, "..", "dist", "release");
   rmSync(out, { recursive: true, force: true });
@@ -45,7 +53,7 @@ async function main(argv: string[]): Promise<number> {
   const built: { name: string; sha: string }[] = [];
   for (const t of TARGETS) {
     const file = join(out, t.name);
-    const p = Bun.spawnSync(["bun", "build", "--compile", "--minify", `--target=${t.target}`, "./src/cli.ts", "--outfile", file], {
+    const p = Bun.spawnSync(["bun", "build", "--compile", "--minify", `--target=${t.target}`, "--define", `FORGE_VERSION=${JSON.stringify(version)}`, "./src/cli.ts", "--outfile", file], {
       cwd: join(import.meta.dir, ".."),
       stdout: "inherit",
       stderr: "inherit",
@@ -69,7 +77,7 @@ async function main(argv: string[]): Promise<number> {
     }
   }
   writeFileSync(join(out, "SHA256SUMS"), sumsFile(built));
-  console.log(`release: forge ${pkg.version}, ${built.length} files and SHA256SUMS in dist/release`);
+  console.log(`release: forge ${version}, ${built.length} files and SHA256SUMS in dist/release`);
   return 0;
 }
 
