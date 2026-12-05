@@ -23,6 +23,11 @@ describe("rule 3: Forge only pushes to agent/* branches", () => {
     "refs/heads/agent/1/x",
     "refs/tags/agent/1",
     "feature/agent/1",
+    "agent/epic-",
+    "agent/epic-0",
+    "agent/epic-x",
+    "agent/epic-1/x",
+    "agent/epic/1",
   ])("refuses %p", (branch) => {
     expect(() => assertAgentBranch(branch)).toThrow(PushRefusedError);
   });
@@ -30,6 +35,11 @@ describe("rule 3: Forge only pushes to agent/* branches", () => {
   test("accepts agent/<ticket id>", () => {
     expect(assertAgentBranch("agent/42")).toBe("refs/heads/agent/42");
     expect(assertAgentBranch("refs/heads/agent/7")).toBe("refs/heads/agent/7");
+  });
+
+  test("accepts an epic's agent/epic-<epic id>", () => {
+    expect(assertAgentBranch("agent/epic-12")).toBe("refs/heads/agent/epic-12");
+    expect(assertAgentBranch("refs/heads/agent/epic-3")).toBe("refs/heads/agent/epic-3");
   });
 
   test("pushBranch refuses the default branch before running git", async () => {
