@@ -84,9 +84,14 @@ Out:
   - **Reviews are a manifest setting,** `reviews: [plan, code]`, both on by default: each is a run on the reviewer's model, so a project can turn either off. Tests turn them off unless they test them.
   - The prompt's note heading is now "Note on the last attempt", since a reviewer can write one too.
 
-- [ ] **7. Work scheduler**
+- [x] **7. Work scheduler**
   Never run two writers whose declared paths overlap; respect dependencies; per-project `max_agents` and `implementers_per_repo`; round-robin between projects; work the owner just unblocked goes first. Readers (intake, planning, review) may run alongside writers.
   *Done when:* tests cover each rule, including two overlapping tickets running one after the other.
+  *Changed:*
+  - **Writers** are tickets the implement flow runs; ideas and epics (intake, planning, their reviews) are readers and aren't held by the writer rules (`src/core/scheduler.ts`). A writer that declares no paths, such as a ticket the owner added, counts as touching its whole project, so it never runs beside another writer in that project.
+  - **`implementers_per_repo`** (new, default 1, the plan's "one writer per repo by default") caps writers per repo folder, taken from the first part of each declared path. Two tickets the owner added to one repo now run one after the other, even under a higher `max_agents`; raise `implementers_per_repo` and declare paths to run them side by side.
+  - **"Just unblocked"** is when the owner last sent a ticket back, approved its epic or promoted it (`unblocked_at`, migration 9, cleared when it starts). The order is Run next, then those, newest first, then the project that started work least recently, then oldest. The app's queue positions use the same order, though a ticket that has to wait is passed over.
+  - Dependencies and the epic's spend limit were already checked at claim time (task 4).
 
 - [ ] **8. Epic branches**
   Children branch from `agent/epic-<id>` and merge into it after their checks. A dependent ticket branches from the ticket it depends on. Every few minutes Forge dry-runs a merge of active branches (`git merge-tree`) and records a conflict the moment two collide; each conflict is also a problem (task 12). When all children are in, Forge opens one PR from the epic branch. Every branch stays inside `agent/*` (AGENTS.md rule 3).

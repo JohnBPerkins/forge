@@ -99,11 +99,12 @@ export function approveEpic(db: Db, home: string, epicId: number, by = "owner", 
     for (const [i, c] of dependencyOrder(plan).entries()) {
       const now = at.toISOString();
       const row = db
-        .query<Ticket, [string, string, string, string | null, number, string, string, string, string]>(
-          `INSERT INTO tickets (type, project, title, body, accept, parent_id, depends_on, paths, depth, state, created_at, updated_at)
-           VALUES ('ticket', ?, ?, ?, ?, ?, ?, ?, 1, 'queued', ?, ?) RETURNING *`,
+        .query<Ticket, [string, string, string, string | null, number, string, string, string, string, string]>(
+          // Approved by the owner just now: unblocked, so they go first.
+          `INSERT INTO tickets (type, project, title, body, accept, parent_id, depends_on, paths, depth, state, unblocked_at, created_at, updated_at)
+           VALUES ('ticket', ?, ?, ?, ?, ?, ?, ?, 1, 'queued', ?, ?, ?) RETURNING *`,
         )
-        .get(epic.project, c.title, c.body, c.accept, epicId, JSON.stringify(c.depends_on.map((k) => ids.get(k))), JSON.stringify(c.paths), now, now) as Ticket;
+        .get(epic.project, c.title, c.body, c.accept, epicId, JSON.stringify(c.depends_on.map((k) => ids.get(k))), JSON.stringify(c.paths), now, now, now) as Ticket;
       ids.set(c.key, row.id);
       recordEvent(db, { kind: "ticket.added", ticketId: row.id, data: { project: epic.project, title: c.title, epic: epicId } }, at);
       children.push(i < limit ? row : transition(db, row.id, "needs_you", `over epic #${epicId}'s limit of ${limit} tickets; queue it if you want it`, at));

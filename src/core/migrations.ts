@@ -237,4 +237,12 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE tickets ADD COLUMN depth INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    id: 9,
+    name: "work the owner unblocked",
+    sql: `
+      -- When the owner last put it back in the queue (Send back, Approve, Promote); it goes first. Cleared when claimed.
+      ALTER TABLE tickets ADD COLUMN unblocked_at TEXT;
+    `,
+  },
 ];

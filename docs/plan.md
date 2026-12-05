@@ -96,7 +96,7 @@ limits:
   ticket_depth: 2                   # default 2: proposals deeper than this wait for the owner
 concurrency:
   max_agents: 3
-  implementers_per_repo: 1          # Phase 3
+  implementers_per_repo: 1          # default 1: writers on one repo at once
 always_needs_you:                   # PRs touching these wait for the owner
   - "**/billing/**"
   - "**/auth/**"
