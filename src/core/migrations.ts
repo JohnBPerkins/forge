@@ -245,4 +245,11 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE tickets ADD COLUMN unblocked_at TEXT;
     `,
   },
+  {
+    id: 10,
+    name: "the model each run used",
+    sql: `
+      ALTER TABLE runs ADD COLUMN model TEXT;
+    `,
+  },
 ];
