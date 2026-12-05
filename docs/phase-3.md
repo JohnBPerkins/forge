@@ -41,9 +41,16 @@ Out:
   - **Every finished intake waits in Needs you**, with its spec shown: "spec ready for <project>", or "proposes a new project". A project Forge doesn't run is refused. Task 4 makes a spec with a known project go straight to planning instead; Send back reruns intake with the owner's note.
   - **Approving a new project** (creating its manifest and repo) isn't built: the owner adds the project, then sends the idea back.
 
-- [ ] **3. Backlog in Forge**
+- [x] **3. Backlog in Forge**
   A backlog per project, plus one for ideas without a project. Items are accepted but not scheduled: they don't run, don't use budget and don't appear in Needs you. The path is inbox → backlog → epic: any idea, proposed ticket or sent-back plan can be parked with one action instead of rejected, and promoting an item sends it to planning with its notes and links. An item holds a title, why it matters, rough size, priority, tags, links to tickets, PRs and problems, and an optional "revisit on" date that brings it back to Needs you. App screens only. Once this works, `docs/backlog.md` is imported as the forge project's backlog and the file is retired.
   *Done when:* an idea can be parked, comes back on its revisit date, and is promoted into a planned epic with its notes carried along.
+  *Changed:*
+  - **Built after task 4,** whose planner promotion needs.
+  - **A backlog item is a ticket in a new `parked` state** (migration 7 rebuilds the table for it and adds `why`, `size`, `tags`, `links`, `revisit_on`; priority is the ticket's existing one). Park works from Needs you, the queue or a failed ticket; Promote, Revisit and Drop are the ways out (`src/core/backlog.ts`). Items without a project (`""`) are the ideas backlog.
+  - **Promote** sends an item without a project to intake, and one in a project to planning as an epic, with its spec (or text), "Why it matters" and links in what the planner reads. A parked plan is planned afresh.
+  - **Revisit** runs on the loop's poll for now (task 11's scheduler takes it over): on its day, an item goes back to Needs you once.
+  - **The app** has a Backlog view (highest priority first), Park on waiting and queued work, Promote and Drop with the item's fields edited in place, and "Park in the backlog" in quick entry. Links can be set through the API (`POST /api/tickets/:id/backlog`) but not yet in the app.
+  - **Importing `docs/backlog.md`** is a one-off script, `bun run import-backlog [--project forge]`, run on validator (docs/validator.md). The file is retired once that's done.
 
 - [x] **4. Epics**
   The planner turns a spec into an epic of child tickets, each with declared paths, an acceptance test, and dependencies. The main window shows each epic with Approve, Send back and Reject, through the admin API. Approval covers every child inside the epic's scope and limits (`spend_per_epic_usd`, `child_tickets_per_epic`, `ticket_depth`).
