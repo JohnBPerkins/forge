@@ -26,7 +26,7 @@ export const CRASH_REASON = "Forge stopped while this ticket was running (crash 
  * Move the first queued ticket that may start to `running`, in one
  * transaction, trying them in the scheduler's order (src/core/scheduler.ts).
  * A ticket waits for its dependencies, its epic's money, its project's
- * `max_agents`, writers whose paths it overlaps or its repo's writer limit, a
+ * `max_agents`, writers whose paths it overlaps, a
  * pause, or a spend cap (which pauses its project here, with the reason).
  * Nothing is claimed while the machine is paused or full. Null when nothing fits.
  */
@@ -36,7 +36,6 @@ export function claimNext(
   maxAgents: (project: string) => number,
   caps: (project: string) => Headroom[] = () => [],
   perEpic: (project: string) => number | null = () => null,
-  perRepo: (project: string) => number = () => 1,
 ): Ticket | null {
   return db.transaction(() => {
     if (pauseOf(db, MACHINE) !== null) return null;
@@ -46,8 +45,8 @@ export function claimNext(
     for (const r of running) perProject.set(r.project, (perProject.get(r.project) ?? 0) + 1);
     const queued = queueOrder(db, db.query<Ticket, []>("SELECT * FROM tickets WHERE state = 'queued'").all());
     for (const t of queued) {
-      // Two writers on the same paths, or more than a repo allows, never run at once; readers aren't held.
-      if (writerHold(t, running, perRepo(t.project)) !== null) continue;
+      // Two writers on the same declared paths never run at once; readers aren't held.
+      if (writerHold(t, running) !== null) continue;
       // An epic's child waits for its dependencies, and for the owner once the epic's money is spent.
       const hold = epicHold(db, t, perEpic(t.project));
       if (hold !== null) {
@@ -86,17 +85,6 @@ export function manifestCaps(db: Db, home: string, config: Config): (project: st
 }
 
 /** A project's `max_agents`. A project whose manifest won't load gets 1, so its ticket fails visibly. */
-/** A project's `implementers_per_repo`; 1 if its manifest won't load. */
-export function manifestPerRepo(home: string): (project: string) => number {
-  return (project) => {
-    try {
-      return loadManifest(home, project).concurrency.implementers_per_repo;
-    } catch {
-      return 1;
-    }
-  };
-}
-
 /** A project's `spend_per_epic_usd`, or null if its manifest won't load. */
 export function manifestPerEpic(home: string): (project: string) => number | null {
   return (project) => {
@@ -237,7 +225,7 @@ export class Loop {
 
   private claim(): Ticket | null {
     const { db, home, config } = this.deps;
-    return this.stopping ? null : claimNext(db, config, this.deps.maxAgents, manifestCaps(db, home, config), manifestPerEpic(home), manifestPerRepo(home));
+    return this.stopping ? null : claimNext(db, config, this.deps.maxAgents, manifestCaps(db, home, config), manifestPerEpic(home));
   }
 
   private launch(t: Ticket): void {
