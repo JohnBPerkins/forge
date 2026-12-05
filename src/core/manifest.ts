@@ -37,6 +37,8 @@ export interface Manifest {
     spend_per_epic_usd: number;
     /** Children an approval queues; the rest of a bigger plan wait for the owner. */
     child_tickets_per_epic: number;
+    /** How deep proposals may go: planned children are 1, a proposal from one is 2. */
+    ticket_depth: number;
   };
   concurrency: { max_agents: number };
   permissions: { push: "agent/*" };
@@ -53,6 +55,21 @@ export interface Manifest {
    * they leak, such as a read-only token for public images.
    */
   agent_readable_ci_secrets: string[];
+  /** External MCP servers Forge forwards to, by name (Phase 3 task 5). */
+  mcp: Record<string, McpServer>;
+}
+
+/**
+ * An external MCP server. Agents never reach it: Forge calls it on their
+ * behalf, adding the token from `secrets/<secret>`, and only for the listed
+ * stages and tools.
+ */
+export interface McpServer {
+  url: string;
+  /** A file in secrets/ holding a token sent as `Authorization: Bearer`, or null for none. */
+  secret: string | null;
+  stages: string[];
+  tools: string[];
 }
 
 /** A GitHub Actions secret name. */
@@ -79,6 +96,7 @@ const PRIVATE_SUFFIXES = [".internal", ".localhost", ".local", ".home.arpa", ".t
 /** The starting limits decided on 2026-12-05; Phase 5 tunes them from real costs. */
 export const DEFAULT_SPEND_PER_EPIC = 40;
 export const DEFAULT_CHILDREN_PER_EPIC = 5;
+export const DEFAULT_TICKET_DEPTH = 2;
 
 export const AGENT = /^claude-code\/([A-Za-z0-9._-]+)$/;
 
@@ -122,7 +140,7 @@ class Checker {
   }
 }
 
-const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress", "never_touch", "always_needs_you", "github_check", "agent_readable_ci_secrets"] as const;
+const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress", "never_touch", "always_needs_you", "github_check", "agent_readable_ci_secrets", "mcp"] as const;
 
 /** Validate a manifest's text. `file` names it in errors and must be `<project>.yaml`. */
 export function parseManifest(text: string, file: string): Manifest {
@@ -185,13 +203,14 @@ export function parseManifest(text: string, file: string): Manifest {
   const planner = agents?.planner === undefined ? implementer : agent("planner");
   const reviewer = agents?.reviewer === undefined ? implementer : agent("reviewer");
 
-  const limits = c.object(top.limits, "limits", ["spend_per_run_usd", "minutes_per_run", "spend_per_day_usd", "spend_per_month_usd", "spend_per_epic_usd", "child_tickets_per_epic"]);
+  const limits = c.object(top.limits, "limits", ["spend_per_run_usd", "minutes_per_run", "spend_per_day_usd", "spend_per_month_usd", "spend_per_epic_usd", "child_tickets_per_epic", "ticket_depth"]);
   const spend = limits && c.positive(limits.spend_per_run_usd, "limits.spend_per_run_usd", false);
   const minutes = limits && c.positive(limits.minutes_per_run, "limits.minutes_per_run", false);
   const perDay = limits?.spend_per_day_usd === undefined ? null : (c.positive(limits.spend_per_day_usd, "limits.spend_per_day_usd", false) ?? null);
   const perMonth = limits?.spend_per_month_usd === undefined ? null : (c.positive(limits.spend_per_month_usd, "limits.spend_per_month_usd", false) ?? null);
   const perEpic = limits?.spend_per_epic_usd === undefined ? DEFAULT_SPEND_PER_EPIC : c.positive(limits.spend_per_epic_usd, "limits.spend_per_epic_usd", false);
   const children = limits?.child_tickets_per_epic === undefined ? DEFAULT_CHILDREN_PER_EPIC : c.positive(limits.child_tickets_per_epic, "limits.child_tickets_per_epic", true);
+  const depth = limits?.ticket_depth === undefined ? DEFAULT_TICKET_DEPTH : c.positive(limits.ticket_depth, "limits.ticket_depth", true);
 
   const concurrency = c.object(top.concurrency, "concurrency", ["max_agents"]);
   const maxAgents = concurrency && c.positive(concurrency.max_agents, "concurrency.max_agents", true);
@@ -226,6 +245,8 @@ export function parseManifest(text: string, file: string): Manifest {
       });
   }
 
+  const mcp = mcpServers(c, top.mcp);
+
   if (c.problems.length > 0) throw new ManifestError(file, c.problems);
   return {
     project: project as string,
@@ -238,6 +259,7 @@ export function parseManifest(text: string, file: string): Manifest {
       spend_per_month_usd: perMonth,
       spend_per_epic_usd: perEpic as number,
       child_tickets_per_epic: children as number,
+      ticket_depth: depth as number,
     },
     concurrency: { max_agents: maxAgents as number },
     permissions: { push: "agent/*" },
@@ -246,7 +268,45 @@ export function parseManifest(text: string, file: string): Manifest {
     always_needs_you: alwaysNeedsYou,
     github_check: githubCheck as "enforce" | "warn",
     agent_readable_ci_secrets: ciSecrets,
+    mcp,
   };
+}
+
+const MCP_NAME = /^[a-z][a-z0-9-]{0,30}$/;
+const SECRET_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const TOOL_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+const STAGES = ["intake", "plan", "plan_review", "implement", "code_review"];
+
+/** The `mcp` map: each server's https URL, optional secret file, stages and tools. */
+function mcpServers(c: Checker, v: unknown): Record<string, McpServer> {
+  const out: Record<string, McpServer> = {};
+  if (v === undefined) return out;
+  if (!isRecord(v)) {
+    c.fail("mcp", "must be a map of server names");
+    return out;
+  }
+  for (const [name, raw] of Object.entries(v)) {
+    const f = `mcp.${name}`;
+    if (!MCP_NAME.test(name)) c.fail(f, "server names are lowercase letters, digits and dashes");
+    const s = c.object(raw, f, ["url", "secret", "stages", "tools"]);
+    if (s === undefined) continue;
+    const url = c.string(s.url, `${f}.url`);
+    if (url !== undefined && URL.parse(url)?.protocol !== "https:") c.fail(`${f}.url`, "must be an https:// URL");
+    const secret = s.secret === undefined ? null : c.string(s.secret, `${f}.secret`);
+    if (typeof secret === "string" && !SECRET_FILE.test(secret)) c.fail(`${f}.secret`, "must be a file name in secrets/");
+    const stages = s.stages;
+    if (!Array.isArray(stages) || stages.length === 0 || stages.some((x) => !STAGES.includes(x as string))) {
+      c.fail(`${f}.stages`, `must list stages from ${STAGES.join(", ")}`);
+    }
+    const tools = s.tools;
+    if (!Array.isArray(tools) || tools.length === 0 || tools.some((x) => typeof x !== "string" || !TOOL_NAME.test(x))) {
+      c.fail(`${f}.tools`, "must list the tool names agents may call");
+    }
+    if (url !== undefined && Array.isArray(stages) && Array.isArray(tools)) {
+      out[name] = { url, secret: secret ?? null, stages: stages as string[], tools: tools as string[] };
+    }
+  }
+  return out;
 }
 
 /** An optional list of repo paths: a folder ending in `/` or a glob, relative, without `..`. */
