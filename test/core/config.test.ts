@@ -30,7 +30,15 @@ describe("parseConfig", () => {
       owners: [],
       spend_per_month_usd: null,
       intake_agent: { tool: "claude-code", model: "opus" },
+      time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      flag_waiting_days: 3,
     });
+  });
+
+  test("time_zone and flag_waiting_days", () => {
+    expect(parseConfig(`${valid}time_zone: Asia/Tokyo\nflag_waiting_days: 5\n`, FILE, HOME)).toMatchObject({ time_zone: "Asia/Tokyo", flag_waiting_days: 5 });
+    expect(() => parseConfig(`${valid}time_zone: Mars/Olympus\n`, FILE, HOME)).toThrow('"time_zone"');
+    expect(() => parseConfig(`${valid}flag_waiting_days: 0\n`, FILE, HOME)).toThrow('"flag_waiting_days"');
   });
 
   test("intake_agent names the agent that turns ideas into specs", () => {

@@ -18,6 +18,7 @@ import { recordEvent } from "./events";
 import { ManifestError, parseManifest } from "./manifest";
 import { paths } from "./paths";
 import { STAGES } from "./stages";
+import { JobError, parseJob } from "./jobs";
 
 export class ControlError extends Error {}
 
@@ -43,13 +44,23 @@ const SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "protocol.file.allow=alway
 
 /** Problems with the control files at `commit`, read from git without checking them out. */
 export async function controlProblems(dir: string, commit: string): Promise<string[]> {
-  const files = (await git(dir, [...SAFE, "ls-tree", "-r", "--name-only", commit, "--", "projects", "prompts"])).split("\n").filter((f) => f !== "");
+  const files = (await git(dir, [...SAFE, "ls-tree", "-r", "--name-only", commit, "--", "projects", "prompts", "jobs"])).split("\n").filter((f) => f !== "");
   const problems: string[] = [];
   for (const f of files.filter((f) => /^projects\/[^/]+\.yaml$/.test(f))) {
     try {
       parseManifest(await git(dir, [...SAFE, "show", `${commit}:${f}`]), f);
     } catch (e) {
       if (e instanceof ManifestError) problems.push(...e.problems.map((p) => `${f}: ${p}`));
+      else throw e;
+    }
+  }
+  // Jobs (task 11): each file valid, its prompt there.
+  for (const f of files.filter((f) => /^jobs\/[^/]+\.yaml$/.test(f))) {
+    try {
+      const job = parseJob(f.slice("jobs/".length, -".yaml".length), await git(dir, [...SAFE, "show", `${commit}:${f}`]));
+      if (!files.includes(`prompts/${job.prompt}`)) problems.push(`${f}: "prompt": prompts/${job.prompt} doesn't exist`);
+    } catch (e) {
+      if (e instanceof JobError) problems.push(...e.problems.map((p) => `${f}: ${p}`));
       else throw e;
     }
   }

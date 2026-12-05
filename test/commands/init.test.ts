@@ -43,6 +43,7 @@ describe("forge init", () => {
       "prompts/code-review.md",
       "prompts/implement.md",
       "prompts/intake.md",
+      "prompts/job.md",
       "prompts/plan-review.md",
       "prompts/plan.md",
     ]);

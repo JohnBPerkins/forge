@@ -77,7 +77,12 @@ export interface ReviewResult extends Common {
   comments: ReviewComment[];
 }
 
-export type ForgeResult = ImplementResult | IntakeResult | PlanResult | ReviewResult;
+/** A read-only job's report: its summary and notes are the findings. */
+export interface JobResult extends Common {
+  stage: "job";
+}
+
+export type ForgeResult = ImplementResult | IntakeResult | PlanResult | ReviewResult | JobResult;
 
 export type ResultFor<S extends StageName> = S extends "implement"
   ? ImplementResult
@@ -85,7 +90,9 @@ export type ResultFor<S extends StageName> = S extends "implement"
     ? IntakeResult
     : S extends "plan"
       ? PlanResult
-      : ReviewResult;
+      : S extends "job"
+        ? JobResult
+        : ReviewResult;
 
 export type ParseResult<R extends ForgeResult = ForgeResult> = { ok: true; value: R } | { ok: false; errors: string[] };
 
@@ -97,6 +104,7 @@ const STAGE_KEYS: Record<StageName, string[]> = {
   plan: ["children"],
   plan_review: ["verdict", "comments"],
   code_review: ["verdict", "comments"],
+  job: [],
 };
 const MAX_SUMMARY = 4000;
 const MAX_PROPOSED = 10;
@@ -247,6 +255,7 @@ const STAGE_PARSERS: Record<StageName, StageParser> = {
 
   plan_review: (d, success, errors) => review(d, success, errors),
   code_review: (d, success, errors) => review(d, success, errors),
+  job: () => ({}),
 };
 
 function review(d: Obj, success: boolean, errors: string[]): Obj {

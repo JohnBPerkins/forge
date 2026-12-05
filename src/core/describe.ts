@@ -27,6 +27,14 @@ export function describe(e: ForgeEvent): string[] {
       return [`started (${s(d.stage)})`];
     case "workspace":
       return (d.repos as string[]).length === 0 ? ["an empty run folder, no repos"] : [`cloned ${(d.repos as string[]).join(", ")} on ${s(d.branch)}`];
+    case "job.fired":
+      return [`queued by the ${s(d.job)} job`];
+    case "job.output":
+      return [`${s(d.job)} found: ${s(d.summary)}${d.to === "backlog" ? " (added to the backlog)" : ""}`, ...indent(d.notes)];
+    case "sweep.stuck":
+      return [`stuck for ${s(d.minutes)} minutes; the nightly sweep restarted it`];
+    case "sweep.waiting":
+      return [`waiting on you for ${s(d.days)} days`];
     case "model.step_up":
       return [`stepping up to ${s(d.model)}: ${s(d.why)}`];
     case "epic.merged":

@@ -8,7 +8,7 @@ export const TICKET_STATES = ["queued", "running", "needs_you", "done", "failed"
 export type TicketState = (typeof TICKET_STATES)[number];
 
 /** A ticket to implement, an idea for intake (Phase 3 task 2), or an epic (task 4). */
-export type TicketType = "ticket" | "idea" | "epic";
+export type TicketType = "ticket" | "idea" | "epic" | "job";
 
 /** An idea's project before intake picks one. */
 export const NO_PROJECT = "";
@@ -50,6 +50,8 @@ export interface Ticket {
   depth: number;
   /** When the owner last put it back in the queue; the scheduler runs it first. */
   unblocked_at: string | null;
+  /** The job a ticket was made for (jobs/<name>.yaml); a read-only job's run has type `job`. */
+  job: string | null;
   created_at: string;
   updated_at: string;
 }
