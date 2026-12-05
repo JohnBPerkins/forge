@@ -13,6 +13,7 @@ import type { Db } from "./db";
 import { recordEvent } from "./events";
 import type { PlannedTicket, ReviewResult } from "./result";
 import { transition, type Ticket } from "./tickets";
+import { reportProblem } from "./problems";
 import { git } from "../git/git";
 import type { Commit, Workspace } from "../git/workspace";
 import type { Review } from "../git/github";
@@ -46,6 +47,14 @@ export function reviewNote(who: string, r: ReviewResult): string {
  */
 export function returnOrWait(db: Db, ticket: Ticket, stage: "plan_review" | "code_review", r: ReviewResult): { state: "queued" | "needs_you"; reason: string } {
   const who = stage === "plan_review" ? "The plan reviewer" : "The code reviewer";
+  reportProblem(db, {
+    kind: "review",
+    project: ticket.project,
+    title: `${who} rejected work in ${ticket.project}: ${r.summary.split("\n")[0]!.slice(0, 120)}`,
+    key: `${stage} ${r.summary}`,
+    ticketId: ticket.id,
+    detail: reviewNote(who, r),
+  });
   if (autoReturns(db, ticket.id, stage) < AUTO_RETURNS) {
     const reason = `${who.toLowerCase()} asked for changes; trying again with its comments`;
     db.transaction(() => {
