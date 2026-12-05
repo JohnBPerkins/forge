@@ -1,12 +1,21 @@
 /** Tickets and their states. The only way a ticket changes state is `transition`. */
 import type { Db } from "./db";
 import { recordEvent } from "./events";
+import type { Spec } from "./result";
 
 export const TICKET_STATES = ["queued", "running", "needs_you", "done", "failed", "closed"] as const;
 export type TicketState = (typeof TICKET_STATES)[number];
 
+/** A ticket to implement, an idea for intake (Phase 3 task 2), or an epic (task 4). */
+export type TicketType = "ticket" | "idea" | "epic";
+
+/** An idea's project before intake picks one. */
+export const NO_PROJECT = "";
+
 export interface Ticket {
   id: number;
+  type: TicketType;
+  /** NO_PROJECT for an idea intake hasn't placed yet. */
   project: string;
   title: string;
   body: string;
@@ -17,6 +26,8 @@ export interface Ticket {
   note: string | null;
   /** Run next raises it; the queue runs highest first, then oldest. */
   priority: number;
+  /** Intake's spec for an idea, as JSON; null until there is one. */
+  spec: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -64,6 +75,44 @@ export function addTicket(db: Db, t: NewTicket, at: Date = new Date()): Ticket {
     recordEvent(db, { kind: "ticket.added", ticketId: row.id, data: { project: t.project, title: t.title } }, at);
     return row;
   })();
+}
+
+/** A one-line title for an idea: its first line, cut to 80 characters. */
+export function ideaTitle(text: string): string {
+  const first = text.trim().split("\n")[0]!.trim();
+  return first.length <= 80 ? first : `${first.slice(0, 79).trimEnd()}…`;
+}
+
+/** Store an idea for intake: no project yet, its text as the body. */
+export function addIdea(db: Db, text: string, at: Date = new Date()): Ticket {
+  const now = at.toISOString();
+  return db.transaction(() => {
+    const row = db
+      .query<Ticket, [string, string, string, string]>(
+        `INSERT INTO tickets (type, project, title, body, state, created_at, updated_at)
+         VALUES ('idea', '', ?, ?, 'queued', ?, ?) RETURNING *`,
+      )
+      .get(ideaTitle(text), text.trim(), now, now) as Ticket;
+    recordEvent(db, { kind: "ticket.added", ticketId: row.id, data: { type: "idea", project: NO_PROJECT, title: row.title } }, at);
+    return row;
+  })();
+}
+
+/** Record intake's spec on an idea: its project (if it named an existing one), title and spec. */
+export function setSpec(db: Db, id: number, spec: Spec, at: Date = new Date()): Ticket {
+  return db.transaction(() => {
+    const row = db
+      .query<Ticket, [string, string, string, string, number]>("UPDATE tickets SET project = ?, title = ?, spec = ?, updated_at = ? WHERE id = ? AND type = 'idea' RETURNING *")
+      .get(spec.project ?? NO_PROJECT, spec.title, JSON.stringify(spec), at.toISOString(), id);
+    if (row === null) throw new Error(`ticket ${id} isn't an idea`);
+    recordEvent(db, { kind: "spec", ticketId: id, data: { ...spec } }, at);
+    return row;
+  })();
+}
+
+/** An idea's spec, parsed; null when it has none. */
+export function specOf(t: Ticket): Spec | null {
+  return t.spec === null ? null : (JSON.parse(t.spec) as Spec);
 }
 
 export function getTicket(db: Db, id: number): Ticket | null {

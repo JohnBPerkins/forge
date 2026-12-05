@@ -186,6 +186,20 @@ describe("admin API: the main window", () => {
     expect((await a.call("POST", "/api/tickets", { project: "toy", title: "two\nlines" })).status).toBe(400);
   });
 
+  test("quick entry adds an idea with no project, for intake", async () => {
+    let poked = 0;
+    const a = await api({ stopTicket: () => false, poke: () => poked++, stopAll: async () => {} });
+    const r = await a.call("POST", "/api/ideas", { text: "Add an RSS feed.\nPosts only." });
+    expect(r.status).toBe(201);
+    expect(r.body.ticket).toMatchObject({ type: "idea", project: "", title: "Add an RSS feed.", body: "Add an RSS feed.\nPosts only.", state: "queued" });
+    expect(poked).toBe(1);
+    expect((await a.call("POST", "/api/ideas", { text: "  " })).status).toBe(400);
+    expect((await a.call("POST", "/api/ideas", {})).status).toBe(400);
+    const board = await a.call("GET", "/api/board");
+    const items = board.body.items as { title: string }[];
+    expect(items.find((i) => i.title === "Add an RSS feed.")).toMatchObject({ kind: "queued", type: "idea" });
+  });
+
   test("Send back queues a ticket with a note; Reject and Remove close tickets", async () => {
     const a = await api();
     const { db, ticketId } = a.forge;

@@ -18,7 +18,7 @@ import type { Db } from "../core/db";
 import { eventsAfter, latestEventId, recordEvent } from "../core/events";
 import { ManifestError, loadManifest } from "../core/manifest";
 import { runLogAfter } from "../core/runlog";
-import { addTicket, getTicket, listTickets, runNext, sendBack, transition, TransitionError } from "../core/tickets";
+import { addIdea, addTicket, getTicket, listTickets, runNext, sendBack, transition, TransitionError } from "../core/tickets";
 import { checkProject } from "../checks/repo-check";
 import type { GitHubClient } from "../git/github";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
@@ -221,6 +221,18 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
           ...(text !== undefined && { body: text.trim() }),
           ...(accept !== undefined && { accept: accept.trim() }),
         });
+        deps.control?.poke();
+        return json({ ticket: t }, 201);
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/ideas$/,
+      async (req) => {
+        const b = await body(req);
+        const text = str(b, "text", true)!;
+        if (text.trim() === "") throw new HttpError(400, "text: the idea is empty");
+        const t = addIdea(db, text);
         deps.control?.poke();
         return json({ ticket: t }, 201);
       },

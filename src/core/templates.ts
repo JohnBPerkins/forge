@@ -10,6 +10,7 @@ sandboxes: 3          # sandboxes this machine may run at once
 admin_port: 7420      # the app and admin API, on 127.0.0.1 only; publish it with tailscale serve
 owners: []            # Tailscale logins allowed to use the app, e.g. [you@example.com]
 # spend_per_month_usd: 200   # pause all work once this month's API-equivalent spend reaches it
+# intake_agent: claude-code/opus   # the agent that turns ideas into specs (default: opus)
 `;
 
 export const EXAMPLE_MANIFEST = `# Example project. Copy this file to projects/<name>.yaml and edit it.

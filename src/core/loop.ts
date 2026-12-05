@@ -10,6 +10,7 @@ import type { Config } from "./config";
 import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { OWNER_STOP, runTicket, type FlowDeps, type FlowOutcome } from "./flow";
+import { runIntake } from "./intake";
 import { loadManifest } from "./manifest";
 import { endRun, type Run } from "./runs";
 import { QUEUE_ORDER, transition, type Ticket } from "./tickets";
@@ -50,6 +51,11 @@ export function claimNext(
     }
     return null;
   })();
+}
+
+/** What a claimed ticket runs: intake for an idea, the implement flow for a ticket. */
+function work(t: Ticket): (deps: FlowDeps, id: number) => Promise<FlowOutcome> {
+  return t.type === "idea" ? runIntake : runTicket;
 }
 
 /** The spend caps for a project's next run, from its manifest and config. None if the manifest won't load. */
@@ -165,7 +171,7 @@ export class Loop {
     if (t === null) return null;
     this.log(`ticket ${t.id}: claimed (${t.project}: ${t.title})`);
     try {
-      const o = await runTicket(this.flowDeps(t.id), t.id);
+      const o = await work(t)(this.flowDeps(t.id), t.id);
       this.report(t, o);
       return o;
     } finally {
@@ -195,7 +201,7 @@ export class Loop {
 
   private launch(t: Ticket): void {
     this.log(`ticket ${t.id}: claimed (${t.project}: ${t.title})`);
-    const p = runTicket(this.flowDeps(t.id), t.id)
+    const p = work(t)(this.flowDeps(t.id), t.id)
       .then((o) => this.report(t, o))
       .catch((e: unknown) => this.log(`ticket ${t.id}: Forge error: ${(e as Error).message}`))
       .finally(() => {

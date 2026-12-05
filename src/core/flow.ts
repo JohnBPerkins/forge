@@ -18,7 +18,7 @@ import type { Runner } from "../runner/runner";
 import type { Config } from "./config";
 import type { Db } from "./db";
 import { recordEvent } from "./events";
-import { loadManifest, type Manifest } from "./manifest";
+import { loadManifest, type AgentSpec, type Manifest } from "./manifest";
 import { paths } from "./paths";
 import { buildPrompt, loadPromptTemplate } from "./prompt";
 import { parseResult, RESULT_PATH, type ParseResult, type ResultFor } from "./result";
@@ -65,7 +65,7 @@ export const OWNER_STOP = "owner";
 export const OWNER_STOP_REASON = "Stopped by you";
 
 /** A function, not an inline check, so TypeScript doesn't assume it can't change across an await. */
-const aborted = (deps: FlowDeps): boolean => deps.signal?.aborted === true;
+export const aborted = (deps: FlowDeps): boolean => deps.signal?.aborted === true;
 
 export interface FlowOutcome {
   runId: number;
@@ -74,7 +74,7 @@ export interface FlowOutcome {
   prs: Published[];
 }
 
-interface AgentOutcome {
+export interface AgentOutcome {
   code: number;
   /** Why Forge stopped the sandbox early, if it did. */
   stopped: "time" | "spend" | "cap" | "shutdown" | null;
@@ -101,7 +101,7 @@ export async function runTicket(deps: FlowDeps, ticketId: number): Promise<FlowO
 }
 
 /** The runner, waiting at Docker Hub's pull limit rather than failing (src/runner/patient.ts). */
-function patient(deps: FlowDeps, run: Run): Runner {
+export function patient(deps: FlowDeps, run: Run): Runner {
   return patientRunner(deps.runner, {
     ...(deps.signal !== undefined && { signal: deps.signal }),
     ...(deps.busyDelaysMs !== undefined && { delaysMs: deps.busyDelaysMs }),
@@ -147,7 +147,7 @@ export async function runStage<S extends StageName>(deps: FlowDeps, ticketId: nu
     mkdirSync(join(ws.root, ".forge"));
     writeFileSync(join(ws.root, PROMPT_PATH), buildPrompt(loadPromptTemplate(deps.home, stage), ticket, manifest));
 
-    const agent = await runAgent({ ...deps, runner: patient(deps, run) }, run, ws, manifest, stage);
+    const agent = await runAgent({ ...deps, runner: patient(deps, run) }, run, planFor(deps, ws, manifest, stage));
     if (agent.stopped === "shutdown") return fail("stopped", deps.signal?.reason === OWNER_STOP ? OWNER_STOP_REASON : SHUTDOWN_REASON);
     if (agent.stopped === "time") return fail("stopped", `stopped after the ${manifest.limits.minutes_per_run}-minute limit`);
     if (agent.stopped === "cap") return fail("stopped", `stopped at ${agent.cap?.label}; work is paused until you resume it`);
@@ -209,7 +209,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     mkdirSync(join(ws.root, ".forge"));
     writeFileSync(join(ws.root, PROMPT_PATH), buildPrompt(loadPromptTemplate(deps.home, "implement"), ticket, manifest));
 
-    const agent = await runAgent(deps, run, ws, manifest, "implement");
+    const agent = await runAgent(deps, run, planFor(deps, ws, manifest, "implement"));
     const commits = await collectCommits(ws);
     const made = [...commits.values()].reduce((n, c) => n + c.length, 0);
     recordEvent(db, { kind: "commits", ticketId, runId: run.id, data: Object.fromEntries([...commits].map(([dir, cs]) => [dir, cs.length])) });
@@ -267,22 +267,51 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
   }
 }
 
-/** Run the agent in a sandbox holding only the run folder, within the manifest's time and spend limits. */
-async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manifest, stage: StageName): Promise<AgentOutcome> {
+/** What one agent run gets: its folder, network, model and limits. */
+export interface AgentPlan {
+  /** The run folder, the sandbox's one mount. */
+  root: string;
+  ticketId: number;
+  /** For spend rows; "" before an idea has a project. */
+  project: string;
+  egress: string[];
+  agent: AgentSpec;
+  minutes: number;
+  spendUsd: number;
+  /** The spend caps that apply, read again after each model call. */
+  caps: () => Headroom[];
+}
+
+/** A stage's plan from its project's manifest. */
+function planFor(deps: FlowDeps, ws: Workspace, manifest: Manifest, stage: StageName): AgentPlan {
+  return {
+    root: ws.root,
+    ticketId: ws.ticketId,
+    project: manifest.project,
+    egress: agentEgress(manifest, deps.agent.hosts),
+    agent: agentFor(stage, manifest),
+    minutes: manifest.limits.minutes_per_run,
+    spendUsd: manifest.limits.spend_per_run_usd,
+    caps: () => headroom(deps.db, deps.config, manifest),
+  };
+}
+
+/** Run the agent in a sandbox holding only the run folder, within the plan's time and spend limits. */
+export async function runAgent(deps: FlowDeps, run: Run, plan: AgentPlan): Promise<AgentOutcome> {
   const { db, runner } = deps;
   const name = `forge-run-${run.id}`;
   const box = await runner.start({
     name,
-    mount: ws.root,
-    egress: agentEgress(manifest, deps.agent.hosts),
+    mount: plan.root,
+    egress: plan.egress,
     ...SANDBOX_CAPS,
     env: {},
     kind: deps.agent.sandboxKind,
   });
-  recordEvent(db, { kind: "sandbox.start", ticketId: ws.ticketId, runId: run.id, data: { name } });
+  recordEvent(db, { kind: "sandbox.start", ticketId: plan.ticketId, runId: run.id, data: { name } });
 
   const out: AgentOutcome = { code: -1, stopped: null, cap: null, spendUsd: null, tail: [] };
-  const spend = new SpendRecorder(db, { project: manifest.project, ticketId: ws.ticketId, runId: run.id, stage: run.stage });
+  const spend = new SpendRecorder(db, { project: plan.project, ticketId: plan.ticketId, runId: run.id, stage: run.stage });
   const log = new RunLog(db, run.id);
   let reportedUsd: number | null = null;
   // At a limit, destroy the whole sandbox rather than trusting a kill to reach inside it.
@@ -292,21 +321,21 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
     out.stopped = why;
     stopping = runner.stop(name);
   };
-  const timer = setTimeout(() => stop("time"), manifest.limits.minutes_per_run * 60_000);
+  const timer = setTimeout(() => stop("time"), plan.minutes * 60_000);
   const onShutdown = () => stop("shutdown");
   if (deps.signal?.aborted === true) onShutdown();
   deps.signal?.addEventListener("abort", onShutdown);
   try {
-    const { tool, model } = agentFor(stage, manifest);
-    recordEvent(db, { kind: "agent.start", ticketId: ws.ticketId, runId: run.id, data: { tool, model } });
+    const { tool, model } = plan.agent;
+    recordEvent(db, { kind: "agent.start", ticketId: plan.ticketId, runId: run.id, data: { tool, model } });
     const agent = await deps.agent.run({ sandbox: box, promptFile: PROMPT_PATH, model });
     for await (const e of agent.events) {
       if (e.kind === "usage") {
         spend.usage(e.messageId, e.model, e.usage);
-        if (spend.totalUsd >= manifest.limits.spend_per_run_usd) stop("spend");
+        if (spend.totalUsd >= plan.spendUsd) stop("spend");
         else {
           // Spend rows are written as calls happen, so this counts the project's other runs too.
-          const reached = headroom(db, deps.config, manifest).find((r) => r.left <= 0);
+          const reached = plan.caps().find((r) => r.left <= 0);
           if (reached !== undefined) {
             out.cap = reached;
             stop("cap");
@@ -330,21 +359,21 @@ async function runAgent(deps: FlowDeps, run: Run, ws: Workspace, manifest: Manif
     clearTimeout(timer);
     deps.signal?.removeEventListener("abort", onShutdown);
     await (stopping ?? runner.stop(name));
-    recordEvent(db, { kind: "sandbox.stop", ticketId: ws.ticketId, runId: run.id, data: { name } });
+    recordEvent(db, { kind: "sandbox.stop", ticketId: plan.ticketId, runId: run.id, data: { name } });
   }
   if (reportedUsd !== null) setReportedCost(db, run.id, reportedUsd);
   // A cap this run reached pauses what it covers, so no other run starts over it.
-  pauseAtCap(db, headroom(db, deps.config, manifest));
+  pauseAtCap(db, plan.caps());
   out.spendUsd = spend.callCount > 0 ? spend.totalUsd : reportedUsd;
   recordEvent(db, {
     kind: "spend",
-    ticketId: ws.ticketId,
+    ticketId: plan.ticketId,
     runId: run.id,
     data: { calls: spend.callCount, apiCostUsd: spend.callCount > 0 ? spend.totalUsd : null, reportedCostUsd: reportedUsd, unpricedCalls: spend.unpriced },
   });
   recordEvent(db, {
     kind: "agent.exit",
-    ticketId: ws.ticketId,
+    ticketId: plan.ticketId,
     runId: run.id,
     data: { code: out.code, stopped: out.stopped, ...((out.code !== 0 || out.stopped !== null) && { tail: out.tail.join("\n") }) },
   });

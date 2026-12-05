@@ -32,9 +32,14 @@ Out:
   - **"Can't commit"** means nothing a read-only stage commits reaches anything: `runStage` (`src/core/flow.ts`) never fetches its branch into Forge's copy of the repo, runs no checks, pushes nothing, and deletes its run folder and that copy when it ends. The sandbox's mount is still writable, since sbx mounts read-write. `test/core/flow.test.ts` ("a read-only stage can't commit") shows a committing reviewer leaving no branch, push, PR or folder behind.
   - **Intake** runs against a ticket for now; task 2 decides how an idea without a project runs.
 
-- [ ] **2. Idea inbox and intake**
+- [x] **2. Idea inbox and intake**
   The main window's quick-entry box stores an idea, through the admin API. The intake stage reads the list of projects, picks one or proposes a new project, and writes a spec.
   *Done when:* an idea becomes a stored spec tied to a project, or a proposed new project waiting for the owner.
+  *Changed:*
+  - **Ideas are tickets** with `type: idea` (migration 5) and project `""` until intake picks one, so runs, events, history, Send back and Reject work on them unchanged. The type also allows `epic`, for task 4. Quick entry has "An idea: Forge picks the project" in its project list; `POST /api/ideas` stores one.
+  - **Intake runs without a manifest** (`src/core/intake.ts`): an empty run folder, no repos cloned, the projects and their repos listed in the prompt, egress to the model API only. Its model is config.yaml's `intake_agent` (default `claude-code/opus`); its limits are fixed at 15 minutes and $2, under the machine's monthly cap. The loop sends a claimed idea there instead of the implement flow.
+  - **Every finished intake waits in Needs you**, with its spec shown: "spec ready for <project>", or "proposes a new project". A project Forge doesn't run is refused. Task 4 makes a spec with a known project go straight to planning instead; Send back reruns intake with the owner's note.
+  - **Approving a new project** (creating its manifest and repo) isn't built: the owner adds the project, then sends the idea back.
 
 - [ ] **3. Backlog in Forge**
   A backlog per project, plus one for ideas without a project. Items are accepted but not scheduled: they don't run, don't use budget and don't appear in Needs you. The path is inbox → backlog → epic: any idea, proposed ticket or sent-back plan can be parked with one action instead of rejected, and promoting an item sends it to planning with its notes and links. An item holds a title, why it matters, rough size, priority, tags, links to tickets, PRs and problems, and an optional "revisit on" date that brings it back to Needs you. App screens only. Once this works, `docs/backlog.md` is imported as the forge project's backlog and the file is retired.

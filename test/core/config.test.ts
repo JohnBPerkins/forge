@@ -29,7 +29,13 @@ describe("parseConfig", () => {
       admin_port: 7420,
       owners: [],
       spend_per_month_usd: null,
+      intake_agent: { tool: "claude-code", model: "opus" },
     });
+  });
+
+  test("intake_agent names the agent that turns ideas into specs", () => {
+    expect(parseConfig(`${valid}intake_agent: claude-code/sonnet\n`, FILE, HOME).intake_agent).toEqual({ tool: "claude-code", model: "sonnet" });
+    expect(() => parseConfig(`${valid}intake_agent: opus\n`, FILE, HOME)).toThrow('"intake_agent": must be "claude-code/<model>"');
   });
 
   test("reads admin_port and owners", () => {

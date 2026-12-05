@@ -67,7 +67,7 @@ const HOST = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
  * API lives. IP addresses and bare names like `localhost` already fail HOST.
  */
 const PRIVATE_SUFFIXES = [".internal", ".localhost", ".local", ".home.arpa", ".ts.net"];
-const AGENT = /^claude-code\/([A-Za-z0-9._-]+)$/;
+export const AGENT = /^claude-code\/([A-Za-z0-9._-]+)$/;
 
 type Obj = Record<string, unknown>;
 

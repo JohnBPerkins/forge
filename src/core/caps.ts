@@ -92,10 +92,14 @@ export function headroom(db: Db, config: Pick<Config, "spend_per_month_usd">, ma
   if (manifest.limits.spend_per_month_usd !== null) {
     out.push({ scope: projectScope(p), label: `${p}'s monthly spend cap ($${manifest.limits.spend_per_month_usd.toFixed(2)})`, left: manifest.limits.spend_per_month_usd - s.project_month });
   }
-  if (config.spend_per_month_usd !== null) {
-    out.push({ scope: MACHINE, label: `the machine's monthly spend cap ($${config.spend_per_month_usd.toFixed(2)})`, left: config.spend_per_month_usd - s.machine_month });
-  }
-  return out;
+  return [...out, ...machineHeadroom(db, config, at)];
+}
+
+/** The machine-wide cap alone, for work that has no project yet (intake). */
+export function machineHeadroom(db: Db, config: Pick<Config, "spend_per_month_usd">, at: Date = new Date()): Headroom[] {
+  if (config.spend_per_month_usd === null) return [];
+  const s = spent(db, "", at);
+  return [{ scope: MACHINE, label: `the machine's monthly spend cap ($${config.spend_per_month_usd.toFixed(2)})`, left: config.spend_per_month_usd - s.machine_month }];
 }
 
 /** Pause whatever a reached cap covers. Returns the first cap reached, or null. */

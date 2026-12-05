@@ -4,6 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { AGENT, type AgentSpec } from "./manifest";
 import { defaultRunsDir, isInside, paths } from "./paths";
 
 export interface Config {
@@ -30,6 +31,8 @@ export interface Config {
   owners: string[];
   /** Machine-wide monthly spend cap in API-equivalent USD, or null for none. */
   spend_per_month_usd: number | null;
+  /** The agent that turns ideas into specs. An idea has no project yet, so no manifest names it. */
+  intake_agent: AgentSpec;
 }
 
 export class ConfigError extends Error {
@@ -42,10 +45,12 @@ export class ConfigError extends Error {
   }
 }
 
-const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd"]);
+const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd", "intake_agent"]);
 
 export const DEFAULT_SANDBOXES = 3;
 export const DEFAULT_ADMIN_PORT = 7420;
+/** Intake plans, so it runs on the planner's model by default (decided 2026-12-05). */
+export const DEFAULT_INTAKE_AGENT = "claude-code/opus";
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -120,6 +125,10 @@ export function parseConfig(text: string, file: string, home: string): Config {
     problems.push(`"spend_per_month_usd": must be a positive number of dollars`);
   }
 
+  const intake = data.intake_agent ?? DEFAULT_INTAKE_AGENT;
+  const intakeModel = typeof intake === "string" ? AGENT.exec(intake)?.[1] : undefined;
+  if (intakeModel === undefined) problems.push(`"intake_agent": must be "claude-code/<model>"`);
+
   if (problems.length > 0) throw new ConfigError(file, problems);
   return {
     control: control as Config["control"],
@@ -130,6 +139,7 @@ export function parseConfig(text: string, file: string, home: string): Config {
     admin_port: adminPort as number,
     owners: owners as string[],
     spend_per_month_usd: cap as number | null,
+    intake_agent: { tool: "claude-code", model: intakeModel as string },
   };
 }
 

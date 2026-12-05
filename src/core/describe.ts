@@ -12,7 +12,7 @@ export function describe(e: ForgeEvent): string[] {
   const d = e.data;
   switch (e.kind) {
     case "ticket.added":
-      return [`added to ${s(d.project)}: ${s(d.title)}`];
+      return [d.type === "idea" ? `idea added: ${s(d.title)}` : `added to ${s(d.project)}: ${s(d.title)}`];
     case "ticket.state":
       return [`${s(d.from)} -> ${s(d.to)}${d.reason !== null && d.reason !== undefined ? `: ${s(d.reason)}` : ""}`];
     case "ticket.claimed":
@@ -26,7 +26,11 @@ export function describe(e: ForgeEvent): string[] {
     case "run.start":
       return [`started (${s(d.stage)})`];
     case "workspace":
-      return [`cloned ${(d.repos as string[]).join(", ")} on ${s(d.branch)}`];
+      return (d.repos as string[]).length === 0 ? ["an empty run folder, no repos"] : [`cloned ${(d.repos as string[]).join(", ")} on ${s(d.branch)}`];
+    case "spec": {
+      const np = d.new_project as { name: string; why: string } | null;
+      return [np === null ? `spec for ${s(d.project)}: ${s(d.title)}` : `spec for a new project "${np.name}": ${s(d.title)}`];
+    }
     case "sandbox.start":
     case "sandbox.stop":
       return [s(d.name)];
