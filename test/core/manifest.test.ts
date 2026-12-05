@@ -72,6 +72,8 @@ describe("parseManifest", () => {
     ["repos.url", "https://example.com/x.git", "git@github.com:you/site.git", "https:// or file://"],
     ["repos.check", "pnpm test && pnpm lint", "  ", "non-empty string"],
     ["agents.implementer", "claude-code/claude-opus-5-5", "codex/gpt", "claude-code/<model>"],
+    ["agents.planner", "claude-code/opus", "opus", "claude-code/<model>"],
+    ["agents.reviewer", "claude-code/opus", "", "non-empty string"],
     ["limits.spend_per_run_usd", 0.5, 0, "positive number"],
     ["limits.minutes_per_run", 45, "30", "positive number"],
     ["concurrency.max_agents", 2, 1.5, "whole number"],
@@ -124,6 +126,18 @@ describe("parseManifest", () => {
       expect(errs.some((e) => e.includes("is required"))).toBe(true);
     });
   }
+
+  test("planner and reviewer default to the implementer's model", () => {
+    const m = parseManifest(Bun.YAML.stringify(base()), FILE);
+    expect(m.agents).toEqual({
+      planner: { tool: "claude-code", model: "sonnet" },
+      implementer: { tool: "claude-code", model: "sonnet" },
+      reviewer: { tool: "claude-code", model: "sonnet" },
+    });
+    const all = parseManifest(withField("agents", { planner: "claude-code/opus", implementer: "claude-code/sonnet", reviewer: "claude-code/opus" }), FILE);
+    expect([all.agents.planner.model, all.agents.implementer.model, all.agents.reviewer.model]).toEqual(["opus", "sonnet", "opus"]);
+    expect(problems(withField("agents", { planner: "claude-code/opus" }))).toContain("agents.implementer: is required");
+  });
 
   test("permissions.push is required too", () => {
     expect(problems(withField("permissions.push", undefined))[0]).toStartWith("permissions.push:");

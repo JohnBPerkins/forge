@@ -17,10 +17,16 @@ export interface RepoSpec {
   dir: string;
 }
 
+export interface AgentSpec {
+  tool: "claude-code";
+  model: string;
+}
+
 export interface Manifest {
   project: string;
   repos: RepoSpec[];
-  agents: { implementer: { tool: "claude-code"; model: string } };
+  /** The tool and model for each role (src/core/stages.ts). `planner` and `reviewer` default to the implementer's. */
+  agents: Record<"planner" | "implementer" | "reviewer", AgentSpec>;
   /** Daily and monthly caps are optional: null means none. */
   limits: { spend_per_run_usd: number; minutes_per_run: number; spend_per_day_usd: number | null; spend_per_month_usd: number | null };
   concurrency: { max_agents: number };
@@ -154,16 +160,17 @@ export function parseManifest(text: string, file: string): Manifest {
     });
   }
 
-  let implementer: Manifest["agents"]["implementer"] | undefined;
-  const agents = c.object(top.agents, "agents", ["implementer"]);
-  if (agents !== undefined) {
-    const spec = c.string(agents.implementer, "agents.implementer");
-    if (spec !== undefined) {
-      const m = AGENT.exec(spec);
-      if (m === null) c.fail("agents.implementer", `must be "claude-code/<model>" (other tools are not in Phase 1)`);
-      else implementer = { tool: "claude-code", model: m[1] as string };
-    }
-  }
+  const agents = c.object(top.agents, "agents", ["planner", "implementer", "reviewer"]);
+  const agent = (role: "planner" | "implementer" | "reviewer"): AgentSpec | undefined => {
+    const spec = c.string(agents?.[role], `agents.${role}`);
+    if (spec === undefined) return undefined;
+    const m = AGENT.exec(spec);
+    if (m === null) c.fail(`agents.${role}`, `must be "claude-code/<model>" (Claude Code is the only agent tool)`);
+    return m === null ? undefined : { tool: "claude-code", model: m[1] as string };
+  };
+  const implementer = agents === undefined ? undefined : agent("implementer");
+  const planner = agents?.planner === undefined ? implementer : agent("planner");
+  const reviewer = agents?.reviewer === undefined ? implementer : agent("reviewer");
 
   const limits = c.object(top.limits, "limits", ["spend_per_run_usd", "minutes_per_run", "spend_per_day_usd", "spend_per_month_usd"]);
   const spend = limits && c.positive(limits.spend_per_run_usd, "limits.spend_per_run_usd", false);
@@ -208,7 +215,7 @@ export function parseManifest(text: string, file: string): Manifest {
   return {
     project: project as string,
     repos,
-    agents: { implementer: implementer as Manifest["agents"]["implementer"] },
+    agents: { planner: planner as AgentSpec, implementer: implementer as AgentSpec, reviewer: reviewer as AgentSpec },
     limits: { spend_per_run_usd: spend as number, minutes_per_run: minutes as number, spend_per_day_usd: perDay, spend_per_month_usd: perMonth },
     concurrency: { max_agents: maxAgents as number },
     permissions: { push: "agent/*" },
