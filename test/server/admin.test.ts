@@ -219,6 +219,28 @@ describe("admin API: the main window", () => {
     expect((await a.call("POST", `/api/tickets/${idea.id}/approve`)).status).toBe(409); // already approved
   });
 
+  test("the backlog: add, park, edit, promote and drop", async () => {
+    const a = await api();
+    const { db, ticketId } = a.forge;
+    const added = await a.call("POST", "/api/backlog", { project: "toy", text: "Dark mode", why: "Readers asked.", size: "M", revisit_on: "2027-01-15" });
+    expect(added.status).toBe(201);
+    expect(added.body.ticket).toMatchObject({ state: "parked", project: "toy", why: "Readers asked.", size: "M", revisit_on: "2027-01-15" });
+    expect((await a.call("POST", "/api/backlog", { project: "nope", text: "x" })).status).toBe(422);
+    expect((await a.call("POST", "/api/backlog", { project: "", text: "x", size: "XL" })).status).toBe(400);
+    const board = await a.call("GET", "/api/board");
+    expect((board.body.items as { title: string; kind: string }[]).find((i) => i.title === "Dark mode")?.kind).toBe("backlog");
+
+    const id = (added.body.ticket as { id: number }).id;
+    expect((await a.call("POST", `/api/tickets/${id}/backlog`, { tags: ["docs"] })).body.ticket).toMatchObject({ tags: '["docs"]' });
+    expect((await a.call("POST", `/api/tickets/${id}/promote`)).body.ticket).toMatchObject({ type: "epic", state: "queued" });
+    expect((await a.call("POST", `/api/tickets/${id}/backlog`, { tags: [] })).status).toBe(409); // not parked any more
+
+    expect((await a.call("POST", `/api/tickets/${ticketId}/park`, {})).status).toBe(409); // running
+    transition(db, ticketId, "needs_you", "the agent made no commits");
+    expect((await a.call("POST", `/api/tickets/${ticketId}/park`, { why: "Later." })).body.ticket).toMatchObject({ state: "parked", reason: "parked in the backlog by owner@example.com" });
+    expect((await a.call("POST", `/api/tickets/${ticketId}/drop`)).body.ticket).toMatchObject({ state: "closed", reason: "Dropped from the backlog by owner@example.com" });
+  });
+
   test("Send back queues a ticket with a note; Reject and Remove close tickets", async () => {
     const a = await api();
     const { db, ticketId } = a.forge;

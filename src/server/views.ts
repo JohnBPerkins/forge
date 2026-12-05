@@ -20,7 +20,7 @@ import { listProjects } from "./projects";
  * stopped on (needs_you or failed); `pr` is a done ticket whose pull request
  * is still open, which you review on GitHub.
  */
-export type ItemKind = "needs_you" | "pr" | "running" | "queued";
+export type ItemKind = "needs_you" | "pr" | "running" | "queued" | "backlog";
 
 export interface RunInfo {
   id: number;
@@ -104,6 +104,8 @@ function kindOf(t: Ticket, prs: PrRow[]): ItemKind | null {
       return prs.some((p) => p.state === "open") ? "pr" : null;
     case "closed":
       return null;
+    case "parked":
+      return "backlog";
   }
 }
 

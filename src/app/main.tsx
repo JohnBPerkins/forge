@@ -9,7 +9,7 @@ import { checkLine, type CheckResult } from "../checks/types";
 import * as api from "./api";
 import type { Board, DiffLine, Item, LogLine, PlannedTicket, ProjectDetail, Spec, TicketDetail } from "./api";
 
-type View = "needs_you" | "running" | "queued" | `p:${string}`;
+type View = "needs_you" | "running" | "queued" | "backlog" | `p:${string}`;
 /** A ticket id, or "rules" for a project's rules. */
 type Pick = number | "rules" | null;
 
@@ -17,21 +17,24 @@ const ICONS = {
   needs_you: "M2 9.5l1.8-5.6c.1-.4.5-.7 1-.7h6.4c.5 0 .9.3 1 .7L14 9.5v3.3c0 .5-.4.9-.9.9H2.9c-.5 0-.9-.4-.9-.9zM2 9.5h3.6l.8 1.6h3.2l.8-1.6H14",
   running: "M13.2 6.3A5.4 5.4 0 0 0 3.4 4.6M2.8 9.7a5.4 5.4 0 0 0 9.8 1.7M3.2 2.2v2.6h2.6M12.8 13.8v-2.6h-2.6",
   queued: "M8 2.4a5.6 5.6 0 1 1 0 11.2A5.6 5.6 0 0 1 8 2.4zM8 5v3.2l2.1 1.3",
+  backlog: "M2 3.2h12v3H2zM3 6.2v6.6h10V6.2M6.4 8.8h3.2",
   folder: "M1.8 4.2c0-.6.4-1 1-1h3.3l1.4 1.5h5.7c.6 0 1 .4 1 1v6.6c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1z",
   plus: "M8 4v8M4 8h8",
   compose: "M9.5 2.5h-6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-6M12.2 1.8l2 2L8 10H6V8z",
 };
 
-const BOARD_VIEWS: { id: "needs_you" | "running" | "queued"; label: string }[] = [
+const BOARD_VIEWS: { id: "needs_you" | "running" | "queued" | "backlog"; label: string }[] = [
   { id: "needs_you", label: "Needs you" },
   { id: "running", label: "Running" },
   { id: "queued", label: "Queued" },
+  { id: "backlog", label: "Backlog" },
 ];
 
 const EMPTY: Record<string, string> = {
   needs_you: "Nothing needs you. Forge brings tickets here when it stops on them, and pull requests once their checks pass.",
   running: "No agent is running. Queued tickets start as soon as a sandbox is free.",
   queued: "Nothing is queued. Add a ticket with the button above.",
+  backlog: "The backlog is empty. Park work that's good but not for now, from Needs you or the queue, or add it with the button above.",
 };
 
 function Icon({ d, color = "currentColor", size = 16 }: { d: string; color?: string; size?: number }) {
@@ -63,6 +66,7 @@ function inView(i: Item, view: View): boolean {
 function listFor(b: Board, view: View): Item[] {
   const items = b.items.filter((i) => inView(i, view));
   if (view === "queued") return items.sort((a, c) => (a.position ?? 0) - (c.position ?? 0));
+  if (view === "backlog") return items.sort((a, c) => c.priority - a.priority || c.updated_at.localeCompare(a.updated_at));
   return items.sort((a, c) => c.updated_at.localeCompare(a.updated_at));
 }
 
@@ -76,6 +80,7 @@ function subline(i: Item): string {
 
 function timeOf(i: Item): string {
   if (i.kind === "queued") return i.position === 1 ? "Next" : `#${i.position}`;
+  if (i.kind === "backlog") return i.revisit_on ?? "";
   if (i.kind === "running" && i.run !== null) return ago(i.run.started_at);
   return ago(i.updated_at);
 }
@@ -163,7 +168,9 @@ function App() {
           ? `${n} ${n === 1 ? "decision" : "decisions"}, oldest at the bottom`
           : view === "running"
             ? `${n} of ${b.machine.sandboxes} sandboxes busy`
-            : `${n} ${n === 1 ? "ticket" : "tickets"}, run in this order`;
+            : view === "backlog"
+              ? `${n} ${n === 1 ? "item" : "items"}, highest priority first; none of them run`
+              : `${n} ${n === 1 ? "ticket" : "tickets"}, run in this order`;
   const selected = typeof current === "number" ? (list.find((i) => i.id === current) ?? null) : null;
 
   return (
@@ -386,10 +393,17 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
   const [title = "", ...rest] = text.split("\n");
   // No project chosen: an idea, which intake places in a project and specs.
   const idea = project === IDEA;
+  // Not for now: straight into the project's backlog (or the ideas backlog).
+  const [later, setLater] = useState(false);
   const submit = () => {
     if (title.trim() === "" || busy) return;
     setBusy(true);
-    (idea ? api.addIdea(text) : api.addTicket({ project, title: title.trim(), body: rest.join("\n").trim(), accept: accept.trim() })).then(
+    (later
+      ? api.addToBacklog(project, text)
+      : idea
+        ? api.addIdea(text)
+        : api.addTicket({ project, title: title.trim(), body: rest.join("\n").trim(), accept: accept.trim() })
+    ).then(
       (r) => p.added(r.ticket.id, project),
       (e: unknown) => {
         setBusy(false);
@@ -428,7 +442,7 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
         onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
         onKeyDown={keys}
       />
-      {!idea && (
+      {!idea && !later && (
         <input
           class="mono-input"
           aria-label="Acceptance command"
@@ -446,9 +460,12 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
           ))}
           <option value={IDEA}>An idea: Forge picks the project</option>
         </select>
+        <label class="hint">
+          <input type="checkbox" checked={later} onChange={(e) => setLater((e.target as HTMLInputElement).checked)} /> Park in the backlog
+        </label>
         <span class="hint">⌘↩ to add, Esc to cancel</span>
         <button type="submit" class="btn primary" disabled={title.trim() === "" || busy}>
-          {idea ? "Add idea" : "Add ticket"}
+          {later ? "Add to backlog" : idea ? "Add idea" : "Add ticket"}
         </button>
       </div>
     </form>
@@ -515,8 +532,28 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         <button type="button" class={approvable ? "btn" : "btn primary"} disabled={busy} title="Queue it again for a new agent, with your note" onClick={() => act(() => api.sendBack(item.id, note))}>
           Send back
         </button>
+        <button type="button" class="btn" disabled={busy} title="Keep it for later, with your note as why it matters" onClick={() => act(() => api.park(item.id, note))}>
+          Park
+        </button>
         <button type="button" class="btn" disabled={busy} title="Close the ticket without doing it" onClick={() => act(() => api.reject(item.id))}>
           Reject
+        </button>
+      </>
+    );
+  } else if (item.kind === "backlog") {
+    actions = (
+      <>
+        <button
+          type="button"
+          class="btn primary"
+          disabled={busy}
+          title={item.project === "" ? "Send it to intake, which places it in a project" : "Send it to planning as an epic, with its notes"}
+          onClick={() => act(() => api.promote(item.id))}
+        >
+          Promote
+        </button>
+        <button type="button" class="btn" disabled={busy} title="Close it; it won't be done" onClick={() => act(() => api.drop(item.id))}>
+          Drop
         </button>
       </>
     );
@@ -540,6 +577,9 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         <button type="button" class="btn" disabled={busy || item.position === 1} onClick={() => act(() => api.runNext(item.id))}>
           Run next
         </button>
+        <button type="button" class="btn" disabled={busy} title="Take it out of the queue and keep it in the backlog" onClick={() => act(() => api.park(item.id, ""))}>
+          Park
+        </button>
         <button type="button" class="btn" disabled={busy} onClick={() => act(() => api.remove(item.id))}>
           Remove
         </button>
@@ -549,7 +589,7 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
 
   const meta: [string, ComponentChildren][] = [
     ["Ticket", `#${item.id}`],
-    ["Project", item.project],
+    ["Project", item.project === "" ? "None yet" : item.project],
   ];
   if (item.kind === "needs_you" || item.kind === "pr") meta.push(["Waiting", ago(item.updated_at)]);
   if (item.kind === "running" && item.run !== null) meta.push(["Started", clock(item.run.started_at)]);
@@ -569,6 +609,7 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         {item.kind === "pr" && <PullRequest item={item} d={d} />}
         {item.kind === "running" && <Running item={item} />}
         {item.kind === "queued" && <Queued item={item} />}
+        {item.kind === "backlog" && <BacklogItem item={item} reload={reload} />}
         {d !== null && <History d={d} />}
       </div>
     </>
@@ -637,7 +678,8 @@ function IdeaSpec({ item }: { item: Item }) {
 }
 
 function NeedsYou({ item, d, note, setNote }: { item: Item; d: TicketDetail | null; note: string; setNote: (s: string) => void }) {
-  const body = d?.result?.summary ?? item.body;
+  // An idea's or epic's text is shown with its spec below, so it isn't repeated here.
+  const body = d?.result?.summary ?? (item.type === "ticket" ? item.body : "");
   return (
     <div class="stack">
       {body.trim() !== "" && <p class="lead">{body}</p>}
@@ -739,6 +781,74 @@ function Running({ item }: { item: Item }) {
         ))}
       </div>
       <Meta rows={facts} />
+    </div>
+  );
+}
+
+/** A parked item: what it is, and its backlog details, edited in place. */
+function BacklogItem({ item, reload }: { item: Item; reload: () => void }) {
+  const [why, setWhy] = useState(item.why ?? "");
+  const [size, setSize] = useState(item.size ?? "");
+  const [priority, setPriority] = useState(String(item.priority));
+  const [tags, setTags] = useState((JSON.parse(item.tags) as string[]).join(", "));
+  const [revisit, setRevisit] = useState(item.revisit_on ?? "");
+  const [error, busy, act] = useAction(reload);
+  const links = JSON.parse(item.links) as { kind: string; ref: string }[];
+  const save = () =>
+    act(() =>
+      api.editBacklog(item.id, {
+        why: why.trim() === "" ? null : why,
+        size: size === "" ? null : (size as "S" | "M" | "L"),
+        priority: Number.parseInt(priority, 10) || 0,
+        tags: tags
+          .split(",")
+          .map((t) => t.trim())
+          .filter((t) => t !== ""),
+        revisit_on: revisit === "" ? null : revisit,
+      }),
+    );
+  return (
+    <div class="stack">
+      <p class="sub">
+        {item.project === "" ? "An idea without a project: promoting it sends it to intake." : `In ${item.project}'s backlog: promoting it sends it to planning as an epic.`}
+      </p>
+      {item.spec !== null ? <IdeaSpec item={item} /> : item.body.trim() !== "" && <p class="pre">{item.body}</p>}
+      {links.length > 0 && (
+        <section class="block">
+          <h3>Links</h3>
+          <ul>
+            {links.map((l) => (
+              <li>
+                {l.kind}: {l.kind === "url" ? <a href={l.ref}>{l.ref}</a> : l.ref}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <div class="note-box">
+        <label for="why">Why it matters</label>
+        <textarea id="why" rows={2} value={why} onInput={(e) => setWhy((e.target as HTMLTextAreaElement).value)} />
+        <div class="entry-foot">
+          <select aria-label="Size" value={size} onChange={(e) => setSize((e.target as HTMLSelectElement).value)}>
+            <option value="">No size</option>
+            <option value="S">Small</option>
+            <option value="M">Medium</option>
+            <option value="L">Large</option>
+          </select>
+          <label class="hint">
+            Priority <input class="narrow" type="number" value={priority} onInput={(e) => setPriority((e.target as HTMLInputElement).value)} />
+          </label>
+          <input aria-label="Tags, separated by commas" placeholder="Tags, separated by commas" value={tags} onInput={(e) => setTags((e.target as HTMLInputElement).value)} />
+          <label class="hint">
+            Revisit on <input type="date" value={revisit} onInput={(e) => setRevisit((e.target as HTMLInputElement).value)} />
+          </label>
+          <button type="button" class="btn" disabled={busy} onClick={save}>
+            Save
+          </button>
+        </div>
+        {error !== null && <span class="field-problem">{error}</span>}
+        <span class="hint">On its revisit day it comes back to Needs you.</span>
+      </div>
     </div>
   );
 }

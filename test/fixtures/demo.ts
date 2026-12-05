@@ -14,7 +14,8 @@ import { paths } from "../../src/core/paths";
 import { recordPr } from "../../src/core/prs";
 import { RunLog } from "../../src/core/runlog";
 import { endRun, startRun } from "../../src/core/runs";
-import { addTicket, runNext, transition } from "../../src/core/tickets";
+import { addToBacklog } from "../../src/core/backlog";
+import { addIdea, addTicket, runNext, setSpec, transition } from "../../src/core/tickets";
 import app from "../../src/app/index.html";
 import { adminHandler, OWNER_HEADER } from "../../src/server/admin";
 
@@ -80,6 +81,26 @@ const q = ["Remove the stopgap CLI commands", "Pin the sandbox templates", "Add 
   addTicket(db, { project: i === 1 ? "site" : "forge", title: t, ...(i === 0 && { accept: "bun test test/cli.test.ts" }) }, ago(10 - i)).id,
 );
 runNext(db, q[2]!);
+
+// Phase 3: an idea intake proposes a new project for, an epic whose plan waits, and the backlog.
+const idea = addIdea(db, "A newsletter that sends each new post.", ago(40)).id;
+transition(db, idea, "running", undefined, ago(39));
+setSpec(db, idea, { project: null, new_project: { name: "newsletter", why: "Neither forge nor site sends email." }, title: "Email each new post", body: "Send every new post to subscribers, with an unsubscribe link." }, ago(35));
+transition(db, idea, "needs_you", 'proposes a new project "newsletter": Neither forge nor site sends email.', ago(35));
+const epic = addIdea(db, "Let readers search the site.", ago(30)).id;
+setSpec(db, epic, { project: "site", new_project: null, title: "Site search", body: "A search box on every page, over post titles and text." }, ago(28));
+db.run("UPDATE tickets SET type = 'epic' WHERE id = ?", [epic]);
+transition(db, epic, "running", undefined, ago(27));
+db.run("UPDATE tickets SET plan = ? WHERE id = ?", [
+  JSON.stringify([
+    { key: "index", title: "Build a search index at build time", body: "Titles and text of every post, as JSON.", paths: ["site/scripts/index.ts"], accept: "cd site && bun test test/index.test.ts", depends_on: [] },
+    { key: "box", title: "Add the search box", body: "", paths: ["site/src/search.tsx", "site/src/layout.tsx"], accept: "cd site && bun test test/search.test.ts", depends_on: ["index"] },
+  ]),
+  epic,
+]);
+transition(db, epic, "needs_you", "plan ready: 2 tickets", ago(22));
+addToBacklog(db, "site", "Dark mode\nFor the docs pages.", { why: "Readers asked for it twice.", size: "M", tags: ["design"], revisit_on: "2027-01-15" }, ago(70));
+addToBacklog(db, "", "A podcast feed", { size: "L" }, ago(65));
 
 const handle = adminHandler({ db, home, owners: [OWNER], sandboxes: 3 });
 const server = Bun.serve({

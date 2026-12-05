@@ -190,4 +190,43 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX tickets_parent ON tickets (parent_id);
     `,
   },
+  {
+    id: 7,
+    name: "the backlog",
+    rebuilds: true,
+    sql: `
+      -- A new state, 'parked' (in the backlog: accepted, not scheduled), means rebuilding the table for its CHECK.
+      CREATE TABLE tickets_new (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        project    TEXT NOT NULL,
+        title      TEXT NOT NULL,
+        body       TEXT NOT NULL DEFAULT '',
+        accept     TEXT,
+        state      TEXT NOT NULL CHECK (state IN ('queued', 'running', 'needs_you', 'done', 'failed', 'closed', 'parked')),
+        reason     TEXT,
+        note       TEXT,
+        priority   INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        type       TEXT NOT NULL DEFAULT 'ticket' CHECK (type IN ('ticket', 'idea', 'epic')),
+        spec       TEXT,
+        parent_id  INTEGER REFERENCES tickets (id),
+        depends_on TEXT NOT NULL DEFAULT '[]',
+        paths      TEXT NOT NULL DEFAULT '[]',
+        plan       TEXT,
+        -- A backlog item's details: why it matters, a rough size, tags, links, and when to look at it again.
+        why        TEXT,
+        size       TEXT CHECK (size IN ('S', 'M', 'L')),
+        tags       TEXT NOT NULL DEFAULT '[]',
+        links      TEXT NOT NULL DEFAULT '[]',
+        revisit_on TEXT
+      );
+      INSERT INTO tickets_new (id, project, title, body, accept, state, reason, note, priority, created_at, updated_at, type, spec, parent_id, depends_on, paths, plan)
+        SELECT id, project, title, body, accept, state, reason, note, priority, created_at, updated_at, type, spec, parent_id, depends_on, paths, plan FROM tickets;
+      DROP TABLE tickets;
+      ALTER TABLE tickets_new RENAME TO tickets;
+      CREATE INDEX tickets_state ON tickets (state, id);
+      CREATE INDEX tickets_parent ON tickets (parent_id);
+    `,
+  },
 ];
