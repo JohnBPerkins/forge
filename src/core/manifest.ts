@@ -40,8 +40,8 @@ export interface Manifest {
     /** How deep proposals may go: planned children are 1, a proposal from one is 2. */
     ticket_depth: number;
   };
-  /** max_agents: this project's sandboxes at once. implementers_per_repo: writers on one repo at once (default 1). */
-  concurrency: { max_agents: number; implementers_per_repo: number };
+  /** max_agents: this project's sandboxes at once. */
+  concurrency: { max_agents: number };
   permissions: { push: "agent/*" };
   egress: string[];
   /** Paths agents may never change: commits touching them fail the checks. */
@@ -215,9 +215,8 @@ export function parseManifest(text: string, file: string): Manifest {
   const children = limits?.child_tickets_per_epic === undefined ? DEFAULT_CHILDREN_PER_EPIC : c.positive(limits.child_tickets_per_epic, "limits.child_tickets_per_epic", true);
   const depth = limits?.ticket_depth === undefined ? DEFAULT_TICKET_DEPTH : c.positive(limits.ticket_depth, "limits.ticket_depth", true);
 
-  const concurrency = c.object(top.concurrency, "concurrency", ["max_agents", "implementers_per_repo"]);
+  const concurrency = c.object(top.concurrency, "concurrency", ["max_agents"]);
   const maxAgents = concurrency && c.positive(concurrency.max_agents, "concurrency.max_agents", true);
-  const perRepo = concurrency?.implementers_per_repo === undefined ? 1 : c.positive(concurrency.implementers_per_repo, "concurrency.implementers_per_repo", true);
 
   const permissions = c.object(top.permissions, "permissions", ["push"]);
   if (permissions !== undefined && permissions.push !== "agent/*") {
@@ -267,7 +266,7 @@ export function parseManifest(text: string, file: string): Manifest {
       child_tickets_per_epic: children as number,
       ticket_depth: depth as number,
     },
-    concurrency: { max_agents: maxAgents as number, implementers_per_repo: perRepo as number },
+    concurrency: { max_agents: maxAgents as number },
     permissions: { push: "agent/*" },
     egress,
     never_touch: neverTouch,
