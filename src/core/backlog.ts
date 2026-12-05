@@ -157,6 +157,7 @@ export function promote(db: Db, id: number, by = "owner", at: Date = new Date())
       db.run("UPDATE tickets SET type = 'epic', spec = ?, plan = NULL, revisit_on = NULL WHERE id = ?", [JSON.stringify(promotedSpec(t)), id]);
       recordEvent(db, { kind: "backlog.promoted", ticketId: id, data: { by, to: "planning" } }, at);
     }
+    db.run("UPDATE tickets SET unblocked_at = ? WHERE id = ?", [at.toISOString(), id]);
     return transition(db, id, "queued", undefined, at);
   })();
 }

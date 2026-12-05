@@ -48,6 +48,8 @@ export interface Ticket {
   revisit_on: string | null;
   /** 0 for the owner's work, 1 for a planned child, +1 per proposal below it. */
   depth: number;
+  /** When the owner last put it back in the queue; the scheduler runs it first. */
+  unblocked_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -186,7 +188,7 @@ export function sendBack(db: Db, id: number, note: string, at: Date = new Date()
     transition(db, id, "queued", undefined, at);
     const text = note.trim() === "" ? null : note.trim();
     recordEvent(db, { kind: "ticket.sent_back", ticketId: id, data: { note: text } }, at);
-    return db.query<Ticket, [string | null, number]>("UPDATE tickets SET note = ? WHERE id = ? RETURNING *").get(text, id) as Ticket;
+    return db.query<Ticket, [string | null, string, number]>("UPDATE tickets SET note = ?, unblocked_at = ? WHERE id = ? RETURNING *").get(text, at.toISOString(), id) as Ticket;
   })();
 }
 

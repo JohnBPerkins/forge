@@ -52,7 +52,7 @@ describe("parseManifest", () => {
     ]);
     expect(m.agents.implementer).toEqual({ tool: "claude-code", model: "sonnet" });
     expect(m.limits).toEqual({ spend_per_run_usd: 4, minutes_per_run: 30, spend_per_day_usd: null, spend_per_month_usd: null, spend_per_epic_usd: 40, child_tickets_per_epic: 5, ticket_depth: 2 });
-    expect(m.concurrency.max_agents).toBe(1);
+    expect(m.concurrency).toEqual({ max_agents: 1, implementers_per_repo: 1 });
     expect(m.permissions.push).toBe("agent/*");
     expect(m.egress).toEqual(["api.anthropic.com", "github.com"]);
     expect(m.never_touch).toEqual([]);
@@ -84,6 +84,7 @@ describe("parseManifest", () => {
     ["mcp", { a: { url: "https://x.example/mcp", stages: ["plan"], tools: ["t"] } }, { a: { url: "https://x.example/mcp", stages: ["plan"], tools: [] } }, "tool names"],
     ["mcp", { a: { url: "https://x.example/mcp", stages: ["plan"], tools: ["t"] } }, { a: { url: "https://x.example/mcp", secret: "../token", stages: ["plan"], tools: ["t"] } }, "file name in secrets/"],
     ["concurrency.max_agents", 2, 1.5, "whole number"],
+    ["concurrency.implementers_per_repo", 2, 0, "whole number"],
     ["permissions.push", "agent/*", "main", `"agent/*"`],
     ["egress", [], "github.com", "list of host names"],
     ["egress", ["*.npmjs.org"], ["https://github.com"], "host name"],
