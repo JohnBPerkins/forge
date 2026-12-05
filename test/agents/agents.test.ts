@@ -85,6 +85,8 @@ describe("ClaudeCodeAdapter", () => {
     expect(code).toBe(0);
     expect(runner.execs.map((e) => e.root === true)).toEqual([false, false]);
     expect(runner.execs[1]?.env).toMatchObject(MANAGED_SETTINGS.env);
+    // The guard hook's run folder, so an agent that has cd'd into a repo can still write its result.
+    expect(runner.execs[1]?.env?.FORGE_RUN_DIR).toBe(box.workdir);
 
     const args = readFileSync(join(root, "args.txt"), "utf8").trimEnd().split("\n");
     expect(args.slice(0, 3)).toEqual(["-p", "Do the ticket.", "Line two."]);
