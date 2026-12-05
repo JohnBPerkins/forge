@@ -85,11 +85,11 @@ Out:
   - The prompt's note heading is now "Note on the last attempt", since a reviewer can write one too.
 
 - [x] **7. Work scheduler**
-  Never run two writers whose declared paths overlap; respect dependencies; per-project `max_agents` and `implementers_per_repo`; round-robin between projects; work the owner just unblocked goes first. Readers (intake, planning, review) may run alongside writers.
+  Never run two writers whose declared paths overlap; respect dependencies; per-project `max_agents`; round-robin between projects; work the owner just unblocked goes first. Readers (intake, planning, review) may run alongside writers.
   *Done when:* tests cover each rule, including two overlapping tickets running one after the other.
   *Changed:*
-  - **Writers** are tickets the implement flow runs; ideas and epics (intake, planning, their reviews) are readers and aren't held by the writer rules (`src/core/scheduler.ts`). A writer that declares no paths, such as a ticket the owner added, counts as touching its whole project, so it never runs beside another writer in that project.
-  - **`implementers_per_repo`** (new, default 1, the plan's "one writer per repo by default") caps writers per repo folder, taken from the first part of each declared path. Two tickets the owner added to one repo now run one after the other, even under a higher `max_agents`; raise `implementers_per_repo` and declare paths to run them side by side.
+  - **Writers** are tickets the implement flow runs; ideas and epics (intake, planning, their reviews) are readers and aren't held by the writer rules (`src/core/scheduler.ts`).
+  - **Everything runs in parallel up to `max_agents`** unless two writers' declared paths overlap. Planners declare paths for every ticket they plan. A ticket the owner added declares none and isn't held: it gets its own PR off the default branch, so a clash shows up there as a merge conflict. No per-repo writer limit (the plan's "one writer per repo by default" was dropped, 2026-12-05).
   - **"Just unblocked"** is when the owner last sent a ticket back, approved its epic or promoted it (`unblocked_at`, migration 9, cleared when it starts). The order is Run next, then those, newest first, then the project that started work least recently, then oldest. The app's queue positions use the same order, though a ticket that has to wait is passed over.
   - Dependencies and the epic's spend limit were already checked at claim time (task 4).
 
