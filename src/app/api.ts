@@ -48,6 +48,12 @@ export const addIdea = (text: string) => post<{ ticket: Ticket }>("/api/ideas", 
 export const sendBack = (id: number, note: string) => post(`/api/tickets/${id}/send-back`, { note });
 export const reject = (id: number) => post(`/api/tickets/${id}/reject`);
 export const approve = (id: number) => post(`/api/tickets/${id}/approve`);
+export const park = (id: number, why: string) => post(`/api/tickets/${id}/park`, why.trim() === "" ? {} : { why });
+export const promote = (id: number) => post(`/api/tickets/${id}/promote`);
+export const drop = (id: number) => post(`/api/tickets/${id}/drop`);
+export const editBacklog = (id: number, f: { why?: string | null; size?: "S" | "M" | "L" | null; priority?: number; tags?: string[]; revisit_on?: string | null }) =>
+  post<{ ticket: Ticket }>(`/api/tickets/${id}/backlog`, f);
+export const addToBacklog = (project: string, text: string) => post<{ ticket: Ticket }>("/api/backlog", { project, text });
 export const remove = (id: number) => post(`/api/tickets/${id}/remove`);
 export const runNext = (id: number) => post(`/api/tickets/${id}/run-next`);
 export const stop = (id: number) => post(`/api/tickets/${id}/stop`);

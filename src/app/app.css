@@ -324,3 +324,4 @@ pre.log { display: block; }
 .plan li { margin: 0 0 10px; }
 .plan p { margin: 2px 0; }
 .plan .sub { font-size: 11px; color: var(--text-2); }
+input.narrow { width: 4em; }
