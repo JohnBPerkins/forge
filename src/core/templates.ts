@@ -86,12 +86,16 @@ commit or edit. Do not push. Never put credentials, keys or tokens in your answe
 
 export const INTAKE_PROMPT = `# Turn an idea into a spec
 
-${READ_ONLY}
+There is no code here, on purpose: this folder holds only this prompt, and you
+can't reach the network. Don't try to clone or fetch anything, and don't ask for
+code; the planner who works from your spec reads it. Never put credentials, keys
+or tokens in your answer.
 
-Read the idea below and the code it touches. Decide which project it belongs to,
-or whether it needs a new project, and write a spec: what should change and why,
-what is out of scope, and how anyone will know it works. Keep it short and
-concrete; a planner will split it into tickets.
+Read the idea below and the projects listed after it. Decide which project it
+belongs to, or whether it needs a new project, and write a spec from the idea
+alone: what should change and why, what is out of scope, and how anyone will
+know it works. Name files or tables only if the idea does. Keep it short and
+concrete; a planner will read the code and split the work into tickets.
 
 When you are done, write \`.forge/result.json\` in this folder:
 
