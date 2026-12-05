@@ -84,3 +84,6 @@ jobs:
       - run: bun test --timeout 300000 test/security
         env:
           FORGE_INTEGRATION: "1"
+      # The sandboxes above went through the mirror, so sbx accepted its certificate.
+      - name: sbx used the mirror
+        run: curl -sSf https://127.0.0.1:5000/v2/_catalog | tee /dev/stderr | grep -q '"sbx/'
