@@ -59,19 +59,23 @@ export function codeownersCovers(pattern: string, path: string): boolean {
   return p === target || p === target.replace(/\/$/, "") || new Bun.Glob(p).match(target);
 }
 
-/** The branches a workflow's push or pull_request trigger covers, or null when it covers every branch. */
-function triggerBranches(spec: unknown): string[] | null {
-  if (spec === null || typeof spec !== "object") return null;
+/**
+ * Whether a push or pull_request trigger fires for `branch`. For push that's
+ * the pushed branch; for pull_request it's the PR's base branch.
+ */
+function firesFor(spec: unknown, branch: string): boolean {
+  if (spec === null || typeof spec !== "object") return true;
   const s = spec as { branches?: unknown; "branches-ignore"?: unknown; tags?: unknown; "tags-ignore"?: unknown };
-  if (Array.isArray(s.branches)) return s.branches.map(String);
+  const matches = (globs: unknown[]) => globs.some((g) => new Bun.Glob(String(g)).match(branch));
+  if (Array.isArray(s.branches)) return matches(s.branches);
+  if (Array.isArray(s["branches-ignore"])) return !matches(s["branches-ignore"]);
   // A push filtered only by tags runs on no branch pushes.
-  if ((s.tags !== undefined || s["tags-ignore"] !== undefined) && s["branches-ignore"] === undefined) return [];
-  if (Array.isArray(s["branches-ignore"])) return (s["branches-ignore"] as unknown[]).map(String).some((b) => new Bun.Glob(b).match("agent/1")) ? [] : null;
-  return null;
+  if (s.tags !== undefined || s["tags-ignore"] !== undefined) return false;
+  return true;
 }
 
 /** Problems with one workflow file's text. */
-export function workflowProblems(file: string, text: string, readable: readonly string[] = []): RepoProblem[] {
+export function workflowProblems(file: string, text: string, readable: readonly string[] = [], defaultBranch = "main"): RepoProblem[] {
   let doc: unknown;
   try {
     doc = Bun.YAML.parse(text);
@@ -90,13 +94,8 @@ export function workflowProblems(file: string, text: string, readable: readonly 
       fix: "Use pull_request instead, or remove the workflow.",
     });
   }
-  const onAgent = (key: string) => {
-    if (!(key in triggers)) return false;
-    const branches = triggerBranches(triggers[key]);
-    // For pull_request, `branches` filters the base branch: agent PRs target main, so they match unless main is excluded.
-    if (key === "pull_request") return branches === null || branches.some((b) => new Bun.Glob(b).match("main"));
-    return branches === null || branches.some((b) => new Bun.Glob(b).match("agent/1"));
-  };
+  // Agent branches are pushed as agent/<id>, and their PRs target the default branch.
+  const onAgent = (key: string) => key in triggers && firesFor(triggers[key], key === "pull_request" ? defaultBranch : "agent/1");
   // `secrets[...]` names its secret at run time, so it can't be allowed by name.
   const used = [...new Set([...text.matchAll(SECRET_REF)].map((m) => m[1] as string))].filter((n) => n !== "GITHUB_TOKEN");
   const risky = [...used.filter((n) => !readable.includes(n)), ...(/secrets\[/.test(text) ? ["secrets[…]"] : [])];
@@ -194,7 +193,7 @@ export async function checkRepo(
     const got = await github.getJson(`/repos/${repo.name}/contents/${f.path}?ref=${encodeURIComponent(branch)}`);
     const text = got.status === 200 ? decode(got.json) : null;
     if (text === null) problems.push({ what: `Forge couldn't read ${f.path}`, fix: "Give the token Contents: read on this repo." });
-    else problems.push(...workflowProblems(f.path, text, manifest.agent_readable_ci_secrets ?? []));
+    else problems.push(...workflowProblems(f.path, text, manifest.agent_readable_ci_secrets ?? [], branch));
   }
   return done();
 }
