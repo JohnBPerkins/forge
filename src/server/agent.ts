@@ -169,10 +169,15 @@ export class AgentApi implements AgentAccess {
       },
     ];
 
+    // A project whose manifest won't load offers no external servers; Forge's own tools still work.
     const servers = () => {
       const t = getTicket(db, ref.ticketId);
       if (t === null || t.project === "") return [];
-      return Object.entries(loadManifest(home, t.project).mcp).filter(([, s]) => s.stages.includes(ref.stage));
+      try {
+        return Object.entries(loadManifest(home, t.project).mcp).filter(([, s]) => s.stages.includes(ref.stage));
+      } catch {
+        return [];
+      }
     };
 
     return {

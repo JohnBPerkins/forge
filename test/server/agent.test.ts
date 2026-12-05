@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { FakeAgent } from "../../src/agents/fake";
 import { approveEpic } from "../../src/core/epics";
+import { runTicket } from "../../src/core/flow";
 import { ticketEvents } from "../../src/core/events";
 import { paths } from "../../src/core/paths";
 import { startRun } from "../../src/core/runs";
 import { addIdea, getTicket, setSpec, transition, type Ticket } from "../../src/core/tickets";
+import { FakeGitHubClient } from "../../src/git/github";
+import { FakeRunner } from "../../src/runner/fake";
 import { AgentApi } from "../../src/server/agent";
 import { makeToyForge, type ToyOptions } from "../fixtures";
 
@@ -186,4 +190,31 @@ test("a ticket's run can't use another run's token to act as it", async () => {
   expect(ticketEvents(s.db, s.child.id).some((e) => e.kind === "agent.report")).toBe(false);
   expect(ticketEvents(s.db, s.ticketId).find((e) => e.kind === "agent.report")?.data).toEqual({ message: "from the other run" });
   expect(getTicket(s.db, s.child.id)?.state).toBe("running");
+});
+
+test("a run gets the agent API for as long as it runs: its port in the sandbox's egress, a token, and its tools", async () => {
+  const s = await makeToyForge();
+  const api = new AgentApi({ db: s.db, home: s.home });
+  apis.push(api);
+  const runner = new FakeRunner([s.home]);
+  const call = `curl -sf -X POST "$FORGE_MCP_URL" -H "Authorization: Bearer $FORGE_MCP_TOKEN" -H 'Content-Type: application/json'`;
+  const agent = new FakeAgent({
+    script: [
+      // The agent reports through MCP mid-run, and keeps its token to try again after the run.
+      `${call} -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"report","arguments":{"message":"halfway there"}}}'`,
+      'printf "%s %s" "$FORGE_MCP_URL" "$FORGE_MCP_TOKEN" > ../mcp-access.txt',
+      "cd site && echo hello > hello.txt && git add hello.txt && git commit -qm hello",
+    ].join("\n"),
+    result: { version: 2, stage: "implement", outcome: "success", summary: "Added hello.txt." },
+  });
+  const o = await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent, github: new FakeGitHubClient(), agentApi: api }, s.ticketId);
+  expect(o.state).toBe("done");
+  expect(ticketEvents(s.db, s.ticketId).find((e) => e.kind === "agent.report")?.data).toEqual({ message: "halfway there" });
+  // The agent sandbox could reach the agent API's port; the check sandbox couldn't.
+  expect(runner.started.map((x) => x.egress.includes(`localhost:${api.port}`))).toEqual([true, false]);
+  expect(agent.runs[0]?.mcp?.url).toBe(`http://127.0.0.1:${api.port}/mcp`);
+  // Once the run is over, its token opens nothing.
+  const [url, token] = readFileSync(join(s.config.runs_dir, "mcp-access.txt"), "utf8").split(" ");
+  const after = await fetch(url!, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' });
+  expect(after.status).toBe(401);
 });
