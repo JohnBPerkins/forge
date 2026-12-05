@@ -143,6 +143,23 @@ describe("workflows", () => {
     }
   });
 
+  test("pull_request filters name the PR's base branch, which for agent PRs is the default branch", () => {
+    const pr = (filter: string) => `on:\n  pull_request:\n    ${filter}\njobs:\n  d:\n    steps:\n      - run: x \${{ secrets.NPM }}\n`;
+    // Ignoring agent/** as a base doesn't stop agent PRs into main from running it.
+    expect(workflowProblems("w.yml", pr('branches-ignore: ["agent/**"]'))).toHaveLength(1);
+    expect(workflowProblems("w.yml", pr("branches-ignore: [main]"))).toEqual([]);
+    expect(workflowProblems("w.yml", pr("branches: [main]"), [], "develop")).toEqual([]);
+    expect(workflowProblems("w.yml", pr("branches: [develop]"), [], "develop")).toHaveLength(1);
+    expect(workflowProblems("w.yml", pr("branches-ignore: [main]"), [], "develop")).toHaveLength(1);
+  });
+
+  test("push filters name the pushed branch", () => {
+    const push = (filter: string) => `on:\n  push:\n    ${filter}\njobs:\n  d:\n    steps:\n      - run: x \${{ secrets.NPM }}\n`;
+    expect(workflowProblems("w.yml", push('branches-ignore: ["agent/**"]'))).toEqual([]);
+    expect(workflowProblems("w.yml", push("branches-ignore: [main]"))).toHaveLength(1);
+    expect(workflowProblems("w.yml", push('branches: ["agent/*"]'))).toHaveLength(1);
+  });
+
   test("a push filtered only by tags doesn't run on agent branches", () => {
     expect(workflowProblems("w.yml", 'on:\n  push:\n    tags: ["v*"]\njobs:\n  d:\n    steps:\n      - run: x ${{ secrets.NPM }}\n')).toEqual([]);
   });
