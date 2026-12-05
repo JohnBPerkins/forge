@@ -6,7 +6,7 @@ import { checkLine, needsReview, type ChecksOutcome } from "../checks/index";
 import type { Db } from "../core/db";
 import { recordEvent } from "../core/events";
 import { recordPr } from "../core/prs";
-import type { ForgeResult } from "../core/result";
+import type { ImplementResult } from "../core/result";
 import type { Ticket } from "../core/tickets";
 import { tokenForUrl, type Credentials } from "./credentials";
 import type { GitHubClient, PullRequest } from "./github";
@@ -18,7 +18,7 @@ export interface PublishInput {
   ticket: Ticket;
   ws: Workspace;
   commits: Map<string, Commit[]>;
-  result: ForgeResult;
+  result: ImplementResult;
   checks: ChecksOutcome;
   /** Spend for this run in USD, or null when it isn't known. */
   spendUsd: number | null;
@@ -65,7 +65,7 @@ export async function publish(input: PublishInput): Promise<Published[]> {
 export interface PrBodyInput {
   ticket: Ticket;
   ws: Workspace;
-  result: ForgeResult;
+  result: ImplementResult;
   checks: ChecksOutcome;
   spendUsd: number | null;
   commits: Commit[];
