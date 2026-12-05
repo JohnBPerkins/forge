@@ -1,7 +1,7 @@
 /** Tickets and their states. The only way a ticket changes state is `transition`. */
 import type { Db } from "./db";
 import { recordEvent } from "./events";
-import type { Spec } from "./result";
+import type { PlannedTicket, Spec } from "./result";
 
 export const TICKET_STATES = ["queued", "running", "needs_you", "done", "failed", "closed"] as const;
 export type TicketState = (typeof TICKET_STATES)[number];
@@ -28,15 +28,26 @@ export interface Ticket {
   priority: number;
   /** Intake's spec for an idea, as JSON; null until there is one. */
   spec: string | null;
+  /** A child ticket's epic. */
+  parent_id: number | null;
+  /** Ticket ids that must be done first, as JSON. */
+  depends_on: string;
+  /** The paths a child ticket declares it will change, as JSON. */
+  paths: string;
+  /** An epic's plan, as JSON; null until the planner writes one. */
+  plan: string | null;
   created_at: string;
   updated_at: string;
 }
 
 /** Every allowed state change. Anything else throws. */
 const ALLOWED: Record<TicketState, readonly TicketState[]> = {
-  queued: ["running", "closed"],
-  running: ["done", "needs_you", "failed"],
-  needs_you: ["queued", "closed"],
+  // needs_you: a child held back by its epic's limits before it runs.
+  queued: ["running", "closed", "needs_you"],
+  // queued: one stage handing the ticket to the next (intake to planning).
+  running: ["done", "needs_you", "failed", "queued"],
+  // done: an epic the owner approved; its children carry the work on.
+  needs_you: ["queued", "closed", "done"],
   failed: ["queued", "closed"],
   done: [],
   closed: [],
@@ -110,6 +121,17 @@ export function setSpec(db: Db, id: number, spec: Spec, at: Date = new Date()): 
   })();
 }
 
+/** A ticket's dependencies, as ticket ids. */
+export const dependsOn = (t: Ticket): number[] => JSON.parse(t.depends_on) as number[];
+
+/** A child ticket's declared paths. */
+export const pathsOf = (t: Ticket): string[] => JSON.parse(t.paths) as string[];
+
+/** An epic's plan, parsed; null when it has none. */
+export function planOf(t: Ticket): PlannedTicket[] | null {
+  return t.plan === null ? null : (JSON.parse(t.plan) as PlannedTicket[]);
+}
+
 /** An idea's spec, parsed; null when it has none. */
 export function specOf(t: Ticket): Spec | null {
   return t.spec === null ? null : (JSON.parse(t.spec) as Spec);
@@ -144,6 +166,9 @@ export function transition(db: Db, id: number, to: TicketState, reason?: string,
 /** Send a ticket Forge stopped on back to the queue, with an optional note for the next agent. */
 export function sendBack(db: Db, id: number, note: string, at: Date = new Date()): Ticket {
   return db.transaction(() => {
+    // Only a ticket Forge stopped on; a running one goes back to the queue only when a stage hands it on.
+    const t = getTicket(db, id);
+    if (t !== null && t.state !== "needs_you" && t.state !== "failed") throw new TransitionError(id, t.state, "queued");
     transition(db, id, "queued", undefined, at);
     const text = note.trim() === "" ? null : note.trim();
     recordEvent(db, { kind: "ticket.sent_back", ticketId: id, data: { note: text } }, at);

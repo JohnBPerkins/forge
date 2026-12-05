@@ -175,4 +175,19 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE tickets ADD COLUMN spec TEXT;
     `,
   },
+  {
+    id: 6,
+    name: "epics",
+    sql: `
+      -- A child ticket's epic.
+      ALTER TABLE tickets ADD COLUMN parent_id INTEGER REFERENCES tickets (id);
+      -- Ticket ids that must be done first, as a JSON list.
+      ALTER TABLE tickets ADD COLUMN depends_on TEXT NOT NULL DEFAULT '[]';
+      -- The paths a child ticket declares it will change, as a JSON list.
+      ALTER TABLE tickets ADD COLUMN paths TEXT NOT NULL DEFAULT '[]';
+      -- An epic's plan from the planner, as JSON (src/core/result.ts, PlannedTicket[]).
+      ALTER TABLE tickets ADD COLUMN plan TEXT;
+      CREATE INDEX tickets_parent ON tickets (parent_id);
+    `,
+  },
 ];
