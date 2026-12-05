@@ -125,3 +125,33 @@ describe("running an approved epic's children", () => {
     expect(listTickets(r.db, "running")).toEqual([]);
   });
 });
+
+test("end to end: an idea becomes an epic, its plan is approved, and its ticket ships as a PR", async () => {
+  const s = await makeToyForge({ planner: "opus" });
+  transition(s.db, s.ticketId, "needs_you"); // the toy ticket isn't part of this
+  const json = (o: object) => `'${JSON.stringify(o)}'`;
+  const intakeJson = json({ version: 2, stage: "intake", outcome: "success", summary: "A greeting.", spec: { project: "toy", new_project: null, title: "Say hello", body: "Add hello.txt." } });
+  const planJson = json(planResult([child("hello", { paths: ["site/hello.txt"], accept: 'test "$(cat site/hello.txt)" = hello' })]));
+  const doneJson = json({ version: 2, stage: "implement", outcome: "success", summary: "Added hello.txt." });
+  // One scripted agent for every stage: it answers by the prompt it was given.
+  const agent = new FakeAgent({
+    script: [
+      `if grep -q '^# Turn an idea into a spec' .forge/prompt.md; then printf %s ${intakeJson} > .forge/result.json`,
+      `elif grep -q '^# Plan an epic' .forge/prompt.md; then printf %s ${planJson} > .forge/result.json`,
+      `else cd site && echo hello > hello.txt && git add hello.txt && git commit -qm hello && cd .. && printf %s ${doneJson} > .forge/result.json; fi`,
+    ].join("\n"),
+  });
+  const github = new FakeGitHubClient();
+  const loop = new Loop({ db: s.db, home: s.home, config: s.config, runner: new FakeRunner([s.home]), agent, github, maxAgents: () => 1 });
+  const idea = addIdea(s.db, "Greet people.");
+
+  expect(await loop.runOnce()).toMatchObject({ state: "queued", reason: "spec ready for toy; planning next" });
+  expect(await loop.runOnce()).toMatchObject({ state: "needs_you", reason: "plan ready: 1 ticket" });
+  // The first of the owner's two approvals.
+  const [kid] = approveEpic(s.db, s.home, idea.id);
+  expect(await loop.runOnce()).toMatchObject({ state: "done" });
+  expect(getTicket(s.db, kid!.id)?.state).toBe("done");
+  expect(github.requests).toHaveLength(1);
+  expect(github.requests[0]).toMatchObject({ title: "Do hello", head: `agent/${kid!.id}` });
+  expect(agent.runs.map((r) => r.model)).toEqual(["opus", "opus", "sonnet"]);
+});
