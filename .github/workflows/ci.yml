@@ -1,9 +1,10 @@
 name: ci
 
+# Pull requests only: a PR's run already tests it merged into main, so a merge
+# isn't run again. The release workflow runs the tests on the tagged commit
+# before building, which covers PRs merged together.
 on:
   pull_request:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
