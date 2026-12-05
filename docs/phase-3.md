@@ -102,6 +102,7 @@ Out:
   - **No dry runs of work in progress.** The spec's every-few-minutes dry run of active branches would mean running git in agents' own `.git` while they run, which Forge never does (Phase 1's trusted-repo rule). Collisions are found at merge time instead, before any PR. Conflict records become problems in task 12.
   - **Dependent tickets** start from the epic's branch rather than their dependency's branch: a child only starts once what it depends on is done, and done means merged into the epic's branch, so the branch already holds it.
   - **A child's code review** isn't posted anywhere, as it has no PR; it stays in the child's history. Needs git 2.38 or later on the server.
+  - **Children that finish together merge one at a time** (a lock per epic branch in Forge's process, added 2026-12-05 once writers run in parallel), so they don't race to push; the one retry stays as a backstop for a change pushed from elsewhere.
 
 - [x] **9. Model step-up**
   After two failed check runs, the next attempt uses the manifest's larger model. Tickets touching always-needs-you paths use it from the start.
