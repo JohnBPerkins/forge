@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import pkg from "../package.json" with { type: "json" };
+import { VERSION } from "./core/version";
 import { init } from "./commands/init";
 import { install, uninstall } from "./commands/service";
 import { up } from "./commands/up";
@@ -12,7 +12,7 @@ export interface Io {
   err: (line: string) => void;
 }
 
-const HELP = `forge ${pkg.version}
+const HELP = `forge ${VERSION}
 
 Usage: forge <command> [options]
 
@@ -42,7 +42,7 @@ export async function main(argv: string[], io: Io = defaultIo, env: Env = proces
   }
 
   if (command === "version" || command === "--version" || command === "-v") {
-    io.out(pkg.version);
+    io.out(VERSION);
     return 0;
   }
 
