@@ -51,6 +51,8 @@ export interface Sandbox {
 }
 
 export interface Runner {
+  /** The name a sandbox reaches this machine by; absent means 127.0.0.1 (the fake runner runs on the host). */
+  readonly hostAlias?: string;
   start(spec: SandboxSpec): Promise<Sandbox>;
   /** Stop and destroy a sandbox by name. Stopping one that doesn't exist is not an error. */
   stop(name: string): Promise<void>;

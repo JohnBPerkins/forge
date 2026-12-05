@@ -24,6 +24,7 @@ export function patientRunner(inner: Runner, opts: PatienceOptions): Runner {
   // A function, so TypeScript doesn't assume the signal can't change across an await.
   const aborted = () => opts.signal?.aborted === true;
   return {
+    ...(inner.hostAlias !== undefined && { hostAlias: inner.hostAlias }),
     async start(spec) {
       for (let attempt = 0; ; attempt++) {
         try {

@@ -229,4 +229,12 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX tickets_parent ON tickets (parent_id);
     `,
   },
+  {
+    id: 8,
+    name: "ticket depth",
+    sql: `
+      -- 0 for work the owner added, 1 for a planned child, one more for each proposal down from it.
+      ALTER TABLE tickets ADD COLUMN depth INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];

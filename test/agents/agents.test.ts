@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentEvent, AgentRun } from "../../src/agents/adapter";
-import { ClaudeCodeAdapter, MANAGED_SETTINGS, MANAGED_SETTINGS_TEXT, parseStreamLine } from "../../src/agents/claude-code";
+import { ClaudeCodeAdapter, MANAGED_SETTINGS, MANAGED_SETTINGS_TEXT, mcpConfig, parseStreamLine } from "../../src/agents/claude-code";
 import { FakeAgent } from "../../src/agents/fake";
 import { FakeRunner } from "../../src/runner/fake";
 import { tempDir } from "../helpers";
@@ -94,6 +94,22 @@ describe("ClaudeCodeAdapter", () => {
     ]);
     expect(events).toContainEqual({ kind: "output", stream: "stderr", line: "a warning" });
     expect(events).toContainEqual({ kind: "result", ok: true, costUsd: 0.1076628, turns: 1 });
+  });
+
+  test("with Forge's MCP endpoint, Claude Code gets it alone, with the run's token, and may call its tools", async () => {
+    const { root, mount, box } = await sandbox("agent");
+    writeFileSync(join(mount, ".forge", "prompt.md"), "Do the ticket.");
+    const settingsPath = join(root, "managed-settings.json");
+    writeFileSync(settingsPath, MANAGED_SETTINGS_TEXT);
+    const adapter = new ClaudeCodeAdapter({ claude: fakeClaude(root), settingsPath });
+    const mcp = { url: "http://host.docker.internal:41234/mcp", token: "t".repeat(64) };
+    await drain(await adapter.run({ sandbox: box, promptFile: ".forge/prompt.md", model: "sonnet", mcp }));
+    const args = readFileSync(join(root, "args.txt"), "utf8").trimEnd().split("\n").slice(2);
+    expect(args).toEqual([
+      "--output-format", "stream-json", "--verbose", "--model", "sonnet", "--permission-mode", "acceptEdits",
+      "--mcp-config", mcpConfig(mcp), "--strict-mcp-config", "--allowedTools", "Bash", "mcp__forge", "--no-session-persistence",
+    ]);
+    expect(JSON.parse(mcpConfig(mcp))).toEqual({ mcpServers: { forge: { type: "http", url: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` } } } });
   });
 
   test("the settings never allow bypassing permissions, run only Forge's guard hook, and turn off self-update", () => {

@@ -21,6 +21,7 @@ import { mkdirSync } from "node:fs";
 import { forgeCommand } from "./service";
 import { releaseTemplateFetcher } from "./update";
 import { startAdminServer } from "../server/admin";
+import { AgentApi } from "../server/agent";
 
 /** Builds what the loop runs with. Tests pass fakes. */
 export type MakeDeps = (home: string, config: Config, db: Db) => Promise<LoopDeps>;
@@ -134,11 +135,15 @@ export async function up(
   };
   await pull();
   const pulling = url === null ? undefined : setInterval(() => void pull(), CONTROL_POLL_MS);
-  const loop = new Loop(s.deps, { log: (l) => io.out(l) });
+  // The agent API: the one listener sandboxes may reach, on its own port (src/server/agent.ts).
+  const agentApi = new AgentApi({ db: s.db, home: s.deps.home });
+  io.out(`forge up: agent API on 127.0.0.1:${agentApi.port}, for agent sandboxes only`);
+  const loop = new Loop({ ...s.deps, agentApi }, { log: (l) => io.out(l) });
   let admin;
   try {
     admin = startAdminServer({ db: s.db, home: s.deps.home, owners: config.owners, sandboxes: config.sandboxes, control: loop, github: s.deps.github, control_source: config.control }, config.admin_port);
   } catch (e) {
+    await agentApi.stop();
     s.db.close();
     s.release();
     io.err(`forge up: can't serve the admin API on 127.0.0.1:${config.admin_port}: ${(e as Error).message}`);
@@ -168,6 +173,7 @@ export async function up(
     clearInterval(prs);
     clearInterval(pulling);
     await admin.stop();
+    await agentApi.stop();
     s.db.close();
     s.release();
   }

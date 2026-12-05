@@ -41,7 +41,9 @@ export class FakeAgent implements AgentAdapter {
       'if [ -n "$1" ]; then mkdir -p .forge && printf "%s" "$1" > .forge/result.json; fi',
       `exit ${this.s.exitCode ?? 0}`,
     ].join("\n");
-    const h = input.sandbox.exec(["sh", "-c", sh, "fake-agent", result]);
+    // A script can call Forge's MCP endpoint the way a real agent would.
+    const env = input.mcp === undefined ? {} : { FORGE_MCP_URL: input.mcp.url, FORGE_MCP_TOKEN: input.mcp.token };
+    const h = input.sandbox.exec(["sh", "-c", sh, "fake-agent", result], { env });
     const costUsd = this.s.costUsd ?? null;
     const usage = this.s.usage ?? [];
     const limits = this.s.limits ?? [];

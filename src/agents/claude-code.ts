@@ -73,14 +73,25 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         input.model,
         "--permission-mode",
         "acceptEdits",
+        // Forge's MCP endpoint, and no other MCP server the sandbox might configure.
+        ...(input.mcp === undefined ? [] : ["--mcp-config", mcpConfig(input.mcp), "--strict-mcp-config"]),
         "--allowedTools",
         "Bash",
+        ...(input.mcp === undefined ? [] : [`mcp__${MCP_SERVER}`]),
         "--no-session-persistence",
       ],
       { env: MANAGED_SETTINGS.env },
     );
     return { events: streamEvents(h.lines), exited: h.exited, kill: () => h.kill() };
   }
+}
+
+/** Forge's MCP server, as Claude Code names it: its tools are `mcp__forge__<tool>`. */
+export const MCP_SERVER = "forge";
+
+/** The --mcp-config JSON: Forge's agent API over HTTP, with the run's token. */
+export function mcpConfig(mcp: { url: string; token: string }): string {
+  return JSON.stringify({ mcpServers: { [MCP_SERVER]: { type: "http", url: mcp.url, headers: { Authorization: `Bearer ${mcp.token}` } } } });
 }
 
 async function* streamEvents(lines: AsyncIterable<OutputLine>): AsyncIterable<AgentEvent> {

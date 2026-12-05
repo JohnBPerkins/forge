@@ -15,6 +15,7 @@ import { publish, type Published } from "../git/publish";
 import { collectCommits, prepareWorkspace, type Workspace } from "../git/workspace";
 import { patientRunner } from "../runner/patient";
 import type { Runner } from "../runner/runner";
+import type { AgentAccess } from "../server/agent";
 import type { Config } from "./config";
 import type { Db } from "./db";
 import { recordEvent } from "./events";
@@ -57,6 +58,8 @@ export interface FlowDeps {
   signal?: AbortSignal;
   /** How long to wait between tries when sandboxes can't start for now (tests shorten it). */
   busyDelaysMs?: readonly number[];
+  /** The agent API, which gives each agent run its MCP tools; absent, runs get none. */
+  agentApi?: AgentAccess;
 }
 
 export const SHUTDOWN_REASON = "Forge shut down before the run finished";
@@ -299,12 +302,23 @@ function planFor(deps: FlowDeps, ws: Workspace, manifest: Manifest, stage: Stage
 
 /** Run the agent in a sandbox holding only the run folder, within the plan's time and spend limits. */
 export async function runAgent(deps: FlowDeps, run: Run, plan: AgentPlan): Promise<AgentOutcome> {
+  // The agent API: a token for this run alone, and its port the only thing on the host the sandbox may reach.
+  const api = deps.agentApi;
+  const token = api?.register({ runId: run.id, ticketId: plan.ticketId, stage: run.stage as StageName });
+  try {
+    return await runAgentIn(deps, run, plan, api === undefined || token === undefined ? null : { port: api.port, token });
+  } finally {
+    if (token !== undefined) api?.unregister(token);
+  }
+}
+
+async function runAgentIn(deps: FlowDeps, run: Run, plan: AgentPlan, mcp: { port: number; token: string } | null): Promise<AgentOutcome> {
   const { db, runner } = deps;
   const name = `forge-run-${run.id}`;
   const box = await runner.start({
     name,
     mount: plan.root,
-    egress: plan.egress,
+    egress: mcp === null ? plan.egress : [...plan.egress, `localhost:${mcp.port}`],
     ...SANDBOX_CAPS,
     env: {},
     kind: deps.agent.sandboxKind,
@@ -329,7 +343,12 @@ export async function runAgent(deps: FlowDeps, run: Run, plan: AgentPlan): Promi
   try {
     const { tool, model } = plan.agent;
     recordEvent(db, { kind: "agent.start", ticketId: plan.ticketId, runId: run.id, data: { tool, model } });
-    const agent = await deps.agent.run({ sandbox: box, promptFile: PROMPT_PATH, model });
+    const agent = await deps.agent.run({
+      sandbox: box,
+      promptFile: PROMPT_PATH,
+      model,
+      ...(mcp !== null && { mcp: { url: `http://${runner.hostAlias ?? "127.0.0.1"}:${mcp.port}/mcp`, token: mcp.token } }),
+    });
     for await (const e of agent.events) {
       if (e.kind === "usage") {
         spend.usage(e.messageId, e.model, e.usage);
