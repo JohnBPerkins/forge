@@ -9,7 +9,10 @@ import { headroom, MACHINE, pauseAtCap, pauseOf, projectScope, type Headroom } f
 import type { Config } from "./config";
 import type { Db } from "./db";
 import { recordEvent } from "./events";
-import { OWNER_STOP, runTicket, type FlowDeps, type FlowOutcome } from "./flow";
+import { OWNER_STOP, RESTART, runTicket, type FlowDeps, type FlowOutcome } from "./flow";
+import { runJob } from "./job-run";
+import { tickJobs } from "./jobs";
+import { sweep } from "./sweep";
 import { revisitDue } from "./backlog";
 import { CRASH_REASON, requeueOrFail } from "./resume";
 import { epicHold, runPlan } from "./epics";
@@ -71,7 +74,7 @@ export function claimNext(
 
 /** What a claimed ticket runs: intake for an idea, the implement flow for a ticket. */
 function work(t: Ticket): (deps: FlowDeps, id: number) => Promise<FlowOutcome> {
-  return t.type === "idea" ? runIntake : t.type === "epic" ? runPlan : runTicket;
+  return t.type === "idea" ? runIntake : t.type === "epic" ? runPlan : t.type === "job" ? runJob : runTicket;
 }
 
 /** The spend caps for a project's next run, from its manifest and config. None if the manifest won't load. */
@@ -136,6 +139,8 @@ export class Loop {
   private readonly active = new Map<number, Promise<void>>();
   /** One per running ticket, so Stop in the app can stop just that one. */
   private readonly controllers = new Map<number, AbortController>();
+  /** A job firing before this was missed while Forge was down. */
+  private readonly startedAt = new Date();
   private readonly abort = new AbortController();
   private stopping = false;
   private wake: (() => void) | undefined;
@@ -165,6 +170,40 @@ export class Loop {
   }
 
   /** Stop one running ticket (Stop in the app). It then waits for the owner. Returns false if it isn't running here. */
+  /** Fire the jobs that are due (src/core/jobs.ts), Forge's own among them. A failure is logged, never fatal. */
+  private tickJobs(): void {
+    const { db, home, config } = this.deps;
+    try {
+      tickJobs({
+        db,
+        home,
+        timeZone: config.time_zone,
+        now: new Date(),
+        startedAt: this.startedAt,
+        log: (l) => this.log(l),
+        builtIn: {
+          "nightly-sweep": () => {
+            const r = sweep(db, home, config, new Date(), (id) => this.restartTicket(id));
+            this.log(`nightly sweep: ${r.stuck.length} stuck ${r.stuck.length === 1 ? "run" : "runs"} restarted, ${r.waiting.length} waiting on you for over ${config.flag_waiting_days} days`);
+          },
+          "backlog-revisit": () => {
+            for (const t of revisitDue(db)) this.log(`ticket ${t.id}: back from the backlog`);
+          },
+        },
+      });
+    } catch (e) {
+      this.log(`jobs: ${(e as Error).message}`);
+    }
+  }
+
+  /** Stop a stuck run so its ticket goes back to the queue. False if this loop isn't running it. */
+  restartTicket(ticketId: number): boolean {
+    const c = this.controllers.get(ticketId);
+    if (c === undefined) return false;
+    c.abort(RESTART);
+    return true;
+  }
+
   stopTicket(ticketId: number): boolean {
     const c = this.controllers.get(ticketId);
     if (c === undefined) return false;
@@ -210,8 +249,7 @@ export class Loop {
   /** Claim and run tickets until `stop()`, then wait for the running ones. */
   async run(): Promise<void> {
     while (!this.stopping) {
-      // Backlog items whose revisit day came go back to Needs you (task 11's scheduler takes this over).
-      for (const t of revisitDue(this.deps.db)) this.log(`ticket ${t.id}: back from the backlog`);
+      this.tickJobs();
       for (let t = this.claim(); t !== null; t = this.claim()) this.launch(t);
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, this.pollMs);

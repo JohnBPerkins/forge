@@ -67,6 +67,8 @@ admin_port: 7420          # the app and admin API, on 127.0.0.1; published with 
 owners: [you@example.com] # Tailscale logins allowed to use the app
 spend_per_month_usd: 200  # optional: pause all work at this month's spend
 intake_agent: claude-code/opus  # turns ideas into specs; an idea has no project, so no manifest names it
+time_zone: Europe/London  # job schedules are read in it (default: the machine's)
+flag_waiting_days: 3      # the nightly sweep flags tickets waiting on you longer than this
 ```
 
 ## Projects and manifests

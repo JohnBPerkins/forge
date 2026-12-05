@@ -11,6 +11,8 @@ admin_port: 7420      # the app and admin API, on 127.0.0.1 only; publish it wit
 owners: []            # Tailscale logins allowed to use the app, e.g. [you@example.com]
 # spend_per_month_usd: 200   # pause all work once this month's API-equivalent spend reaches it
 # intake_agent: claude-code/opus   # the agent that turns ideas into specs (default: opus)
+# time_zone: Europe/London        # job schedules are read in this time zone (default: the machine's)
+# flag_waiting_days: 3            # the nightly sweep flags tickets waiting on you longer than this
 `;
 
 export const EXAMPLE_MANIFEST = `# Example project. Copy this file to projects/<name>.yaml and edit it.
@@ -212,6 +214,31 @@ ${REVIEW_RESULT("code_review")}
 The change follows.
 `;
 
+export const JOB_PROMPT = `# Run a scheduled job
+
+${READ_ONLY}
+
+A job runs on a schedule. Its instructions follow this prompt. Do what they ask,
+and report what you found: what's worth the owner's attention, and nothing if
+nothing is. Your summary and notes are the job's output.
+
+When you are done, write \`.forge/result.json\` in this folder:
+
+\`\`\`json
+{
+  "version": 2,
+  "stage": "job",
+  "outcome": "success",
+  "summary": "What you found, in a few sentences.",
+  "notes": "The details, if there are any."
+}
+\`\`\`
+
+${OUTCOMES}
+
+The job's instructions follow.
+`;
+
 /** Each stage's built-in prompt; the control repo's `prompts/<file>` replaces it. */
 export const STAGE_PROMPTS: Record<StageName, string> = {
   intake: INTAKE_PROMPT,
@@ -219,4 +246,5 @@ export const STAGE_PROMPTS: Record<StageName, string> = {
   plan_review: PLAN_REVIEW_PROMPT,
   implement: IMPLEMENT_PROMPT,
   code_review: CODE_REVIEW_PROMPT,
+  job: JOB_PROMPT,
 };

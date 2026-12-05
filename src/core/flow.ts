@@ -25,7 +25,8 @@ import { buildPrompt, loadPromptTemplate } from "./prompt";
 import { parseResult, RESULT_PATH, type ParseResult, type ResultFor, type ReviewResult } from "./result";
 import { prReview, renderChange, returnOrWait } from "./reviews";
 import { implementAgent } from "./step-up";
-import { DRAINED_REASON, requeueOrFail, salvage } from "./resume";
+import { jobBudget } from "./jobs";
+import { DRAINED_REASON, requeueOrFail, salvage, STUCK_REASON } from "./resume";
 import { openEpicPrIfDone } from "./epics";
 import { mergeIntoEpic } from "../git/epic-branch";
 import { epicBranch } from "../git/push";
@@ -72,6 +73,8 @@ export const SHUTDOWN_REASON = DRAINED_REASON;
 /** The abort reason for Stop in the app. */
 export const OWNER_STOP = "owner";
 export const OWNER_STOP_REASON = "Stopped by you";
+/** The abort reason for the nightly sweep restarting a stuck run. */
+export const RESTART = "restart";
 
 /** A function, not an inline check, so TypeScript doesn't assume it can't change across an await. */
 export const aborted = (deps: FlowDeps): boolean => deps.signal?.aborted === true;
@@ -159,7 +162,9 @@ export async function runStage<S extends StageName>(deps: FlowDeps, ticketId: nu
     // `extra` is what the stage works on beyond the ticket: a plan to review, a diff.
     writeFileSync(join(ws.root, PROMPT_PATH), `${buildPrompt(loadPromptTemplate(deps.home, stage), ticket, manifest)}${extra === "" ? "" : `\n${extra.trimEnd()}\n`}`);
 
-    const agent = await runAgent({ ...deps, runner: patient(deps, run) }, run, planFor(deps, ws, manifest, stage));
+    const plan = planFor(deps, ws, manifest, stage);
+    const jobUsd = jobBudget(deps.home, ticket);
+    const agent = await runAgent({ ...deps, runner: patient(deps, run) }, run, { ...plan, spendUsd: Math.min(plan.spendUsd, jobUsd ?? Infinity) });
     if (agent.stopped === "shutdown") return fail("stopped", deps.signal?.reason === OWNER_STOP ? OWNER_STOP_REASON : SHUTDOWN_REASON);
     if (agent.stopped === "time") return fail("stopped", `stopped after the ${manifest.limits.minutes_per_run}-minute limit`);
     if (agent.stopped === "cap") return fail("stopped", `stopped at ${agent.cap?.label}; work is paused until you resume it`);
@@ -198,7 +203,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
   // Stopped by the owner: it waits for them. Drained by Forge's own shutdown: it goes back to the queue and resumes (task 10).
   const stopped = (): FlowOutcome => {
     if (deps.signal?.reason === OWNER_STOP) return end("needs_you", "stopped", OWNER_STOP_REASON);
-    endRun(db, run, "stopped", SHUTDOWN_REASON);
+    endRun(db, run, "stopped", deps.signal?.reason === RESTART ? STUCK_REASON : SHUTDOWN_REASON);
     const state = requeueOrFail(db, ticketId);
     return { runId: run.id, state: state === "queued" ? "queued" : "failed", reason: getTicket(db, ticketId)?.reason ?? null, prs: [] };
   };
@@ -240,7 +245,10 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     // Step up to the larger model after repeated check failures, or for always-needs-you paths (task 9).
     const chosen = implementAgent(db, ticket, manifest);
     if (chosen.why !== null) recordEvent(db, { kind: "model.step_up", ticketId, runId: run.id, data: { model: chosen.agent.model, why: chosen.why } });
-    const agent = await runAgent(deps, run, { ...planFor(deps, ws, manifest, "implement"), agent: chosen.agent });
+    const plan = planFor(deps, ws, manifest, "implement");
+    // A job's ticket keeps to the job's own per-run budget, if that's lower.
+    const jobUsd = jobBudget(deps.home, ticket);
+    const agent = await runAgent(deps, run, { ...plan, agent: chosen.agent, spendUsd: Math.min(plan.spendUsd, jobUsd ?? Infinity) });
     const commits = await collectCommits(ws);
     const made = [...commits.values()].reduce((n, c) => n + c.length, 0);
     recordEvent(db, { kind: "commits", ticketId, runId: run.id, data: Object.fromEntries([...commits].map(([dir, cs]) => [dir, cs.length])) });
