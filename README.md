@@ -14,3 +14,10 @@ bun run forge -- help
 - What's being built now: [docs/phase-2.md](docs/phase-2.md)
 - The overall design: [docs/plan.md](docs/plan.md)
 - Running Forge on a server, including the GitHub App setup: [docs/validator.md](docs/validator.md)
+
+## Releasing
+
+- Push a version tag to release: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+- The release workflow stamps the tag's version into the binaries and opens a draft release, which the owner publishes.
+- `package.json` stays at `0.0.0-dev`. Don't bump it.
+- Update the validator with `sudo forge update vX.Y.Z`.
