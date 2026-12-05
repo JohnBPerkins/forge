@@ -86,10 +86,11 @@ A local caching copy of Docker Hub, as CI runs: sbx asks it instead of Docker Hu
    # REGISTRY_PROXY_PASSWORD=<the token>
    ```
 
-2. sbx talks to registries only over HTTPS, so give the cache a certificate for 127.0.0.1 and have the machine trust it. The key stays in the root-only folder.
+2. sbx talks to registries only over HTTPS, so give the cache a certificate for 127.0.0.1 and have the machine trust it. A certificate the machine trusts is a certificate authority: whoever has its key could make certificates that every program on validator accepts. Its name constraints limit that to 127.0.0.1 (and `localhost`), so even the key can't vouch for github.com, api.anthropic.com or any other site. OpenSSL and Go (which sbx is written in) both enforce them. The key stays in the root-only folder.
 
    ```bash
    sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" \
+     -addext "nameConstraints=critical,permitted;IP:127.0.0.1/255.255.255.255,permitted;DNS:localhost" \
      -keyout /etc/forge-mirror/key.pem -out /etc/forge-mirror/cert.pem
    sudo cp /etc/forge-mirror/cert.pem /usr/local/share/ca-certificates/forge-mirror.crt && sudo update-ca-certificates
    ```
