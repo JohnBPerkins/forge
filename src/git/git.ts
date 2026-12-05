@@ -5,6 +5,8 @@ export class GitError extends Error {
     readonly args: string[],
     readonly code: number,
     readonly stderr: string,
+    /** What it printed before failing; merge-tree reports conflicts here. */
+    readonly stdout = "",
   ) {
     super(`git ${args.join(" ")} exited ${code}: ${stderr.trim()}`);
     this.name = "GitError";
@@ -47,7 +49,7 @@ export async function git(cwd: string, args: string[], env: Record<string, strin
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  if (code !== 0) throw new GitError(args, code, stderr);
+  if (code !== 0) throw new GitError(args, code, stderr, stdout);
   return stdout;
 }
 
