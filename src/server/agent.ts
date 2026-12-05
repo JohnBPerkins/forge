@@ -1,0 +1,216 @@
+/**
+ * The agent API (Phase 3, task 5): the one listener on the host that agent
+ * sandboxes may reach, separate from the admin API.
+ *
+ * - It listens on 127.0.0.1, on its own port. Each agent sandbox's network
+ *   policy allows `localhost:<that port>` and nothing else on the host; sbx's
+ *   proxy maps `host.docker.internal` there. Check sandboxes never get it.
+ * - It serves one route, `POST /mcp`, and none of the admin API's. The admin
+ *   API serves none of this one's.
+ * - Each run gets its own token, valid only while the run is going; it says
+ *   which run, ticket and stage is calling, so a sandbox can only act as itself.
+ * - Its tools: `report` and `propose_ticket`, and the external MCP servers the
+ *   project's manifest lists for the run's stage, filtered to their listed
+ *   tools. Forge calls those servers itself, with their tokens from secrets/.
+ * - Every call is logged as an event on the run's ticket.
+ */
+import { randomBytes } from "node:crypto";
+import type { Db } from "../core/db";
+import { recordEvent } from "../core/events";
+import { loadManifest } from "../core/manifest";
+import { ProposalError, proposeTicket } from "../core/proposals";
+import type { StageName } from "../core/stages";
+import { getTicket } from "../core/tickets";
+import { readSecret } from "../git/credentials";
+import { handleMcp, text, type McpTool, type ToolResult, type ToolSet } from "./mcp";
+import { UpstreamMcp } from "./mcp-upstream";
+
+export interface AgentRunRef {
+  runId: number;
+  ticketId: number;
+  stage: StageName;
+}
+
+/** What the flow needs from the agent API to give a run its MCP access. */
+export interface AgentAccess {
+  readonly port: number;
+  register(ref: AgentRunRef): string;
+  unregister(token: string): void;
+}
+
+type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
+const MAX_BODY = 256 * 1024;
+const MAX_REPORT = 2000;
+/** Upstream tools are named `<server>__<tool>`. */
+const SEP = "__";
+
+const str = (v: unknown, field: string, required: boolean): string | null => {
+  if (v === undefined || v === null) {
+    if (required) throw new ProposalError(`${field}: required`);
+    return null;
+  }
+  if (typeof v !== "string") throw new ProposalError(`${field}: must be text`);
+  return v;
+};
+
+export class AgentApi implements AgentAccess {
+  private readonly runs = new Map<string, AgentRunRef>();
+  private readonly upstreams = new Map<string, UpstreamMcp>();
+  private readonly server: ReturnType<typeof Bun.serve>;
+
+  constructor(
+    private readonly deps: { db: Db; home: string; fetchFn?: Fetch },
+    port = 0,
+  ) {
+    this.server = Bun.serve({ hostname: "127.0.0.1", port, fetch: (req) => this.handle(req) });
+  }
+
+  get port(): number {
+    return this.server.port!;
+  }
+
+  register(ref: AgentRunRef): string {
+    const token = randomBytes(32).toString("hex");
+    this.runs.set(token, ref);
+    return token;
+  }
+
+  unregister(token: string): void {
+    this.runs.delete(token);
+  }
+
+  async stop(): Promise<void> {
+    await this.server.stop(true);
+  }
+
+  async handle(req: Request): Promise<Response> {
+    try {
+      return await this.serve(req);
+    } catch (e) {
+      // Forge's own failure: the agent gets an answer, and the run goes on.
+      return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32603, message: `Forge error: ${(e as Error).message}` } }, { status: 500 });
+    }
+  }
+
+  private async serve(req: Request): Promise<Response> {
+    const path = new URL(req.url).pathname;
+    if (path !== "/mcp") return Response.json({ error: "not found" }, { status: 404 });
+    if (req.method !== "POST") return Response.json({ error: "POST only" }, { status: 405, headers: { Allow: "POST" } });
+    const token = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.get("authorization") ?? "")?.[1];
+    const ref = token === undefined ? undefined : this.runs.get(token);
+    if (ref === undefined) return Response.json({ error: "no running run has this token" }, { status: 401 });
+    const raw = await req.text();
+    if (raw.length > MAX_BODY) return Response.json({ error: "request body is too large" }, { status: 413 });
+    let message: unknown;
+    try {
+      message = JSON.parse(raw);
+    } catch {
+      return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "not valid JSON" } }, { status: 400 });
+    }
+    const reply = await handleMcp(message, this.toolsFor(ref));
+    return reply === null ? new Response(null, { status: 202 }) : Response.json(reply);
+  }
+
+  private upstream(name: string, url: string, secret: string | null): UpstreamMcp {
+    const key = `${name} ${url}`;
+    let u = this.upstreams.get(key);
+    if (u === undefined) {
+      u = new UpstreamMcp(url, () => (secret === null ? null : readSecret(this.deps.home, secret, `the token for the ${name} MCP server`)), this.deps.fetchFn);
+      this.upstreams.set(key, u);
+    }
+    return u;
+  }
+
+  /** The tools a run may use: Forge's own, and its project's servers listed for its stage. */
+  toolsFor(ref: AgentRunRef): ToolSet {
+    const { db, home } = this.deps;
+    const log = (tool: string, ok: boolean, detail: Record<string, unknown> = {}) =>
+      recordEvent(db, { kind: "mcp.call", ticketId: ref.ticketId, runId: ref.runId, data: { tool, ok, ...detail } });
+
+    const own: McpTool[] = [
+      {
+        name: "report",
+        description: "Tell the owner something about this run, such as progress or a problem. It appears in the ticket's history.",
+        inputSchema: { type: "object", properties: { message: { type: "string" } }, required: ["message"] },
+        call: async (args) => {
+          const message = str(args.message, "message", true)!.slice(0, MAX_REPORT);
+          recordEvent(db, { kind: "agent.report", ticketId: ref.ticketId, runId: ref.runId, data: { message } });
+          return text("Noted.");
+        },
+      },
+      {
+        name: "propose_ticket",
+        description:
+          "Propose follow-up work as a new ticket. Inside your epic's planned paths and limits it's queued; otherwise it waits for the owner. Paths start with the repository's folder, as in a plan.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            body: { type: "string" },
+            accept: { type: "string", description: "A command that passes once it's done, run from the run folder." },
+            paths: { type: "array", items: { type: "string" } },
+          },
+          required: ["title", "body", "paths"],
+        },
+        call: async (args) => {
+          const paths = args.paths;
+          if (!Array.isArray(paths) || paths.some((p) => typeof p !== "string" || p.startsWith("/") || p.split("/").includes(".."))) {
+            throw new ProposalError("paths: a list of paths from the run folder, without ..");
+          }
+          const { ticket, reasons } = proposeTicket(db, home, ref.ticketId, {
+            title: str(args.title, "title", true)!,
+            body: str(args.body, "body", false) ?? "",
+            accept: str(args.accept, "accept", false),
+            paths: paths as string[],
+          });
+          return text(reasons.length === 0 ? `Queued as ticket #${ticket.id}.` : `Saved as ticket #${ticket.id}; it waits for the owner: ${reasons.join("; ")}.`);
+        },
+      },
+    ];
+
+    const servers = () => {
+      const t = getTicket(db, ref.ticketId);
+      if (t === null || t.project === "") return [];
+      return Object.entries(loadManifest(home, t.project).mcp).filter(([, s]) => s.stages.includes(ref.stage));
+    };
+
+    return {
+      list: async () => {
+        const out: Omit<McpTool, "call">[] = own.map(({ call: _, ...t }) => t);
+        for (const [name, s] of servers()) {
+          const known = await this.upstream(name, s.url, s.secret)
+            .tools()
+            .catch(() => []);
+          for (const tool of s.tools) {
+            const k = known.find((x) => x.name === tool);
+            out.push({ name: `${name}${SEP}${tool}`, description: k?.description ?? `${tool}, from the ${name} MCP server`, inputSchema: k?.inputSchema ?? { type: "object" } });
+          }
+        }
+        return out;
+      },
+      call: async (name, args): Promise<ToolResult> => {
+        try {
+          const mine = own.find((t) => t.name === name);
+          if (mine !== undefined) {
+            const r = await mine.call(args);
+            log(name, true);
+            return r;
+          }
+          const [server, tool] = name.split(SEP);
+          const s = servers().find(([n]) => n === server)?.[1];
+          if (s === undefined || tool === undefined || !s.tools.includes(tool)) {
+            log(name, false, { refused: true });
+            return text(`${name} isn't a tool this stage may use.`, true);
+          }
+          const r = await this.upstream(server!, s.url, s.secret).call(tool, args);
+          log(name, r.isError !== true);
+          return r;
+        } catch (e) {
+          log(name, false, { error: (e as Error).message });
+          return text((e as Error).message, true);
+        }
+      },
+    };
+  }
+}
