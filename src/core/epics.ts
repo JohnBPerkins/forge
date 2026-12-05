@@ -14,6 +14,7 @@ import { recordEvent } from "./events";
 import { runStage, SHUTDOWN_REASON, type FlowDeps, type FlowOutcome } from "./flow";
 import { loadManifest, type Manifest } from "./manifest";
 import type { PlannedTicket } from "./result";
+import { renderPlan, returnOrWait } from "./reviews";
 import { getTicket, planOf, transition, type Ticket } from "./tickets";
 
 export class EpicError extends Error {
@@ -50,7 +51,20 @@ export async function runPlan(deps: FlowDeps, epicId: number): Promise<FlowOutco
   db.run("UPDATE tickets SET plan = ? WHERE id = ?", [JSON.stringify(plan), epicId]);
   const limit = manifest.limits.child_tickets_per_epic;
   const over = plan.length > limit ? ` (the epic's limit is ${limit}; the rest will wait for you)` : "";
-  return end("needs_you", `plan ready: ${plan.length} ${plan.length === 1 ? "ticket" : "tickets"}${over}`);
+  const ready = `plan ready: ${plan.length} ${plan.length === 1 ? "ticket" : "tickets"}${over}`;
+
+  // Plan review (task 6) before the owner sees it; a rejected plan goes back to the planner once.
+  if (!manifest.reviews.includes("plan")) return end("needs_you", ready);
+  if (deps.signal?.aborted === true) return end("failed", SHUTDOWN_REASON);
+  const review = await runStage(deps, epicId, "plan_review", renderPlan(plan));
+  if (!review.ok) {
+    if (review.reason === SHUTDOWN_REASON) return end("failed", SHUTDOWN_REASON);
+    return end("needs_you", `${ready}; its review didn't finish: ${review.reason}`);
+  }
+  // Its summary and comments are the latest result, which the app shows with the plan.
+  if (review.result.verdict === "approve") return end("needs_you", `${ready}; the plan reviewer approved it`);
+  const back = returnOrWait(db, getTicket(db, epicId)!, "plan_review", review.result);
+  return { runId: review.runId, state: back.state, reason: back.reason, prs: [] };
 }
 
 /** Children in an order where each comes after what it depends on. The plan has no cycles (result.ts refuses them). */

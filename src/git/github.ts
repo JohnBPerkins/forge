@@ -26,6 +26,14 @@ export interface GitHubClient {
   pullRequestState(repo: string, number: number): Promise<PrState>;
   /** A GET on the REST API, e.g. `/repos/you/site`, for the repo check. */
   getJson(path: string): Promise<{ status: number; json: unknown }>;
+  /** Post a review that only comments (never approves): a body, and comments on lines of the PR's diff. */
+  commentReview(repo: string, number: number, review: Review): Promise<void>;
+}
+
+export interface Review {
+  body: string;
+  /** `path` within the repo; `line` in the PR's new version of the file. */
+  comments: { path: string; line: number; body: string }[];
 }
 
 export class GitHubError extends Error {
@@ -79,6 +87,15 @@ export class FetchGitHubClient implements GitHubClient {
     return this.call("GET", path);
   }
 
+  async commentReview(repo: string, number: number, review: Review): Promise<void> {
+    const post = (body: string, comments: Review["comments"]) =>
+      this.call("POST", `/repos/${repo}/pulls/${number}/reviews`, { event: "COMMENT", body, comments: comments.map((c) => ({ path: c.path, line: c.line, side: "RIGHT", body: c.body })) });
+    let r = await post(review.body, review.comments);
+    // GitHub refuses a comment on a line outside the diff; then every comment goes in the review's body instead.
+    if (r.status === 422 && review.comments.length > 0) r = await post(`${review.body}\n\n${review.comments.map((c) => `- \`${c.path}:${c.line}\`: ${c.body}`).join("\n")}`, []);
+    if (r.status !== 200) throw new GitHubError(`posting a review on ${repo}#${number} failed: HTTP ${r.status}`);
+  }
+
   async pullRequestState(repo: string, number: number): Promise<PrState> {
     const r = await this.call("GET", `/repos/${repo}/pulls/${number}`);
     const pr = r.json as { state?: unknown; merged?: unknown } | null;
@@ -102,6 +119,11 @@ export class FakeGitHubClient implements GitHubClient {
   readonly states = new Map<string, PrState>();
   /** Answers for getJson by path; anything not listed is a 404. */
   readonly responses = new Map<string, unknown>();
+  readonly reviews: { repo: string; number: number; review: Review }[] = [];
+
+  async commentReview(repo: string, number: number, review: Review): Promise<void> {
+    this.reviews.push({ repo, number, review });
+  }
 
   async getJson(path: string): Promise<{ status: number; json: unknown }> {
     return this.responses.has(path) ? { status: 200, json: this.responses.get(path) } : { status: 404, json: { message: "Not Found" } };

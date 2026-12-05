@@ -25,7 +25,8 @@ export function buildPrompt(template: string, ticket: Ticket, manifest: Manifest
   if (spec !== null) lines.push(spec.body.trim(), "", "## The idea it came from", "", ticket.body.trim(), "");
   else if (ticket.body.trim() !== "") lines.push(ticket.body.trim(), "");
   if (ticket.note !== null && ticket.note.trim() !== "") {
-    lines.push("## Note from the owner", "", "An earlier attempt at this ticket was sent back with this note. Read it before you start.", "", ticket.note.trim(), "");
+    // From the owner's Send back, or a reviewer's comments when it went back on its own.
+    lines.push("## Note on the last attempt", "", "An earlier attempt at this ticket was sent back with this note. Read it before you start.", "", ticket.note.trim(), "");
   }
   lines.push("## Repositories", "");
   for (const r of manifest.repos) lines.push(`- \`${r.dir}/\` is ${r.name}. Its check command: \`${r.check}\``);
