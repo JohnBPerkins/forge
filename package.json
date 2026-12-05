@@ -10,6 +10,7 @@
     "demo": "bun test/fixtures/demo.ts",
     "release": "bun scripts/release.ts",
     "templates": "bun scripts/templates.ts",
+    "bench": "bun scripts/bench.ts",
     "build": "bun build --compile --minify ./src/cli.ts --outfile dist/forge"
   },
   "devDependencies": {

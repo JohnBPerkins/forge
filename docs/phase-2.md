@@ -101,6 +101,7 @@ Out:
 - [ ] **11. Benchmark set**
   A `bench/` folder in the control repo: one file per case with the repo, starting commit, ticket text and acceptance command. Start with 3 to 5 real tickets, the first being Phase 1's merge-commit fix (PR #17), and grow to about 10. A developer script in the forge repo, `bun run bench -- [--model m] [--prompts ref]`, not a `forge` command, runs every case in sandboxes and reports pass rate, cost and time against the stored baseline.
   *Done when:* a baseline is stored, and a deliberately worse prompt shows up as a regression.
+  *Status:* `scripts/bench.ts` (`bun run bench`) runs each case through `runTicket` in a throwaway Forge whose origin holds only the history up to the case's commit, so the agent can't see the answer and nothing reaches GitHub. A case passes when the ticket ends done. Four starter cases are in `docs/bench/`: Phase 1's merge-commit fix (PR #17 in forge-archive), two repo-check fixes and the README ticket. Each code case's hidden acceptance test was checked to fail at its start and pass at the real fix. The tests show a worse prompt turning a pass into a regression with a fake agent. Ticks once validator has stored a baseline and a worse prompt has shown up as a regression there.
 
 - [x] **12. Security tests on real sandboxes in CI**
   Run `test/security/` against real Docker Sandboxes on every PR. GitHub-hosted runners may not offer KVM; if not, use a self-hosted runner in a separate VM on validator, never the Forge host itself.

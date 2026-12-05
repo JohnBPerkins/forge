@@ -1,0 +1,13 @@
+# The first ticket Forge ran as its GitHub App (PR #5): a small docs change.
+repo: https://github.com/JohnBPerkins/forge.git
+commit: e1018645b7d5fb2405c0ab2246fdf3d69d564b51
+dir: forge
+check: "true"
+title: Bring the README up to date for the public repo
+body: |
+  The README still points to docs/phase-1.md as "what's being built now". Change
+  that to docs/phase-2.md, and add two links: docs/plan.md (the overall design)
+  and docs/validator.md (running Forge on a server, including the GitHub App
+  setup). Keep the README short and don't change anything else.
+accept: |
+  grep -q 'docs/phase-2.md' forge/README.md && grep -q 'docs/plan.md' forge/README.md && grep -q 'docs/validator.md' forge/README.md && ! grep -q 'docs/phase-1.md' forge/README.md

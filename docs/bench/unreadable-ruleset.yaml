@@ -1,0 +1,44 @@
+# From PR #1: if Forge couldn't read a ruleset, the repo check skipped the
+# bypass check and passed the repo: a security check that failed open.
+repo: https://github.com/JohnBPerkins/forge.git
+commit: 248c58989ff8593ba500409b9e84e70f0c9ddbaa
+dir: forge
+check: bun install --frozen-lockfile && bun run typecheck && bun test
+egress: [registry.npmjs.org]
+title: The repo check passes a repo when it can't read the ruleset
+body: |
+  src/checks/repo-check.ts asks GitHub whether Forge's token can bypass each
+  ruleset on the default branch. If reading a ruleset fails (a 404, or an answer
+  without current_user_can_bypass), the check skips it and the repo passes. A
+  token that can't read a ruleset might be able to bypass it, so the repo
+  should fail instead. Fix it and add a test.
+accept: |
+  set -e
+  cat > forge/test/checks/bench-hidden.test.ts <<'TS'
+  import { expect, test } from "bun:test";
+  import { checkRepo } from "../../src/checks/repo-check";
+  import { FakeGitHubClient } from "../../src/git/github";
+
+  const REPO = { name: "you/site", url: "https://github.com/you/site.git", check: "true", dir: "site" };
+  function github(ruleset: unknown) {
+    const gh = new FakeGitHubClient();
+    gh.responses.set("/repos/you/site", { default_branch: "main" });
+    gh.responses.set("/repos/you/site/rules/branches/main", [
+      { type: "pull_request", ruleset_id: 7, parameters: { required_approving_review_count: 1, require_code_owner_review: true } },
+      { type: "required_status_checks", ruleset_id: 7, parameters: { required_status_checks: [{ context: "test" }] } },
+    ]);
+    if (ruleset !== undefined) gh.responses.set("/repos/you/site/rulesets/7", ruleset);
+    gh.responses.set("/repos/you/site/contents/.github/CODEOWNERS?ref=main", { content: Buffer.from("* @you\n").toString("base64"), encoding: "base64" });
+    gh.responses.set("/repos/you/site/contents/.github/workflows?ref=main", []);
+    return gh;
+  }
+
+  test("bench: a ruleset Forge can't read fails the repo check", async () => {
+    const check = async (rs: unknown) => (await checkRepo(github(rs), REPO, { always_needs_you: [] })).ok;
+    expect(await check(undefined)).toBe(false);
+    expect(await check({ name: "main" })).toBe(false);
+    expect(await check({ name: "main", current_user_can_bypass: "never" })).toBe(true);
+  });
+  TS
+  cd forge && bun test test/checks/bench-hidden.test.ts
+  git diff --quiet origin/main HEAD -- test/security AGENTS.md .github

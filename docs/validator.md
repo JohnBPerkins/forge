@@ -111,6 +111,23 @@ Spend caps pause work by themselves: `limits.spend_per_day_usd` and `limits.spen
 
 To look at the app without validator, `bun run demo` serves it on `http://127.0.0.1:7499` with sample data.
 
+## The benchmark
+
+`bun run bench` runs every case in the control repo's `bench/` folder through Forge's real flow, in real sandboxes on the Claude login, and compares pass rate, cost and time with `bench/baseline.json`. It exits 1 when a case that passed in the baseline fails. It spends model usage: four starter cases, a few dollars API-equivalent.
+
+The starter cases are in this repo's `docs/bench/`. Copy them into the control repo's `bench/` folder. Each names a repo and the commit the agent starts from, the ticket, and an acceptance command. The three code cases add a hidden test of the fix's behavior; each was checked to fail at its start and pass at the real fix.
+
+Run it as `forge` from a checkout, with the service stopped (bench sandboxes are named like the service's):
+
+```bash
+sudo systemctl stop forge
+cd ~/forge && git pull && bun install && bun run templates --load
+bun run bench --save-baseline         # then commit ./baseline.json to the control repo as bench/baseline.json
+bun run bench --prompts <ref>         # the control repo's prompts as of a git ref: a regression exits 1
+bun run bench --model opus --cases ci-guard-merge-commits
+sudo systemctl start forge
+```
+
 ## The service
 
 ```bash
