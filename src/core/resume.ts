@@ -23,6 +23,8 @@ import { agentBranch, collectCommits, type Workspace } from "../git/workspace";
 export const CRASH_REASON = "Forge stopped while this ticket was running (crash or restart)";
 /** Must match flow.ts's SHUTDOWN_REASON, the reason a drained run ends with. */
 export const DRAINED_REASON = "Forge shut down before the run finished";
+/** A run the nightly sweep found running well past its time limit, and restarted. */
+export const STUCK_REASON = "stuck past its time limit; restarted by the nightly sweep";
 export const MAX_INTERRUPTIONS = 3;
 export const RESUME_REASON = "Forge stopped mid-run; it picks up from the agent's last commit when it runs again";
 
@@ -30,8 +32,10 @@ export const RESUME_REASON = "Forge stopped mid-run; it picks up from the agent'
 export function interruptions(db: Db, ticketId: number): number {
   return (
     db
-      .query<{ n: number }, [number, string, string]>("SELECT COUNT(*) AS n FROM runs WHERE ticket_id = ? AND ((state = 'stopped' AND reason = ?) OR (state = 'failed' AND reason = ?))")
-      .get(ticketId, DRAINED_REASON, CRASH_REASON)?.n ?? 0
+      .query<{ n: number }, [number, string, string, string]>(
+        "SELECT COUNT(*) AS n FROM runs WHERE ticket_id = ? AND ((state = 'stopped' AND reason IN (?, ?)) OR (state = 'failed' AND reason = ?))",
+      )
+      .get(ticketId, DRAINED_REASON, STUCK_REASON, CRASH_REASON)?.n ?? 0
   );
 }
 
@@ -50,7 +54,7 @@ export function requeueOrFail(db: Db, ticketId: number, at: Date = new Date()): 
 export function interruptedRun(db: Db, ticketId: number): Run | null {
   const last = db.query<Run, [number]>("SELECT * FROM runs WHERE ticket_id = ? AND stage = 'implement' AND state != 'running' ORDER BY id DESC LIMIT 1").get(ticketId);
   if (last === null) return null;
-  const interrupted = (last.state === "stopped" && last.reason === DRAINED_REASON) || (last.state === "failed" && last.reason === CRASH_REASON);
+  const interrupted = (last.state === "stopped" && (last.reason === DRAINED_REASON || last.reason === STUCK_REASON)) || (last.state === "failed" && last.reason === CRASH_REASON);
   return interrupted ? last : null;
 }
 
