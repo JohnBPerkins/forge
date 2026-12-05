@@ -137,3 +137,18 @@ Out:
 - **The checks section** of `forge log` and the PR body printed the whole multi-line check script (task 3).
 - **The first real ticket** ran on the `forge` repo, so the repo check (task 9) and the benchmark (task 11) start there.
 - **Task 14** pointed at "task 10" for releases; the release build is task 13.
+
+## Audit after Phase 2 (2026-12-05)
+
+The code was compared against `docs/phase-1.md` and this file once Phase 2 closed. Every task's *Done when* holds, apart from task 11's deferred baseline. Differences no *Changed* note recorded:
+
+- **Repo check (task 9):** `pull_request` branch filters were read as if they named the pushed branch, so `branches-ignore: [agent/**]` passed a workflow that exposes secrets to agent PRs, and the default branch was assumed to be `main`. Fixed in PR #13.
+- **Ticket states (Phase 1 task 3, Phase 2 task 3):** a `closed` state, reached from queued, needs-you and failed, backs Reject and Remove.
+- **Agent environment (Phase 1 task 7):** not empty; it sets `DISABLE_AUTOUPDATER` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`. Neither is a secret.
+- **Egress (task 1):** "never Forge's own host" is enforced as "no private names or IP addresses".
+- **Control repo (task 4):** only `prompts/implement.md` is validated, the only prompt so far (Phase 3 task 1 validates every stage's). With `token_source: github-app` and no `control-token`, the pull uses the App's token, which can write (Phase 4 task 9 makes it read-only).
+- **Main window (task 3):** quick entry has a project picker and an acceptance field and submits with ⌘↩; the design's diff stat on Needs you items isn't built (Phase 4 task 6 brings a diff viewer); merged or closed PRs leave Needs you through polling every 5 minutes; each ticket has a History view of its audit log.
+- **Caps (task 8):** a cap pause waits for Resume, even on a new day. The machine-wide monthly spend isn't shown (Phase 4 task 2).
+- **Guard hook (task 7):** it matches the text of tool calls, so it can be got around; `docs/sbx-notes.md` now says so, and what backs each block up.
+- **Built without a task:** the wait at Docker Hub's pull limit (`src/runner/patient.ts`) and the validator's Docker Hub cache; `bun run demo`; `forge version`; an unused `GET /api/tickets`.
+- **Not exercised in CI:** the egress integration tests run only on validator (Phase 4 task 13 adds them to CI); `forge update`'s drain and restart are covered by unit tests only.
