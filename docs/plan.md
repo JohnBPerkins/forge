@@ -93,7 +93,7 @@ limits:
   spend_per_month_usd: 100          # optional
   spend_per_epic_usd: 40            # default 40: children wait once an epic has spent this
   child_tickets_per_epic: 5         # default 5: more than this wait for the owner
-  ticket_depth: 2                   # Phase 3
+  ticket_depth: 2                   # default 2: proposals deeper than this wait for the owner
 concurrency:
   max_agents: 3
   implementers_per_repo: 1          # Phase 3
@@ -106,8 +106,8 @@ permissions:
 egress: [github.com, registry.npmjs.org]   # the project's own hosts; Forge adds the model API for agents
 github_check: enforce               # or warn: run even if the repo check fails
 agent_readable_ci_secrets: [NPM_READ_TOKEN]  # CI secrets agent PRs may read, if harmless when leaked
-mcp:                                # Phase 3
-  sentry: { stages: [planner, implementer], tools: read-only }
+mcp:                                # external MCP servers Forge calls for agents, with a token from secrets/
+  sentry: { url: "https://mcp.sentry.dev/mcp", secret: mcp-sentry, stages: [plan, implement], tools: [search_issues, get_issue] }
 ```
 
 - Every run gets a whole-project workspace: all of the project's repos, cloned fresh.
