@@ -1,12 +1,21 @@
-/** The implement prompt: `control/prompts/implement.md`, then the ticket and the project's repos. */
-import { readFileSync } from "node:fs";
+/** A stage's prompt: `control/prompts/<file>`, then the ticket and the project's repos. */
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Manifest } from "./manifest";
 import { paths } from "./paths";
+import { STAGES, type StageName } from "./stages";
+import { STAGE_PROMPTS } from "./templates";
 import type { Ticket } from "./tickets";
 
-export function loadPromptTemplate(home: string): string {
-  return readFileSync(join(paths(home).prompts, "implement.md"), "utf8");
+/**
+ * The control repo's prompt for a stage. `implement.md` must exist, as it has
+ * since Phase 1; the other stages fall back to Forge's built-in prompt, so a
+ * control repo made before Phase 3 keeps working.
+ */
+export function loadPromptTemplate(home: string, stage: StageName = "implement"): string {
+  const file = join(paths(home).prompts, STAGES[stage].prompt);
+  if (stage !== "implement" && !existsSync(file)) return STAGE_PROMPTS[stage];
+  return readFileSync(file, "utf8");
 }
 
 export function buildPrompt(template: string, ticket: Ticket, manifest: Manifest): string {

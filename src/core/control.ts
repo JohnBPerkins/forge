@@ -17,6 +17,7 @@ import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { ManifestError, parseManifest } from "./manifest";
 import { paths } from "./paths";
+import { STAGES } from "./stages";
 
 export class ControlError extends Error {}
 
@@ -52,8 +53,13 @@ export async function controlProblems(dir: string, commit: string): Promise<stri
       else throw e;
     }
   }
+  // implement.md has been required since Phase 1; the other stages' prompts are
+  // optional (Forge has built-in ones), but one that's there must say something.
   if (!files.includes("prompts/implement.md")) problems.push("prompts/implement.md: missing");
-  else if ((await git(dir, [...SAFE, "show", `${commit}:prompts/implement.md`])).trim() === "") problems.push("prompts/implement.md: empty");
+  for (const s of Object.values(STAGES)) {
+    const f = `prompts/${s.prompt}`;
+    if (files.includes(f) && (await git(dir, [...SAFE, "show", `${commit}:${f}`])).trim() === "") problems.push(`${f}: empty`);
+  }
   return problems;
 }
 

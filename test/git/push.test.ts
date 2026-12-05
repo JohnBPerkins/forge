@@ -22,7 +22,7 @@ const passed: ChecksOutcome = {
     { name: "accept", ok: true, summary: "passed", ms: 3_100 },
   ],
 };
-const result = { version: 1 as const, outcome: "success" as const, summary: "Added an RSS feed at /feed.xml.", proposed_tickets: [], notes: "Didn't add icons." };
+const result = { version: 1 as const, stage: "implement" as const, outcome: "success" as const, summary: "Added an RSS feed at /feed.xml.", proposed_tickets: [], notes: "Didn't add icons." };
 
 /** A workspace whose agent committed to "site", collected, with the origin's path. */
 async function worked() {

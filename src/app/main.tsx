@@ -965,7 +965,15 @@ function Rules({ name, reload, control }: { name: string; reload: () => void; co
               ]}
               foot="API-equivalent spend, by Forge's own count, in UTC days and months. Reaching a cap pauses the project."
             />
-            <Group name="Agent" rows={[["Implementer", `Claude Code, ${m.agents.implementer.model}`]]} />
+            <Group
+              name="Agents"
+              rows={[
+                ["Planner", `Claude Code, ${m.agents.planner.model}`],
+                ["Implementer", `Claude Code, ${m.agents.implementer.model}`],
+                ["Reviewer", `Claude Code, ${m.agents.reviewer.model}`],
+              ]}
+              foot="Intake and planning use the planner; plan and code review use the reviewer."
+            />
             <GitHubSetup name={name} enforce={m.github_check === "enforce"} />
             {m.always_needs_you.length > 0 && (
               <Group name="Always needs you" rows={m.always_needs_you.map((p) => [p, "PR waits for your review"])} foot="Pull requests touching these are never merged automatically." />

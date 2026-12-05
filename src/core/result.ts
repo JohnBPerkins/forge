@@ -3,7 +3,13 @@
  *
  * Every run writes `.forge/result.json` in its workspace before exiting.
  * Forge reads it, but never trusts it on its own: checks still run on the host.
+ *
+ * Version 2 names its stage and carries that stage's own fields: a spec from
+ * intake, child tickets from the planner, a verdict from a reviewer, follow-up
+ * ideas from the implementer. Version 1 (Phases 1 and 2) is still read, for the
+ * implement stage only. Stage fields are required when the outcome is success.
  */
+import type { StageName } from "./stages";
 
 export const RESULT_PATH = ".forge/result.json";
 
@@ -14,84 +20,281 @@ export interface ProposedTicket {
   body: string;
 }
 
-export interface ForgeResult {
-  version: 1;
+interface Common {
+  version: 1 | 2;
   outcome: Outcome;
   /** Short summary for the PR description and the app. */
   summary: string;
-  /** Follow-up work the agent suggests. Forge decides whether to create it. */
-  proposed_tickets: ProposedTicket[];
   /** Anything the reviewer should know, e.g. what the agent couldn't finish. */
   notes?: string;
 }
 
-export type ParseResult =
-  | { ok: true; value: ForgeResult }
-  | { ok: false; errors: string[] };
+export interface ImplementResult extends Common {
+  stage: "implement";
+  /** Follow-up work the agent suggests. Forge decides whether to create it. */
+  proposed_tickets: ProposedTicket[];
+}
+
+/** What intake makes of an idea: a spec for one project, or a proposed new project. */
+export interface Spec {
+  /** The project it belongs to, or null with `new_project` set. */
+  project: string | null;
+  new_project: { name: string; why: string } | null;
+  title: string;
+  body: string;
+}
+
+export interface IntakeResult extends Common {
+  stage: "intake";
+  spec: Spec | null;
+}
+
+/** One child ticket of a plan. `key` names it within the plan, for `depends_on`. */
+export interface PlannedTicket {
+  key: string;
+  title: string;
+  body: string;
+  /** Paths it will change, from the run folder (`<repo dir>/…`). */
+  paths: string[];
+  accept: string | null;
+  depends_on: string[];
+}
+
+export interface PlanResult extends Common {
+  stage: "plan";
+  children: PlannedTicket[];
+}
+
+export interface ReviewComment {
+  file: string | null;
+  line: number | null;
+  text: string;
+}
+
+export interface ReviewResult extends Common {
+  stage: "plan_review" | "code_review";
+  verdict: "approve" | "reject" | null;
+  comments: ReviewComment[];
+}
+
+export type ForgeResult = ImplementResult | IntakeResult | PlanResult | ReviewResult;
+
+export type ResultFor<S extends StageName> = S extends "implement"
+  ? ImplementResult
+  : S extends "intake"
+    ? IntakeResult
+    : S extends "plan"
+      ? PlanResult
+      : ReviewResult;
+
+export type ParseResult<R extends ForgeResult = ForgeResult> = { ok: true; value: R } | { ok: false; errors: string[] };
 
 const OUTCOMES: readonly Outcome[] = ["success", "failed", "needs_input"];
-const ALLOWED_KEYS = new Set(["version", "outcome", "summary", "proposed_tickets", "notes"]);
+const COMMON_KEYS = ["version", "stage", "outcome", "summary", "notes"];
+const STAGE_KEYS: Record<StageName, string[]> = {
+  implement: ["proposed_tickets"],
+  intake: ["spec"],
+  plan: ["children"],
+  plan_review: ["verdict", "comments"],
+  code_review: ["verdict", "comments"],
+};
 const MAX_SUMMARY = 4000;
 const MAX_PROPOSED = 10;
+const MAX_CHILDREN = 20;
+const MAX_COMMENTS = 50;
+const KEY = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
-function isRecord(v: unknown): v is Record<string, unknown> {
+type Obj = Record<string, unknown>;
+
+function isRecord(v: unknown): v is Obj {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** Parse and validate the text of a result.json file. */
-export function parseResult(text: string): ParseResult {
+const text = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+
+/** Parse and validate the text of a result.json file written by a run of `stage`. */
+export function parseResult<S extends StageName = "implement">(raw: string, stage: S = "implement" as S): ParseResult<ResultFor<S>> {
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(raw);
   } catch (e) {
     return { ok: false, errors: [`not valid JSON: ${(e as Error).message}`] };
   }
   if (!isRecord(data)) return { ok: false, errors: ["must be a JSON object"] };
 
   const errors: string[] = [];
-
-  for (const key of Object.keys(data)) {
-    if (!ALLOWED_KEYS.has(key)) errors.push(`unknown field "${key}"`);
+  const version = data.version;
+  if (version !== 1 && version !== 2) errors.push(`"version" must be 2`);
+  if (version === 1) {
+    if (stage !== "implement") errors.push(`version 1 is only for the implement stage; write version 2 with "stage": "${stage}"`);
+    if (data.stage !== undefined) errors.push(`"stage" is only in version 2`);
   }
+  if (version === 2 && data.stage !== stage) errors.push(`"stage" must be "${stage}", the stage this run is`);
 
-  if (data.version !== 1) errors.push(`"version" must be 1`);
+  const allowed = new Set([...COMMON_KEYS, ...STAGE_KEYS[stage]]);
+  for (const key of Object.keys(data)) if (!allowed.has(key)) errors.push(`unknown field "${key}"`);
 
   if (typeof data.outcome !== "string" || !OUTCOMES.includes(data.outcome as Outcome)) {
     errors.push(`"outcome" must be one of ${OUTCOMES.join(", ")}`);
   }
+  if (!text(data.summary)) errors.push(`"summary" must be a non-empty string`);
+  else if (data.summary.length > MAX_SUMMARY) errors.push(`"summary" must be at most ${MAX_SUMMARY} characters`);
+  if (data.notes !== undefined && typeof data.notes !== "string") errors.push(`"notes" must be a string`);
 
-  if (typeof data.summary !== "string" || data.summary.trim() === "") {
-    errors.push(`"summary" must be a non-empty string`);
-  } else if (data.summary.length > MAX_SUMMARY) {
-    errors.push(`"summary" must be at most ${MAX_SUMMARY} characters`);
-  }
-
-  const proposed = data.proposed_tickets ?? [];
-  if (!Array.isArray(proposed)) {
-    errors.push(`"proposed_tickets" must be an array`);
-  } else {
-    if (proposed.length > MAX_PROPOSED) {
-      errors.push(`"proposed_tickets" may hold at most ${MAX_PROPOSED} items`);
-    }
-    proposed.forEach((t, i) => {
-      if (!isRecord(t) || typeof t.title !== "string" || t.title.trim() === "" || typeof t.body !== "string") {
-        errors.push(`"proposed_tickets[${i}]" needs a non-empty "title" and a "body" string`);
-      }
-    });
-  }
-
-  if (data.notes !== undefined && typeof data.notes !== "string") {
-    errors.push(`"notes" must be a string`);
-  }
-
+  const fields = STAGE_PARSERS[stage](data, data.outcome === "success", errors);
   if (errors.length > 0) return { ok: false, errors };
 
-  const value: ForgeResult = {
-    version: 1,
-    outcome: data.outcome as Outcome,
+  const value = {
+    version,
+    stage,
+    outcome: data.outcome,
     summary: (data.summary as string).trim(),
-    proposed_tickets: (proposed as ProposedTicket[]).map((t) => ({ title: t.title.trim(), body: t.body })),
-  };
-  if (typeof data.notes === "string") value.notes = data.notes;
+    ...(typeof data.notes === "string" && { notes: data.notes }),
+    ...fields,
+  } as unknown as ResultFor<S>;
   return { ok: true, value };
+}
+
+type StageParser = (d: Obj, success: boolean, errors: string[]) => Obj;
+
+const STAGE_PARSERS: Record<StageName, StageParser> = {
+  implement: (d, _success, errors) => {
+    const proposed = d.proposed_tickets ?? [];
+    if (!Array.isArray(proposed)) {
+      errors.push(`"proposed_tickets" must be an array`);
+      return {};
+    }
+    if (proposed.length > MAX_PROPOSED) errors.push(`"proposed_tickets" may hold at most ${MAX_PROPOSED} items`);
+    proposed.forEach((t, i) => {
+      if (!isRecord(t) || !text(t.title) || typeof t.body !== "string") errors.push(`"proposed_tickets[${i}]" needs a non-empty "title" and a "body" string`);
+    });
+    return { proposed_tickets: proposed.filter(isRecord).map((t) => ({ title: String(t.title).trim(), body: String(t.body) })) };
+  },
+
+  intake: (d, success, errors) => {
+    if (d.spec === undefined || d.spec === null) {
+      if (success) errors.push(`"spec" is required when the outcome is success`);
+      return { spec: null };
+    }
+    const s = d.spec;
+    if (!isRecord(s)) {
+      errors.push(`"spec" must be an object`);
+      return { spec: null };
+    }
+    for (const k of Object.keys(s)) if (!["project", "new_project", "title", "body"].includes(k)) errors.push(`unknown field "spec.${k}"`);
+    const project = s.project ?? null;
+    const np = s.new_project ?? null;
+    if (project !== null && !text(project)) errors.push(`"spec.project" must be a project name or null`);
+    if (np !== null && (!isRecord(np) || !text(np.name) || !text(np.why))) errors.push(`"spec.new_project" must be null or have a "name" and a "why"`);
+    if ((project === null) === (np === null)) errors.push(`"spec" needs exactly one of "project" and "new_project"`);
+    if (!text(s.title)) errors.push(`"spec.title" must be a non-empty string`);
+    if (typeof s.body !== "string") errors.push(`"spec.body" must be a string`);
+    const newProject = isRecord(np) ? { name: String(np.name).trim(), why: String(np.why) } : null;
+    const spec: Spec = {
+      project: typeof project === "string" ? project.trim() : null,
+      new_project: newProject,
+      title: String(s.title ?? "").trim(),
+      body: String(s.body ?? ""),
+    };
+    return { spec };
+  },
+
+  plan: (d, success, errors) => {
+    const children = d.children ?? [];
+    if (!Array.isArray(children)) {
+      errors.push(`"children" must be an array`);
+      return { children: [] };
+    }
+    if (success && children.length === 0) errors.push(`"children" must hold at least one ticket when the outcome is success`);
+    if (children.length > MAX_CHILDREN) errors.push(`"children" may hold at most ${MAX_CHILDREN} tickets`);
+    const out: PlannedTicket[] = [];
+    children.forEach((c, i) => {
+      const f = `"children[${i}]`;
+      if (!isRecord(c)) return void errors.push(`${f}" must be an object`);
+      for (const k of Object.keys(c)) if (!["key", "title", "body", "paths", "accept", "depends_on"].includes(k)) errors.push(`unknown field ${f}.${k}"`);
+      if (typeof c.key !== "string" || !KEY.test(c.key)) errors.push(`${f}.key" must be lowercase letters, digits and dashes`);
+      if (!text(c.title)) errors.push(`${f}.title" must be a non-empty string`);
+      if (typeof c.body !== "string") errors.push(`${f}.body" must be a string`);
+      const paths = c.paths;
+      if (!Array.isArray(paths) || paths.length === 0 || paths.some((p) => !text(p) || p.startsWith("/") || p.split("/").includes(".."))) {
+        errors.push(`${f}.paths" must be a non-empty list of paths from the run folder, without ".."`);
+      }
+      if (c.accept !== undefined && c.accept !== null && !text(c.accept)) errors.push(`${f}.accept" must be a command or null`);
+      const deps = c.depends_on ?? [];
+      if (!Array.isArray(deps) || deps.some((k) => typeof k !== "string")) errors.push(`${f}.depends_on" must be a list of keys`);
+      out.push({
+        key: String(c.key),
+        title: String(c.title ?? "").trim(),
+        body: String(c.body ?? ""),
+        paths: Array.isArray(paths) ? paths.map(String) : [],
+        accept: text(c.accept) ? c.accept : null,
+        depends_on: Array.isArray(deps) ? deps.map(String) : [],
+      });
+    });
+    const keys = out.map((c) => c.key);
+    const dup = keys.find((k, i) => keys.indexOf(k) !== i);
+    if (dup !== undefined) errors.push(`"children": key "${dup}" is used twice`);
+    for (const c of out) {
+      for (const k of c.depends_on) {
+        if (k === c.key) errors.push(`"children": "${c.key}" depends on itself`);
+        else if (!keys.includes(k)) errors.push(`"children": "${c.key}" depends on "${k}", which isn't in the plan`);
+      }
+    }
+    const cycle = findCycle(out);
+    if (cycle !== null) errors.push(`"children": dependencies go round in a circle: ${cycle.join(" -> ")}`);
+    return { children: out };
+  },
+
+  plan_review: (d, success, errors) => review(d, success, errors),
+  code_review: (d, success, errors) => review(d, success, errors),
+};
+
+function review(d: Obj, success: boolean, errors: string[]): Obj {
+  const verdict = d.verdict ?? null;
+  if (verdict !== null && verdict !== "approve" && verdict !== "reject") errors.push(`"verdict" must be "approve" or "reject"`);
+  if (success && verdict === null) errors.push(`"verdict" is required when the outcome is success`);
+  const comments = d.comments ?? [];
+  if (!Array.isArray(comments)) {
+    errors.push(`"comments" must be an array`);
+    return { verdict, comments: [] };
+  }
+  if (comments.length > MAX_COMMENTS) errors.push(`"comments" may hold at most ${MAX_COMMENTS} items`);
+  const out: ReviewComment[] = [];
+  comments.forEach((c, i) => {
+    const f = `"comments[${i}]`;
+    if (!isRecord(c) || !text(c.text)) return void errors.push(`${f}" needs a non-empty "text"`);
+    for (const k of Object.keys(c)) if (!["file", "line", "text"].includes(k)) errors.push(`unknown field ${f}.${k}"`);
+    const file = c.file ?? null;
+    const line = c.line ?? null;
+    if (file !== null && !text(file)) errors.push(`${f}.file" must be a path or null`);
+    if (line !== null && !(typeof line === "number" && Number.isInteger(line) && line > 0)) errors.push(`${f}.line" must be a line number or null`);
+    out.push({ file: typeof file === "string" ? file : null, line: typeof line === "number" ? line : null, text: c.text });
+  });
+  return { verdict, comments: out };
+}
+
+/** A dependency cycle among planned tickets, as the keys around it, or null. */
+function findCycle(children: PlannedTicket[]): string[] | null {
+  const deps = new Map(children.map((c) => [c.key, c.depends_on]));
+  const state = new Map<string, "visiting" | "done">();
+  const path: string[] = [];
+  const visit = (k: string): string[] | null => {
+    if (state.get(k) === "done") return null;
+    if (state.get(k) === "visiting") return [...path.slice(path.indexOf(k)), k];
+    state.set(k, "visiting");
+    path.push(k);
+    for (const d of deps.get(k) ?? []) {
+      if (!deps.has(d) || d === k) continue;
+      const found = visit(d);
+      if (found !== null) return found;
+    }
+    path.pop();
+    state.set(k, "done");
+    return null;
+  };
+  for (const c of children) {
+    const found = visit(c.key);
+    if (found !== null) return found;
+  }
+  return null;
 }

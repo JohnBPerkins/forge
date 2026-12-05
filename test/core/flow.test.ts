@@ -3,7 +3,7 @@ import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeAgent, type FakeAgentScript } from "../../src/agents/fake";
 import { ticketEvents } from "../../src/core/events";
-import { readResult, runTicket, SHUTDOWN_REASON } from "../../src/core/flow";
+import { readResult, runStage, runTicket, SHUTDOWN_REASON } from "../../src/core/flow";
 import { isInside, paths } from "../../src/core/paths";
 import { ticketPrs } from "../../src/core/prs";
 import { runLogAfter } from "../../src/core/runlog";
@@ -125,7 +125,7 @@ describe("runs that need you", () => {
   });
 
   test("an invalid result.json", async () => {
-    await expectNeedsYou(await run({ script: COMMIT_HELLO, result: { version: 2 } }), '"version" must be 1');
+    await expectNeedsYou(await run({ script: COMMIT_HELLO, result: { version: 3 } }), '"version" must be 2');
   });
 
   test("the agent exits non-zero", async () => {
@@ -252,4 +252,84 @@ test("the prompt file is in place before the agent starts", async () => {
   const r = await run({ script: `test -s .forge/prompt.md && ${COMMIT_HELLO}`, result: SUCCESS });
   expect(r.outcome.state).toBe("done");
   expect(readFileSync(join(paths(r.home).prompts, "implement.md"), "utf8")).toContain("The ticket follows.");
+});
+
+describe("stages", () => {
+  const STAGE_RESULTS = {
+    intake: { spec: { project: "toy", new_project: null, title: "Hello", body: "Add hello.txt." } },
+    plan: { children: [{ key: "hello", title: "Add hello.txt", body: "", paths: ["site/hello.txt"], accept: "test -f site/hello.txt", depends_on: [] }] },
+    plan_review: { verdict: "approve", comments: [] },
+    code_review: { verdict: "reject", comments: [{ file: "site/hello.txt", line: 1, text: "Say hello properly." }] },
+  } as const;
+
+  for (const [stage, fields] of Object.entries(STAGE_RESULTS) as [keyof typeof STAGE_RESULTS, object][]) {
+    test(`${stage} runs on its manifest model and returns its own result`, async () => {
+      const s = await makeToyForge({ planner: "opus", reviewer: "opus-review" });
+      const agent = new FakeAgent({ result: { version: 2, stage, outcome: "success", summary: "Done.", ...fields } });
+      const out = await runStage({ db: s.db, home: s.home, config: s.config, runner: new FakeRunner([s.home]), agent, github: new FakeGitHubClient() }, s.ticketId, stage);
+      expect(out.ok).toBe(true);
+      if (out.ok) expect(out.result).toMatchObject({ stage, ...fields });
+      expect(agent.runs[0]?.model).toBe(stage === "intake" || stage === "plan" ? "opus" : "opus-review");
+      expect(getRun(s.db, out.runId)).toMatchObject({ stage, state: "succeeded" });
+      // The ticket is the caller's to move.
+      expect(getTicket(s.db, s.ticketId)?.state).toBe("running");
+    });
+  }
+
+  test("the implement stage runs on the implementer's model", async () => {
+    const r = await run({ script: COMMIT_HELLO, result: SUCCESS }, { model: "sonnet", planner: "opus", reviewer: "opus" });
+    expect(r.agent.runs[0]?.model).toBe("sonnet");
+  });
+
+  test("a read-only stage can't commit: what it commits is never fetched, checked or pushed", async () => {
+    const s = await makeToyForge();
+    const runner = new FakeRunner([s.home]);
+    const github = new FakeGitHubClient();
+    // It commits, and even writes the next file Forge would push.
+    const agent = new FakeAgent({ script: COMMIT_HELLO, result: { version: 2, stage: "plan_review", outcome: "success", summary: "Fine.", verdict: "approve" } });
+    const out = await runStage({ db: s.db, home: s.home, config: s.config, runner, agent, github }, s.ticketId, "plan_review");
+    expect(out.ok).toBe(true);
+    const kinds = ticketEvents(s.db, s.ticketId).map((e) => e.kind);
+    for (const k of ["commits", "check", "push", "pr"]) expect(kinds).not.toContain(k);
+    expect((await git(s.origin, ["for-each-ref", "refs/heads/agent/"])).trim()).toBe("");
+    expect(github.requests).toEqual([]);
+    // Its run folder and Forge's copy of the repo are gone, commits and all.
+    expect(existsSync(join(paths(s.home).repos, String(out.runId)))).toBe(false);
+    expect(existsSync(join(s.config.runs_dir, String(out.runId)))).toBe(false);
+    // Only the sandbox the stage ran in was started: no check sandbox.
+    expect(runner.started.map((x) => x.name)).toEqual([`forge-run-${out.runId}`]);
+  });
+
+  test("a read-only stage's invalid or unsuccessful result fails its run", async () => {
+    const s = await makeToyForge();
+    const deps = { db: s.db, home: s.home, config: s.config, runner: new FakeRunner([s.home]), github: new FakeGitHubClient() };
+    const v1 = await runStage({ ...deps, agent: new FakeAgent({ result: SUCCESS }) }, s.ticketId, "plan");
+    expect(v1).toMatchObject({ ok: false });
+    expect(!v1.ok && v1.reason).toContain("version 1 is only for the implement stage");
+    const stuck = await runStage({ ...deps, agent: new FakeAgent({ result: { version: 2, stage: "plan", outcome: "needs_input", summary: "Which feed format?" } }) }, s.ticketId, "plan");
+    expect(!stuck.ok && stuck.reason).toBe("the agent reported needs_input: Which feed format?");
+    expect(getRun(s.db, stuck.runId)?.state).toBe("failed");
+  });
+
+  test("runStage refuses the implement stage", async () => {
+    const s = await makeToyForge();
+    const deps = { db: s.db, home: s.home, config: s.config, runner: new FakeRunner([s.home]), agent: new FakeAgent(), github: new FakeGitHubClient() };
+    await expect(runStage(deps, s.ticketId, "implement")).rejects.toThrow("isn't a read-only stage");
+  });
+
+  test("a control repo's own stage prompt replaces the built-in one", async () => {
+    const s = await makeToyForge();
+    writeFileSync(join(paths(s.home).prompts, "plan.md"), "# Our own planning prompt\n");
+    const agent = new FakeAgent({ script: "cp .forge/prompt.md /dev/null", result: { version: 2, stage: "plan", outcome: "needs_input", summary: "x" } });
+    const seen: string[] = [];
+    const runner = new FakeRunner([s.home]);
+    const start = runner.start.bind(runner);
+    runner.start = async (spec) => {
+      seen.push(readFileSync(join(spec.mount, ".forge/prompt.md"), "utf8"));
+      return start(spec);
+    };
+    await runStage({ db: s.db, home: s.home, config: s.config, runner, agent, github: new FakeGitHubClient() }, s.ticketId, "plan");
+    expect(seen[0]).toStartWith("# Our own planning prompt");
+    expect(seen[0]).toContain("# Ticket");
+  });
 });

@@ -1,4 +1,5 @@
 /** Files `forge init` writes. They are only starting points; nothing overwrites an existing file. */
+import type { StageName } from "./stages";
 
 export const CONFIG_YAML = `# Forge per-machine settings.
 control: local        # manifests live in ./control (a local git repo); or github:<owner>/forge-control to pull them from GitHub
@@ -18,7 +19,9 @@ repos:
     url: https://github.com/you/example-site.git
     check: bun test
 agents:
+  planner: claude-code/opus       # intake and planning; defaults to the implementer's model
   implementer: claude-code/sonnet
+  reviewer: claude-code/opus      # plan and code review; defaults to the implementer's model
 limits:
   spend_per_run_usd: 4
   minutes_per_run: 30
@@ -33,6 +36,9 @@ egress: [github.com, registry.npmjs.org]   # the project's own hosts; Forge adds
 # always_needs_you: [auth/]             # PRs touching these always wait for your review
 # github_check: warn                    # run even if the repo check fails (default: enforce)
 `;
+
+const OUTCOMES = `\`outcome\` is \`success\`, \`failed\` (you could not do it) or \`needs_input\` (you need a
+decision from a person; say what in \`notes\`).`;
 
 export const IMPLEMENT_PROMPT = `# Implement a ticket
 
@@ -56,7 +62,8 @@ When you are done, write \`.forge/result.json\` in this folder (it is not commit
 
 \`\`\`json
 {
-  "version": 1,
+  "version": 2,
+  "stage": "implement",
   "outcome": "success",
   "summary": "What you changed and why, in a few sentences, for the pull request.",
   "proposed_tickets": [],
@@ -64,8 +71,151 @@ When you are done, write \`.forge/result.json\` in this folder (it is not commit
 }
 \`\`\`
 
-\`outcome\` is \`success\`, \`failed\` (you could not do it) or \`needs_input\` (you need a
-decision from a person; say what in \`notes\`).
+${OUTCOMES}
 
 The ticket follows.
 `;
+
+/** The rules every read-only stage gets. */
+const READ_ONLY = `Every repository of the project is checked out under the current folder. You
+are here to read and think, not to change code: Forge throws away anything you
+commit or edit. Do not push. Never put credentials, keys or tokens in your answer.`;
+
+export const INTAKE_PROMPT = `# Turn an idea into a spec
+
+${READ_ONLY}
+
+Read the idea below and the code it touches. Decide which project it belongs to,
+or whether it needs a new project, and write a spec: what should change and why,
+what is out of scope, and how anyone will know it works. Keep it short and
+concrete; a planner will split it into tickets.
+
+When you are done, write \`.forge/result.json\` in this folder:
+
+\`\`\`json
+{
+  "version": 2,
+  "stage": "intake",
+  "outcome": "success",
+  "summary": "One or two sentences on what the idea is.",
+  "spec": {
+    "project": "the project's name, or null for a new project",
+    "new_project": null,
+    "title": "A short title for the work",
+    "body": "The spec, in markdown."
+  }
+}
+\`\`\`
+
+For a new project, set \`project\` to null and \`new_project\` to
+\`{ "name": "...", "why": "..." }\`.
+
+${OUTCOMES}
+
+The idea follows.
+`;
+
+export const PLAN_PROMPT = `# Plan an epic
+
+${READ_ONLY}
+
+Read the spec below and the code it touches, and split the work into child
+tickets that an implementer can each finish in one run. For each ticket give:
+
+- \`key\`: a short name, lowercase with dashes, used by \`depends_on\`;
+- \`title\` and \`body\`: what to change and why, specific enough to start on;
+- \`paths\`: every file or folder it will change, from this folder, starting with
+  the repository's folder (for example \`site/src/feed.ts\`). Two tickets whose
+  paths overlap never run at the same time;
+- \`accept\`: a shell command that passes once the ticket is done. Forge runs it
+  from this folder, so paths in it start with the repository's folder too. Use
+  null only when no command can tell;
+- \`depends_on\`: the keys of tickets that must land first.
+
+Put shared types or schema changes in their own small ticket that others depend on.
+
+When you are done, write \`.forge/result.json\` in this folder:
+
+\`\`\`json
+{
+  "version": 2,
+  "stage": "plan",
+  "outcome": "success",
+  "summary": "The plan in a few sentences.",
+  "children": [
+    {
+      "key": "feed-route",
+      "title": "Serve an RSS feed at /feed.xml",
+      "body": "...",
+      "paths": ["site/src/feed.ts", "site/src/routes.ts"],
+      "accept": "cd site && bun test test/feed.test.ts",
+      "depends_on": []
+    }
+  ]
+}
+\`\`\`
+
+${OUTCOMES}
+
+The spec follows.
+`;
+
+const REVIEW_RESULT = (stage: string) => `When you are done, write \`.forge/result.json\` in this folder:
+
+\`\`\`json
+{
+  "version": 2,
+  "stage": "${stage}",
+  "outcome": "success",
+  "summary": "Your verdict and the main reasons, in a few sentences.",
+  "verdict": "approve",
+  "comments": [
+    { "file": "site/src/feed.ts", "line": 12, "text": "What is wrong and what to do instead." }
+  ]
+}
+\`\`\`
+
+\`verdict\` is \`approve\` or \`reject\`. Reject only for problems that matter: wrong
+behaviour, missing cases, risk, or work that doesn't match what was asked. Put
+smaller points in \`comments\` and approve. \`file\` and \`line\` may be null for a
+comment about the whole thing.
+
+${OUTCOMES}`;
+
+export const PLAN_REVIEW_PROMPT = `# Review a plan
+
+${READ_ONLY}
+
+Read the plan below against the spec and the code. Check that the tickets cover
+the spec and nothing more, that each can be finished in one run, that their
+paths are complete (two tickets whose paths overlap never run at once), that
+each acceptance command would really show the ticket is done, and that the
+dependencies are right.
+
+${REVIEW_RESULT("plan_review")}
+
+The plan follows.
+`;
+
+export const CODE_REVIEW_PROMPT = `# Review a change
+
+${READ_ONLY}
+
+The change below has passed Forge's checks. Read it against its ticket and the
+code around it. Look for wrong behaviour, missing cases, security problems, and
+code that will be hard to change later. Your comments are posted on the pull
+request.
+
+${REVIEW_RESULT("code_review")}
+
+The change follows.
+`;
+
+/** Each stage's built-in prompt; the control repo's `prompts/<file>` replaces it. */
+export const STAGE_PROMPTS: Record<StageName, string> = {
+  intake: INTAKE_PROMPT,
+  plan: PLAN_PROMPT,
+  plan_review: PLAN_REVIEW_PROMPT,
+  implement: IMPLEMENT_PROMPT,
+  code_review: CODE_REVIEW_PROMPT,
+};
