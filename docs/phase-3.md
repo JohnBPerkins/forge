@@ -96,6 +96,12 @@ Out:
 - [x] **8. Epic branches**
   Children branch from `agent/epic-<id>` and merge into it after their checks. A dependent ticket branches from the ticket it depends on. Every few minutes Forge dry-runs a merge of active branches (`git merge-tree`) and records a conflict the moment two collide; each conflict is also a problem (task 12). When all children are in, Forge opens one PR from the epic branch. Every branch stays inside `agent/*` (AGENTS.md rule 3).
   *Done when:* an end-to-end test merges three children into an epic branch, and a planted conflict is detected and recorded before any PR.
+  *Changed:*
+  - **Rule 3** now allows `agent/epic-<epic-id>` besides `agent/<ticket-id>`; both are built from ids, never taken from an agent, and an epic's branch is never force-pushed. `test/security/rule3-agent-branches.test.ts` gained the cases for it.
+  - **When the merge happens:** a child is merged into its epic's branch once its checks and code review pass, in Forge's trusted copy (`src/git/epic-branch.ts`), after a dry run with `git merge-tree`; a conflict is recorded as `epic.conflict` and the child waits in Needs you, nothing written or pushed. The first child to finish creates the branch at the commit it started from. A child pushes no branch of its own and gets no PR; when every child that isn't closed is done, the epic opens one PR per repo from its branch.
+  - **No dry runs of work in progress.** The spec's every-few-minutes dry run of active branches would mean running git in agents' own `.git` while they run, which Forge never does (Phase 1's trusted-repo rule). Collisions are found at merge time instead, before any PR. Conflict records become problems in task 12.
+  - **Dependent tickets** start from the epic's branch rather than their dependency's branch: a child only starts once what it depends on is done, and done means merged into the epic's branch, so the branch already holds it.
+  - **A child's code review** isn't posted anywhere, as it has no PR; it stays in the child's history. Needs git 2.38 or later on the server.
 
 - [ ] **9. Model step-up**
   After two failed check runs, the next attempt uses the manifest's larger model. Tickets touching always-needs-you paths use it from the start.
