@@ -12,7 +12,8 @@ import { loadManifest, type Manifest } from "../core/manifest";
 import { allPrs, ticketPrs, type PrRow } from "../core/prs";
 import type { Run } from "../core/runs";
 import { agentFor, isStageName } from "../core/stages";
-import { getTicket, listTickets, QUEUE_ORDER, type Ticket } from "../core/tickets";
+import { queueOrder } from "../core/scheduler";
+import { getTicket, listTickets, type Ticket } from "../core/tickets";
 import { listProjects } from "./projects";
 
 /**
@@ -121,7 +122,8 @@ export function board(db: Db, home: string, sandboxes: number, control = "local"
   const prsByTicket = new Map<number, PrRow[]>();
   for (const pr of allPrs(db)) prsByTicket.set(pr.ticket_id, [...(prsByTicket.get(pr.ticket_id) ?? []), pr]);
 
-  const queued = db.query<Ticket, []>(`SELECT * FROM tickets WHERE state = 'queued' ORDER BY ${QUEUE_ORDER}`).all();
+  // Positions in the order the scheduler tries the queue (it may skip a ticket that has to wait).
+  const queued = queueOrder(db, db.query<Ticket, []>("SELECT * FROM tickets WHERE state = 'queued'").all());
   const position = new Map(queued.map((t, i) => [t.id, i + 1]));
   const items = [...listTickets(db).filter((t) => t.state !== "queued"), ...queued]
     .map((t) => toItem(db, t, prsByTicket.get(t.id) ?? [], manifest, position.get(t.id) ?? null))
