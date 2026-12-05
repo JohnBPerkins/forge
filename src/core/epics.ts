@@ -73,7 +73,7 @@ function dependencyOrder(plan: PlannedTicket[]): PlannedTicket[] {
  * order, the first `child_tickets_per_epic` queued and the rest waiting in
  * Needs you, and the epic is done. Returns the children.
  */
-export function approveEpic(db: Db, home: string, epicId: number, at: Date = new Date()): Ticket[] {
+export function approveEpic(db: Db, home: string, epicId: number, by = "owner", at: Date = new Date()): Ticket[] {
   const epic = getTicket(db, epicId);
   if (epic === null || epic.type !== "epic") throw new EpicError(`ticket ${epicId} isn't an epic`);
   const plan = planOf(epic);
@@ -95,7 +95,7 @@ export function approveEpic(db: Db, home: string, epicId: number, at: Date = new
       children.push(i < limit ? row : transition(db, row.id, "needs_you", `over epic #${epicId}'s limit of ${limit} tickets; queue it if you want it`, at));
     }
     const queued = Math.min(children.length, limit);
-    recordEvent(db, { kind: "epic.approved", ticketId: epicId, data: { queued, waiting: children.length - queued, children: children.map((c) => c.id) } }, at);
+    recordEvent(db, { kind: "epic.approved", ticketId: epicId, data: { by, queued, waiting: children.length - queued, children: children.map((c) => c.id) } }, at);
     transition(db, epicId, "done", `approved: ${queued} ${queued === 1 ? "ticket" : "tickets"} queued${children.length > queued ? `, ${children.length - queued} waiting for you` : ""}`, at);
     return children;
   })();

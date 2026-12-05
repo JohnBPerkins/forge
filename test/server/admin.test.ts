@@ -7,7 +7,7 @@ import { paths } from "../../src/core/paths";
 import { recordPr } from "../../src/core/prs";
 import { RunLog } from "../../src/core/runlog";
 import { startRun } from "../../src/core/runs";
-import { addTicket, getTicket, transition } from "../../src/core/tickets";
+import { addIdea, addTicket, getTicket, setSpec, transition } from "../../src/core/tickets";
 import { git } from "../../src/git/git";
 import { adminHandler, OWNER_HEADER, startAdminServer, WRITE_HEADER, type AdminDeps, type AdminServer, type LoopControl } from "../../src/server/admin";
 import { hashText, type ProjectDetail } from "../../src/server/projects";
@@ -198,6 +198,25 @@ describe("admin API: the main window", () => {
     const board = await a.call("GET", "/api/board");
     const items = board.body.items as { title: string }[];
     expect(items.find((i) => i.title === "Add an RSS feed.")).toMatchObject({ kind: "queued", type: "idea" });
+  });
+
+  test("Approve queues an epic's planned children; anything else is refused", async () => {
+    const a = await api();
+    const { db, ticketId } = a.forge;
+    expect((await a.call("POST", `/api/tickets/${ticketId}/approve`)).status).toBe(409); // a ticket, not an epic
+    const idea = addIdea(db, "An RSS feed.");
+    setSpec(db, idea.id, { project: "toy", new_project: null, title: "RSS", body: "Add a feed." });
+    db.run("UPDATE tickets SET type = 'epic', state = 'needs_you', plan = ? WHERE id = ?", [
+      JSON.stringify([{ key: "feed", title: "Add the feed", body: "", paths: ["site/feed.ts"], accept: null, depends_on: [] }]),
+      idea.id,
+    ]);
+    const r = await a.call("POST", `/api/tickets/${idea.id}/approve`);
+    expect(r.status).toBe(200);
+    expect(r.body.ticket).toMatchObject({ state: "done", reason: "approved: 1 ticket queued" });
+    expect((r.body.children as { title: string; state: string }[]).map((c) => [c.title, c.state])).toEqual([["Add the feed", "queued"]]);
+    const detail = await a.call("GET", `/api/tickets/${idea.id}`);
+    expect(JSON.stringify(detail.body)).toContain("approved by owner@example.com: 1 queued");
+    expect((await a.call("POST", `/api/tickets/${idea.id}/approve`)).status).toBe(409); // already approved
   });
 
   test("Send back queues a ticket with a note; Reject and Remove close tickets", async () => {

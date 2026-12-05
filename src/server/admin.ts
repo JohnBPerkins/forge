@@ -18,6 +18,7 @@ import type { Db } from "../core/db";
 import { eventsAfter, latestEventId, recordEvent } from "../core/events";
 import { ManifestError, loadManifest } from "../core/manifest";
 import { runLogAfter } from "../core/runlog";
+import { approveEpic, EpicError } from "../core/epics";
 import { addIdea, addTicket, getTicket, listTickets, runNext, sendBack, transition, TransitionError } from "../core/tickets";
 import { checkProject } from "../checks/repo-check";
 import type { GitHubClient } from "../git/github";
@@ -250,6 +251,17 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         return json({ ticket: sent });
       },
     ],
+    [
+      "POST",
+      /^\/api\/tickets\/(\d+)\/approve$/,
+      async (req, _u, login, m) => {
+        await body(req);
+        const t = ticketOr404(m[1]!);
+        const children = approveEpic(db, deps.home, t.id, login);
+        deps.control?.poke();
+        return json({ ticket: getTicket(db, t.id), children });
+      },
+    ],
     ["POST", /^\/api\/tickets\/(\d+)\/reject$/, async (req, _u, login, m) => (await body(req), closeTicket(m[1]!, `Rejected by ${login}`))],
     ["POST", /^\/api\/tickets\/(\d+)\/remove$/, async (req, _u, login, m) => (await body(req), closeTicket(m[1]!, `Removed from the queue by ${login}`))],
     [
@@ -315,7 +327,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
     } catch (e) {
       if (e instanceof HttpError) return refuse(e.status, e.message, e.problems);
       if (e instanceof ProjectEditError) return refuse(e.status, e.message, e.problems);
-      if (e instanceof TransitionError) return refuse(409, e.message);
+      if (e instanceof TransitionError || e instanceof EpicError) return refuse(409, e.message);
       if (e instanceof ManifestError) return refuse(422, e.message, e.problems);
       return refuse(500, `Forge error: ${(e as Error).message}`);
     }
