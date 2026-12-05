@@ -74,9 +74,15 @@ Out:
   - **Scope** for a proposal (`src/core/proposals.ts`): an approved epic, paths inside its plan's paths and the project's repos, depth up to `ticket_depth` (new, default 2; planned children are depth 1), the epic under `child_tickets_per_epic` and `spend_per_epic_usd`. Outside that, the ticket is still created, waiting in Needs you with the reasons.
   - **External servers** are the manifest's `mcp` map: `url` (https), an optional `secret` file in `secrets/` sent as a Bearer token, and the `stages` and `tools` allowed. They appear to the agent as `<server>__<tool>`.
 
-- [ ] **6. Review stages**
+- [x] **6. Review stages**
   Plan review runs before implementation; a rejected plan goes back to the planner once, then to the owner. Code review runs after checks pass; Forge posts the reviewer's comments on the PR.
   *Done when:* both approve-and-continue and reject-and-return paths are covered by tests.
+  *Changed:*
+  - **Code review runs before anything is pushed,** not after the PR opens: an approved change is pushed and its PR opened, then the reviewer's comments are posted on it as a commenting review (inline where they name a line, in the review's body otherwise or if GitHub refuses a line). A rejected change goes back to the implementer once with the comments as its note, unpushed; rejected again, it waits for the owner. A review that doesn't finish doesn't hold the change back: the PR says so.
+  - **Plan review** runs right after planning; a rejected plan goes back to the planner once, then to the owner, who can still Approve it. The owner's Send back starts the count again (`src/core/reviews.ts`).
+  - **The reviewer reads** the plan, or the change's diff from Forge's own copy of the repo (cut at 200,000 characters), at the end of its prompt.
+  - **Reviews are a manifest setting,** `reviews: [plan, code]`, both on by default: each is a run on the reviewer's model, so a project can turn either off. Tests turn them off unless they test them.
+  - The prompt's note heading is now "Note on the last attempt", since a reviewer can write one too.
 
 - [ ] **7. Work scheduler**
   Never run two writers whose declared paths overlap; respect dependencies; per-project `max_agents` and `implementers_per_repo`; round-robin between projects; work the owner just unblocked goes first. Readers (intake, planning, review) may run alongside writers.
