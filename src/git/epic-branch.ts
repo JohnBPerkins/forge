@@ -3,7 +3,8 @@
  * children change. A child starts from it, and once the child's checks and
  * review pass, Forge merges the child's branch into it in its trusted copy
  * and pushes it, never forced. A merge that would conflict is caught by a
- * dry run (`git merge-tree`) before anything is written or pushed.
+ * dry run (`git merge-tree`) before anything is written or pushed. Children
+ * that finish together merge one at a time, so they don't race to push.
  *
  * Needs git 2.38 or later, for `merge-tree --write-tree`.
  */
@@ -40,13 +41,40 @@ export async function dryMerge(repo: WorkspaceRepo, tip: string, child: string):
   }
 }
 
+/** Each epic branch's merge in progress, by repo and epic. */
+const merging = new Map<string, Promise<void>>();
+
+/**
+ * Run `f` after any merge into the same epic branch that's already running.
+ * Forge is one process, so this keeps two children that finish together from
+ * racing to push the branch.
+ */
+function oneAtATime<T>(key: string, f: () => Promise<T>): Promise<T> {
+  const result = (merging.get(key) ?? Promise.resolve()).then(f);
+  const settled = result.then(
+    () => {},
+    () => {},
+  );
+  merging.set(key, settled);
+  void settled.then(() => {
+    if (merging.get(key) === settled) merging.delete(key);
+  });
+  return result;
+}
+
 /**
  * Merge a child's branch, already in the trusted copy, into its epic's branch
  * as origin has it now, and push the epic's branch. The branch is created,
- * at the commit the child started from, by the first child to finish. Tries
- * once more if another child's merge lands between the fetch and the push.
+ * at the commit the child started from, by the first child to finish. Merges
+ * into one epic branch run one at a time; as a backstop (a change pushed from
+ * elsewhere), it tries once more if the branch moves between the fetch and
+ * the push.
  */
-export async function mergeIntoEpic(repo: WorkspaceRepo, childBranch: string, epicId: number, token: string | undefined): Promise<MergeOutcome> {
+export function mergeIntoEpic(repo: WorkspaceRepo, childBranch: string, epicId: number, token: string | undefined): Promise<MergeOutcome> {
+  return oneAtATime(`${repo.url} ${epicId}`, () => merge(repo, childBranch, epicId, token));
+}
+
+async function merge(repo: WorkspaceRepo, childBranch: string, epicId: number, token: string | undefined): Promise<MergeOutcome> {
   const epic = epicBranch(epicId);
   const epicRef = assertAgentBranch(epic);
   const childRef = assertAgentBranch(childBranch);
