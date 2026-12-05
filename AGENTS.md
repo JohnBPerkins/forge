@@ -17,6 +17,8 @@ These protect the machine Forge runs on. A change that weakens any of them is re
 5. **Agents can't change CI.** A run whose commits touch `.github/workflows/` fails its checks.
 6. **Security tests are not deleted or skipped** to make a change pass. If one needs to change, say so plainly in the PR description.
 
+Architecture rules in `.forge/rules/` (ast-grep) run as a check on every Forge run; new violations fail it. Change a rule only in a reviewed PR.
+
 ## Tech
 
 - Bun 1.4 or later, TypeScript in strict mode. Use Bun's built-ins first: `bun:sqlite`, `Bun.YAML`, `Bun.spawn`, `bun test`.

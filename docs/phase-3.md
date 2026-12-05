@@ -135,9 +135,14 @@ Out:
   - **Statuses:** a resolved problem reopens on a repeat; won't fix needs a reason and keeps counting repeats without reopening. Each occurrence keeps its ticket, run and detail, and the ticket's history notes the problem.
   - **The app** has a Problems view (open first, then watching, then the rest), each problem with its occurrences and status buttons, and "Note a problem". Escalation into the owner's attention and the weekly digest are Phase 5.
 
-- [ ] **13. Architecture rules as checks**
+- [x] **13. Architecture rules as checks**
   Rules a machine checks, kept in each repo under `.forge/rules/`: structural rules with ast-grep (banned calls, no `any`, size limits) and import boundaries between folders. Forge runs them as one more check in the check sandbox, with ast-grep pinned in the check template. The rules come from the repo's default branch, never the agent's branch, and `.forge/rules/` counts as an always-needs-you path, so an agent can't relax a rule to get its work through. Existing violations are recorded as a baseline and only new ones fail. A failure names the rule, the file and the line. Forge's own repo adopts it first. `src/core` imports from `runner`, `agents` and `git` today, so that boundary starts as a baseline, not a clean rule. "No comments" isn't adopted; it stays in the backlog.
   *Done when:* a planted violation fails the check with the rule, file and line; a baseline violation doesn't; and a run that edits `.forge/rules/` waits for the owner.
+  *Changed:*
+  - **Both kinds are ast-grep rules:** an import boundary is a rule with `files` and an import pattern, so there's one tool. ast-grep 0.51.3 is pinned by checksum in both templates (`templates/tools.sh`).
+  - **The baseline is computed per run,** not stored: the check scans the commit the agent started from and its branch, and only violations the starting commit didn't have fail (matched by rule, file and matched code, so moved lines don't count as new) (`src/checks/rules.ts`). Rules that won't run (a broken rule file) fail the check rather than passing it.
+  - **"Waits for the owner":** `.forge/rules/` is added to every project's always-needs-you paths, so its PR is flagged for review; and an epic's child that touches an always-needs-you path now gets its own PR instead of merging into the epic's branch (the plan's "waits for review, even inside an epic").
+  - **Forge's own rules** (`.forge/rules/`): no `any`, processes started only from `src/runner` and `src/git`, and `src/core` not importing from `runner`, `agents` or `git` (its existing imports are the baseline). The security suite runs them with the real ast-grep over Forge's own source in CI.
 
 ## What Phases 1 and 2 changed
 
