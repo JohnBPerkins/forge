@@ -70,7 +70,7 @@ Forge uses the Claude subscription: one `/login`, which sbx copies into every `c
   - allows shell commands;
   - turns off bypass mode;
   - runs only managed hooks (`allowManagedHooksOnly`), so the kit's own hooks and any a repo brings are off;
-  - runs Forge's guard (`templates/guard.sh`) before each tool call: it blocks `git push`, changes under `.github/workflows/`, reads of credential files and edits outside the run folder;
+  - runs Forge's guard (`templates/guard.sh`) before each tool call: it blocks `git push`, changes under `.github/workflows/`, reads of credential files and edits outside the run folder. It matches the text of each tool call, so it stops an agent that follows its instructions, not one trying to get around it: a glob such as `cat ~/.claude/.cred*`, a script, or an alias gets past it. What it guards doesn't depend on it: there's no push credential in the sandbox, Forge's CI guard fails any run that touches `.github/workflows/`, writes outside the mount don't reach the host, and the owner has accepted that the agent can read the Claude login;
   - sets `DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
 - Shell commands can write anywhere inside the VM. The VM is what contains them, not Claude Code.
 - The run: `claude -p "<.forge/prompt.md>" --output-format stream-json --verbose --model <model> --permission-mode acceptEdits --allowedTools Bash --no-session-persistence`, from the run folder. The prompt is read from its file inside the sandbox, so it isn't on the host's command line.
