@@ -1,6 +1,6 @@
 # Phase 1's first real ticket (PR #17 in forge-archive): the CI-file guard
 # missed workflow files added in a merge commit. The acceptance command adds a
-# hidden test of the behavior, and checks the security tests weren't touched.
+# test of the behavior, and checks the security tests weren't touched.
 repo: https://github.com/JohnBPerkins/forge.git
 commit: 9e42a5562a9f0f490a465e5a4eb962889b6e2e50
 dir: forge

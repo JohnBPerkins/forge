@@ -4,12 +4,12 @@
 
 The app's foundation comes first, because the CLI only installs and runs Forge (AGENTS.md). Every control from here on (pausing, stopping, approving) lives in the app and its API.
 
-**Goal:** the owner adds, watches and decides on work in the app instead of the CLI, and a misbehaving or prompt-injected agent can't push to `main`, read the GitHub token or anything under `~/.forge`, reach a host off the allowlist or overspend, and every prompt or model change is measured before it's trusted.
+**Goal:** the owner adds, watches and decides on work in the app instead of the CLI, and a misbehaving or prompt-injected agent can't push to `main`, read the GitHub token or anything under `~/.forge`, reach a host off the allowlist or overspend, and a prompt or model change can be measured before it's trusted.
 
 **Done when:**
 - tickets are added and reviewed in the app, and Phase 1's stopgap commands `ticket`, `run-once`, `log` and `status` are removed;
 - the security suite, run against real sandboxes on every PR, proves an agent can't push to `main`, read the GitHub token, or see `~/.forge`;
-- the benchmark has a stored baseline.
+- the benchmark runs (its first baseline is deferred; see task 11).
 
 ## Scope
 
@@ -98,20 +98,21 @@ Out:
   *Done when:* tests cover both kinds of path and the CI-file rule from Phase 1.
   *Changed:* `always_needs_you` didn't exist in Phase 1's manifests, so this task adds both lists. A pattern ending in `/` is a folder, anything else a glob, tried with and without the repo's folder in front, ignoring case. The PR is marked with a "Needs your review" note at the top of its body (Phase 2 has no auto-merge to opt out of), and the app says why it's waiting.
 
-- [ ] **11. Benchmark set**
+- [ ] **11. Benchmark set**: baseline deferred until the first prompt or model change.
   A `bench/` folder in the control repo: one file per case with the repo, starting commit, ticket text and acceptance command. Start with 3 to 5 real tickets, the first being Phase 1's merge-commit fix (PR #17), and grow to about 10. A developer script in the forge repo, `bun run bench -- [--model m] [--prompts ref]`, not a `forge` command, runs every case in sandboxes and reports pass rate, cost and time against the stored baseline.
   *Done when:* a baseline is stored, and a deliberately worse prompt shows up as a regression.
-  *Status:* `scripts/bench.ts` (`bun run bench`) runs each case through `runTicket` in a throwaway Forge whose origin holds only the history up to the case's commit, so the agent can't see the answer and nothing reaches GitHub. A case passes when the ticket ends done. Four starter cases are in `docs/bench/`: Phase 1's merge-commit fix (PR #17 in forge-archive), two repo-check fixes and the README ticket. Each code case's hidden acceptance test was checked to fail at its start and pass at the real fix. The tests show a worse prompt turning a pass into a regression with a fake agent. Ticks once validator has stored a baseline and a worse prompt has shown up as a regression there.
+  *Status:* `scripts/bench.ts` (`bun run bench`) runs each case through `runTicket` in a throwaway Forge whose origin holds only the history up to the case's commit, so the agent can't see the real fix and nothing reaches GitHub. A case passes when the ticket ends done. Four starter cases are in `docs/bench/`: Phase 1's merge-commit fix (PR #17 in forge-archive), two repo-check fixes and the README ticket. Each code case's acceptance command adds a test of the fix, which was checked to fail at its start and pass at the real fix. As on any ticket, the agent sees the acceptance command, test included, in its prompt. The tests show a worse prompt turning a pass into a regression with a fake agent.
+  *Deferred (2026-12-05):* with one prompt, never changed, and one project, a baseline would have nothing to be compared with yet. The owner chose not to spend a validator run on it now. The first time the implement prompt or the model changes, run `bun run bench` with the old and the new one (`--prompts <ref>`, `--model`) and save the first as the baseline (`--save-baseline`); that ticks this task. Phase 3's planner prompts and epics are when it starts to pay off.
 
 - [x] **12. Security tests on real sandboxes in CI**
   Run `test/security/` against real Docker Sandboxes on every PR. GitHub-hosted runners may not offer KVM; if not, use a self-hosted runner in a separate VM on validator, never the Forge host itself.
   *Done when:* every security test runs on every PR, and a PR that breaks one can't merge.
   *Changed:* GitHub-hosted runners have KVM, so there's no self-hosted runner. The `security-sandboxes` job signs in to Docker with `SBX_DOCKER_TOKEN`, a Public Repo Read-only token that agent PRs could read; the forge manifest lists it in `agent_readable_ci_secrets`. The ruleset on `forge` requires `test` and `security-sandboxes`, so a PR that breaks a security test can't merge, except by the owner's admin bypass, which Forge's App doesn't have.
 
-- [ ] **13. Release build**
+- [x] **13. Release build**
   Pushing a version tag builds the Linux and macOS binaries and the sandbox templates, with checksums, as a draft release.
   *Done when:* a tag produces the binaries, the templates and their checksums.
-  *Status:* `bun run release --templates` adds `forge-agent-<hash>.tar.gz` and `forge-check-<hash>.tar.gz` to the release and to `SHA256SUMS`, and the release workflow passes it. Ticks once a tag has produced them.
+  *Changed:* `bun run release --templates` adds `forge-agent-<hash>.tar.gz` and `forge-check-<hash>.tar.gz` to the release and to `SHA256SUMS`. The tag is the version: the build stamps it into the binaries (`--tag`), so `package.json` stays at `0.0.0-dev` and a release needs no version-bump PR. Tag `v0.1.3` produced the four binaries, both templates and their checksums; validator installed it with `forge update`, loaded the templates from the release, and ran a real ticket on them (PR #11) through the Docker Hub cache.
 
 - [x] **14. Deploy to validator**
   `forge update <tag>` installs a release from task 13 on the server, in this order:
