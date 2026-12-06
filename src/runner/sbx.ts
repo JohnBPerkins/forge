@@ -70,16 +70,33 @@ export function defaultPolicyProblem(table: string): string | null {
   return null;
 }
 
-/** Whether `sbx secret ls --json` lists any secret. */
-export function hasSecret(json: string): boolean {
+/**
+ * Whether `sbx secret ls --json` shows a machine-wide Anthropic API key.
+ *
+ * The subscription login is a machine-wide `anthropic` secret too: sbx holds
+ * it and its proxy adds it (validator, 2026-12-06):
+ *
+ *     {"secrets": [{"scope": "global", "type": "service", "name": "anthropic", "secret": "(oauth configured)"}], ...}
+ *
+ * That's fine. Anything else for anthropic machine-wide counts as a key, and
+ * output Forge can't read counts too, so the check fails safe.
+ */
+export function hasGlobalApiKey(json: string): boolean {
+  let parsed: unknown;
   try {
-    const rows = JSON.parse(json === "" ? "[]" : json) as unknown;
-    if (Array.isArray(rows)) return rows.length > 0;
-    const list = (rows as { secrets?: unknown } | null)?.secrets;
-    return Array.isArray(list) && list.length > 0;
+    parsed = JSON.parse(json === "" ? "{}" : json);
   } catch {
     return json.trim() !== "";
   }
+  const rows = Array.isArray(parsed) ? parsed : (parsed as { secrets?: unknown } | null)?.secrets;
+  if (rows === undefined) return false;
+  if (!Array.isArray(rows)) return true;
+  return rows.some((r) => {
+    const s = r as { scope?: unknown; name?: unknown; secret?: unknown };
+    const anthropic = s.name === undefined || s.name === "anthropic";
+    const global = s.scope === undefined || s.scope === "global";
+    return anthropic && global && !/^\(oauth configured\)$/i.test(String(s.secret ?? "").trim());
+  });
 }
 
 export class SbxRunner implements Runner {
@@ -134,10 +151,11 @@ export class SbxRunner implements Runner {
     if (problem !== null) {
       throw new SbxError(`${problem}, so sandboxes could reach hosts their manifest doesn't allow. Run "sbx policy init deny-all" and remove machine-wide network allow rules.`);
     }
-    // A machine-wide Anthropic key would quietly move every project on the subscription onto API billing (task 12).
+    // A machine-wide Anthropic API key would quietly move every project on the subscription onto API billing (task 12).
+    // The subscription login is a machine-wide anthropic secret too, and that's expected.
     const secrets = await this.run(["secret", "ls", "--global", "--service", "anthropic", "--json"]);
-    if (secrets.code === 0 && hasSecret(secrets.stdout)) {
-      throw new SbxError(`sbx has a machine-wide anthropic secret, which every sandbox would use instead of the subscription. Remove it with "sbx secret rm anthropic"; Forge gives an API key only to the sandboxes of projects with model_key: api`);
+    if (secrets.code === 0 && hasGlobalApiKey(secrets.stdout)) {
+      throw new SbxError(`sbx has a machine-wide Anthropic API key, which every sandbox would use instead of the subscription. Remove it with "sbx secret rm anthropic" and sign in again with /login in a claude sandbox if that removes the login too; Forge gives an API key only to the sandboxes of projects with model_key: api`);
     }
     for (const t of Object.values(TEMPLATES)) await this.ensureTemplate(t);
   }

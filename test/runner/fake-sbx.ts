@@ -87,11 +87,16 @@ switch (cmd) {
     process.exit(p.exitCode ?? 1);
   }
   case "secret": {
-    // Keys by sandbox in secrets.json; a key arrives on stdin. FAKE_SBX_GLOBAL_ANTHROPIC=1 has a machine-wide one.
+    // Keys by sandbox in secrets.json; a key arrives on stdin. `ls` prints what validator's sbx does (2026-12-06):
+    // the subscription login as a machine-wide anthropic secret, and with FAKE_SBX_GLOBAL_ANTHROPIC=key a machine-wide API key.
     const sfile = join(state, "secrets.json");
     const secrets: Record<string, string> = existsSync(sfile) ? JSON.parse(readFileSync(sfile, "utf8")) : {};
     const sandbox = rest.includes("--sandbox") ? (rest[rest.indexOf("--sandbox") + 1] as string) : null;
-    if (rest[0] === "ls") console.log(JSON.stringify(process.env.FAKE_SBX_GLOBAL_ANTHROPIC === "1" ? [{ service: "anthropic", scope: "global" }] : []));
+    if (rest[0] === "ls") {
+      const login = { scope: "global", type: "service", name: "anthropic", secret: "(oauth configured)" };
+      const key = { scope: "global", type: "service", name: "anthropic", secret: "sk-ant-a...WXYZ" };
+      console.log(JSON.stringify({ secrets: [process.env.FAKE_SBX_GLOBAL_ANTHROPIC === "key" ? key : login], custom_secrets: [], shadowed_services: [], env_only_count: 0 }, null, 2));
+    }
     else if (rest[0] === "set") {
       if (sandbox === null) fail("fake sbx: Forge never sets a machine-wide secret");
       if (load()[sandbox] === undefined) fail(`no sandbox ${sandbox}`);

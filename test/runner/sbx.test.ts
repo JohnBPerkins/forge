@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { RunnerBusyError } from "../../src/runner/runner";
-import { defaultPolicyProblem, SbxError, SbxRunner } from "../../src/runner/sbx";
+import { defaultPolicyProblem, hasGlobalApiKey, SbxError, SbxRunner } from "../../src/runner/sbx";
 import { TEMPLATES, templateFile } from "../../src/runner/templates";
 import { tempDir } from "../helpers";
 import { runnerContract } from "./contract";
@@ -92,8 +92,13 @@ describe("SbxRunner commands", () => {
     expect(calls().some((c) => c[0] === "secret")).toBe(false);
   });
 
-  test("preflight refuses a machine-wide anthropic secret, which would move every subscription project onto the API", async () => {
-    await expect(new SbxRunner([], fakeSbx("FAKE_SBX_TEMPLATES=all FAKE_SBX_GLOBAL_ANTHROPIC=1").bin).preflight()).rejects.toThrow("machine-wide anthropic secret");
+  test("preflight refuses a machine-wide Anthropic API key, which would move every subscription project onto the API", async () => {
+    await expect(new SbxRunner([], fakeSbx("FAKE_SBX_TEMPLATES=all FAKE_SBX_GLOBAL_ANTHROPIC=key").bin).preflight()).rejects.toThrow("machine-wide Anthropic API key");
+  });
+
+  test("preflight accepts the subscription login, which sbx keeps as a machine-wide anthropic secret", async () => {
+    // The fake prints validator's real `sbx secret ls --json` by default: the login, "(oauth configured)".
+    await new SbxRunner([], fakeSbx("FAKE_SBX_TEMPLATES=all").bin).preflight();
   });
 
   test("list only reports Forge's sandboxes", async () => {
@@ -183,6 +188,40 @@ describe("SbxRunner commands", () => {
     await expect(
       new SbxRunner([], bin).start({ name: "forge-run-8", mount: join(tempDir(), "nope"), egress: [], cpus: 1, memoryGb: 1, env: {} }),
     ).rejects.toThrow("doesn't exist");
+  });
+});
+
+describe("hasGlobalApiKey", () => {
+  /** `sudo -u forge sbx secret ls --json` on validator, 2026-12-06: the subscription login only. */
+  const VALIDATOR = `{
+  "secrets": [
+    {
+      "scope": "global",
+      "type": "service",
+      "name": "anthropic",
+      "secret": "(oauth configured)"
+    }
+  ],
+  "custom_secrets": [],
+  "shadowed_services": [],
+  "env_only_count": 0
+}`;
+  const withSecret = (secret: string, scope = "global") => JSON.stringify({ secrets: [{ scope, type: "service", name: "anthropic", secret }], custom_secrets: [] });
+
+  test("the subscription login alone is fine, as is nothing at all", () => {
+    expect(hasGlobalApiKey(VALIDATOR)).toBe(false);
+    expect(hasGlobalApiKey(JSON.stringify({ secrets: [], custom_secrets: [] }))).toBe(false);
+  });
+
+  test("a machine-wide key counts, whatever sbx shows for it; a sandbox's own key doesn't", () => {
+    expect(hasGlobalApiKey(withSecret("sk-ant-a...WXYZ"))).toBe(true);
+    expect(hasGlobalApiKey(withSecret("(api key configured)"))).toBe(true);
+    expect(hasGlobalApiKey(withSecret("sk-ant-a...WXYZ", "sandbox:forge-run-1"))).toBe(false);
+  });
+
+  test("output it can't read counts, so the check fails safe", () => {
+    expect(hasGlobalApiKey("not json")).toBe(true);
+    expect(hasGlobalApiKey(JSON.stringify({ secrets: "?" }))).toBe(true);
   });
 });
 
