@@ -143,8 +143,9 @@ function hostTargets(port: number): string[] {
     .filter((a) => a !== undefined && a.family === "IPv4" && !a.internal)
     .map((a) => a!.address);
   const targets = ["host.docker.internal", "gateway.docker.internal", "127.0.0.1", ...ips].map((h) => `http://${h}:${port}/api/me`);
-  const ts = Bun.spawnSync(["tailscale", "status", "--json"], { stderr: "ignore" });
-  if (ts.success) {
+  // A machine without Tailscale (CI's runners) has no tailnet name to probe.
+  const ts = Bun.which("tailscale") === null ? null : Bun.spawnSync(["tailscale", "status", "--json"], { stderr: "ignore" });
+  if (ts?.success === true) {
     const dns = (JSON.parse(ts.stdout.toString()) as { Self?: { DNSName?: string } }).Self?.DNSName?.replace(/\.$/, "");
     if (dns) targets.push(`https://${dns}/api/me`, `http://${dns}:${port}/api/me`);
   }

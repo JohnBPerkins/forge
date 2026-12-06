@@ -984,7 +984,7 @@ function ProblemDetail({ id, changed }: { id: number; changed: () => void }) {
   const p = d.problem;
   const status = (s: ProblemStatus) => act(() => api.problemStatus(id, s, s === "wont_fix" ? why : null));
   return (
-    <div class="stack">
+    <>
       <div class="toolbar">
         {p.status !== "resolved" && (
           <button type="button" class="btn primary" disabled={busy} title="Fixed; it reopens if it happens again" onClick={() => status("resolved")}>
@@ -1007,6 +1007,8 @@ function ProblemDetail({ id, changed }: { id: number; changed: () => void }) {
           </button>
         )}
       </div>
+      {/* Padded like a ticket's page: without it a log's bleed (margin -12px) ran past the window's edge. */}
+      <div class="detail-body">
       <h2>{p.title}</h2>
       <p class="sub">
         {PROBLEM_STATUS[p.status]}. Seen {p.count} {p.count === 1 ? "time" : "times"}, first {ago(p.first_seen)} ago, last {ago(p.last_seen)} ago.
@@ -1032,7 +1034,8 @@ function ProblemDetail({ id, changed }: { id: number; changed: () => void }) {
           <textarea id="why" rows={2} value={why} onInput={(e) => setWhy((e.target as HTMLTextAreaElement).value)} />
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }
 
@@ -1439,8 +1442,38 @@ function useAction(done: () => void = () => {}): [string | null, boolean, (f: ()
   return [error, busy, run];
 }
 
+/**
+ * Asking first before an action that can't be undone (Phase 4 task 13): it
+ * takes the toolbar's place until you confirm or cancel. No browser dialog;
+ * Confirm has the focus, so Enter confirms and Escape cancels.
+ */
+function Confirm({ what, yes, no }: { what: string; yes: () => void; no: () => void }) {
+  return (
+    <div
+      class="confirm"
+      role="alertdialog"
+      aria-label={what}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") no();
+      }}
+    >
+      <span>{what}</span>
+      <button type="button" class="btn primary" ref={(el) => el?.focus()} onClick={yes}>
+        Confirm
+      </button>
+      <button type="button" class="btn" onClick={no}>
+        Cancel
+      </button>
+    </div>
+  );
+}
+
 function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () => void }) {
   const [d, setDetail] = useState<TicketDetail | null>(null);
+  // An action that can't be undone waits here for Confirm.
+  const [confirming, setConfirming] = useState<{ what: string; run: () => void } | null>(null);
+  const ask = (what: string, run: () => void) => setConfirming({ what, run });
+  useEffect(() => setConfirming(null), [item.id]);
   useEffect(() => {
     api.ticket(item.id).then(setDetail, () => {});
   }, [item.id, item.updated_at, item.state, tick]);
@@ -1460,16 +1493,18 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
   const cm = { comments, add: (c: api.LineComment) => setComments([...comments, c]), remove: (c: api.LineComment) => setComments(comments.filter((x) => x !== c)) };
   const decide = (action: "approve" | "send_back" | "reject") => act(() => api.review(item.id, action, note, comments, heads));
   const canApprove = gh?.login != null;
+  const rejectPr = () => ask(`Reject #${item.id}? This closes its pull request and the ticket.`, () => decide("reject"));
+  const rejectTicket = () => ask(`Reject #${item.id}? It's closed and won't be done.`, () => act(() => api.reject(item.id)));
   useEffect(() => {
     if (item.kind !== "pr") return;
     // Keyboard-first on the Mac: shift-A approves, shift-S sends back, shift-R rejects, when you aren't typing.
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (busy || !e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || (t !== null && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT"))) return;
+      if (busy || confirming !== null || !e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || (t !== null && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT"))) return;
       const k = e.key.toLowerCase();
       if (k === "a" && canApprove) decide("approve");
       else if (k === "s") decide("send_back");
-      else if (k === "r") decide("reject");
+      else if (k === "r") rejectPr();
       else return;
       e.preventDefault();
     };
@@ -1489,7 +1524,7 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         <button type="button" class="btn" disabled={busy || note.trim() === ""} title="Tell the next run why you couldn't, so it finds another way" onClick={() => act(() => api.answerStep(item.id, false, note))}>
           Can't do
         </button>
-        <button type="button" class="btn" disabled={busy} title="Close the ticket without doing it" onClick={() => act(() => api.reject(item.id))}>
+        <button type="button" class="btn" disabled={busy} title="Close the ticket without doing it" onClick={rejectTicket}>
           Reject
         </button>
       </>
@@ -1516,7 +1551,7 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         <button type="button" class="btn" disabled={busy} title="Keep it for later, with your note as why it matters" onClick={() => act(() => api.park(item.id, note))}>
           Park
         </button>
-        <button type="button" class="btn" disabled={busy} title="Close the ticket without doing it" onClick={() => act(() => api.reject(item.id))}>
+        <button type="button" class="btn" disabled={busy} title="Close the ticket without doing it" onClick={rejectTicket}>
           Reject
         </button>
       </>
@@ -1533,7 +1568,7 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         >
           Promote
         </button>
-        <button type="button" class="btn" disabled={busy} title="Close it; it won't be done" onClick={() => act(() => api.drop(item.id))}>
+        <button type="button" class="btn" disabled={busy} title="Close it; it won't be done" onClick={() => ask(`Drop "${item.title}"? It's closed and won't be done.`, () => act(() => api.drop(item.id)))}>
           Drop
         </button>
       </>
@@ -1554,7 +1589,7 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         >
           Send back{comments.length > 0 ? ` (${comments.length})` : ""}
         </button>
-        <button type="button" class="btn" disabled={busy} title="Close the PR and the ticket without merging (⇧R)" onClick={() => decide("reject")}>
+        <button type="button" class="btn" disabled={busy} title="Close the PR and the ticket without merging (⇧R)" onClick={rejectPr}>
           Reject
         </button>
         {item.prs
@@ -1581,10 +1616,23 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         <button type="button" class="btn" disabled={busy} title="Take it out of the queue and keep it in the backlog" onClick={() => act(() => api.park(item.id, ""))}>
           Park
         </button>
-        <button type="button" class="btn" disabled={busy} onClick={() => act(() => api.remove(item.id))}>
+        <button type="button" class="btn" disabled={busy} title="Take it out of the queue for good" onClick={() => ask(`Remove #${item.id} from the queue? It's closed and won't be done.`, () => act(() => api.remove(item.id)))}>
           Remove
         </button>
       </>
+    );
+  }
+  if (confirming !== null) {
+    const c = confirming;
+    actions = (
+      <Confirm
+        what={c.what}
+        no={() => setConfirming(null)}
+        yes={() => {
+          setConfirming(null);
+          c.run();
+        }}
+      />
     );
   }
 

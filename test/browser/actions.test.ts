@@ -1,0 +1,154 @@
+/**
+ * The owner's main actions, clicked through in a real browser (Phase 4 task
+ * 13): approve, send back, stop a run, replace a key, and reject only after
+ * confirming. Each ends with every page check passing.
+ */
+import { afterAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { paths } from "../../src/core/paths";
+import { getTicket } from "../../src/core/tickets";
+import { BROWSER, checkPage, closeBrowser, openApp, stateOf, type App } from "./harness";
+
+const PASS = "browser-test-passphrase";
+const T = 60_000;
+
+/** Set a passphrase and sign in again, as the owner, so steps that ask for it go straight through. */
+async function signedIn(app: App) {
+  const h = { "X-Forge-Request": "1", "Content-Type": "application/json" };
+  await fetch(`${app.forge.url}/api/access/passphrase`, { method: "PUT", headers: h, body: JSON.stringify({ next: PASS }) });
+  await fetch(`${app.forge.url}/api/access/sign-in`, { method: "POST", headers: h, body: JSON.stringify({ passphrase: PASS }) });
+}
+
+/** Wait for the server to say so: an action's request may still be on its way. */
+async function until(app: App, ok: () => boolean) {
+  for (let i = 0; i < 50 && !ok(); i++) await app.page.waitForTimeout(100);
+  expect(ok()).toBe(true);
+}
+
+async function openItem(app: App, view: string, title: string) {
+  await app.page.getByRole("navigation", { name: "Sidebar" }).getByRole("button", { name: new RegExp(`^${view}`) }).click();
+  await app.page.getByRole("button", { name: new RegExp(`^${title}`) }).click();
+}
+
+describe.skipIf(!BROWSER)("the owner's actions in the browser", () => {
+  afterAll(closeBrowser);
+
+  test(
+    "approve: connect your GitHub account, then approve the PR as yourself",
+    async () => {
+      const app = await openApp();
+      try {
+        await signedIn(app);
+        const { page } = app;
+        await page.getByRole("button", { name: /^Settings/ }).click();
+        await page.getByRole("tab", { name: "Access" }).click();
+        await page.getByRole("button", { name: "Connect" }).click();
+        await page.getByText("DEMO-CODE").waitFor();
+        await page.getByText("Connected as you").waitFor({ timeout: 10_000 });
+        await openItem(app, "Needs you", "Add an RSS feed");
+        await page.locator(".diff-file").first().waitFor();
+        await page.getByRole("button", { name: "Approve", exact: true }).click();
+        await page.getByText(/You approved it in Forge/).waitFor();
+        expect(app.forge.github.ownerReviews.map((r) => [r.review.event, r.as])).toEqual([["APPROVE", "owner"]]);
+        await checkPage(app);
+      } finally {
+        await app.close();
+      }
+    },
+    T,
+  );
+
+  test(
+    "send back: a comment on a line, by keyboard, reaches the next agent's note",
+    async () => {
+      const app = await openApp();
+      try {
+        const { page } = app;
+        await openItem(app, "Needs you", "Add an RSS feed");
+        // Tab to the first file's line numbers, move down two lines, and pick it with Enter.
+        const first = page.locator(".diff-file").first().locator(".ln-btn").first();
+        await first.focus();
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("Enter");
+        await page.keyboard.type("Make SITE come from the config.");
+        await page.keyboard.press("ControlOrMeta+Enter");
+        await page.getByRole("button", { name: "Send back (1)" }).click();
+        await until(app, () => stateOf(app, app.forge.ids.shipped) === "queued");
+        expect(getTicket(app.forge.db, app.forge.ids.shipped)!.note).toContain("- site/src/feed.ts, line 3: Make SITE come from the config.");
+        await checkPage(app);
+      } finally {
+        await app.close();
+      }
+    },
+    T,
+  );
+
+  test(
+    "stop a run: the ticket comes back to Needs you",
+    async () => {
+      const app = await openApp();
+      try {
+        await openItem(app, "Running", "Show each check on one line");
+        await app.page.getByRole("button", { name: "Stop", exact: true }).click();
+        await until(app, () => stateOf(app, app.forge.ids.running) === "needs_you");
+        await checkPage(app);
+      } finally {
+        await app.close();
+      }
+    },
+    T,
+  );
+
+  test(
+    "replace a key: it asks you to sign in again, saves the key, and never shows it",
+    async () => {
+      const app = await openApp();
+      try {
+        await signedIn(app);
+        const { page } = app;
+        await page.getByRole("button", { name: /^Settings/ }).click();
+        await page.getByRole("tab", { name: "Keys" }).click();
+        const row = page.locator(".key-line", { hasText: "CI token" });
+        await row.getByRole("button", { name: /Add|Replace/ }).click();
+        const value = ["test", "ci", "token", "WXYZ"].join("-");
+        await page.getByLabel("New CI token key").fill(value);
+        await page.getByRole("button", { name: "Save" }).click();
+        await page.getByText(/WXYZ/).waitFor();
+        expect(readFileSync(join(paths(app.forge.home).secrets, "ci-token"), "utf8").trim()).toBe(value);
+        expect(await page.content()).not.toContain(value);
+        await checkPage(app);
+      } finally {
+        await app.close();
+      }
+    },
+    T,
+  );
+
+  test(
+    "reject asks first: nothing changes until you confirm",
+    async () => {
+      const app = await openApp();
+      try {
+        const { page } = app;
+        const id = app.forge.ids.failing;
+        await openItem(app, "Needs you", "Fix the flaky drain test");
+        await page.getByRole("button", { name: "Reject", exact: true }).click();
+        await page.getByRole("alertdialog").waitFor();
+        expect(stateOf(app, id)).toBe("needs_you");
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "Reject", exact: true }).waitFor();
+        expect(stateOf(app, id)).toBe("needs_you");
+        await page.getByRole("button", { name: "Reject", exact: true }).click();
+        // Confirm has the focus: Enter confirms.
+        await page.keyboard.press("Enter");
+        await until(app, () => stateOf(app, id) === "closed");
+        await checkPage(app);
+      } finally {
+        await app.close();
+      }
+    },
+    T,
+  );
+});
