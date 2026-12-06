@@ -79,6 +79,8 @@ export interface PlannedTicket {
   owner_step: string | null;
   /** Hosts this ticket needs beyond the manifest's egress, each with why; approving the plan grants them to it alone. */
   hosts: TicketHost[];
+  /** Why this ticket must change .github/workflows/, or null; approving the plan allows it for this ticket alone. */
+  ci: string | null;
 }
 
 export interface TicketHost {
@@ -280,7 +282,7 @@ const STAGE_PARSERS: Record<StageName, StageParser> = {
     children.forEach((c, i) => {
       const f = `"children[${i}]`;
       if (!isRecord(c)) return void errors.push(`${f}" must be an object`);
-      for (const k of Object.keys(c)) if (!["key", "title", "body", "paths", "accept", "depends_on", "owner_step", "hosts"].includes(k)) errors.push(`unknown field ${f}.${k}"`);
+      for (const k of Object.keys(c)) if (!["key", "title", "body", "paths", "accept", "depends_on", "owner_step", "hosts", "ci"].includes(k)) errors.push(`unknown field ${f}.${k}"`);
       if (typeof c.key !== "string" || !KEY.test(c.key)) errors.push(`${f}.key" must be lowercase letters, digits and dashes`);
       if (!text(c.title)) errors.push(`${f}.title" must be a non-empty string`);
       if (typeof c.body !== "string") errors.push(`${f}.body" must be a string`);
@@ -289,6 +291,7 @@ const STAGE_PARSERS: Record<StageName, StageParser> = {
         errors.push(`${f}.paths" must be a non-empty list of paths from the run folder, without ".."`);
       }
       if (c.accept !== undefined && c.accept !== null && !text(c.accept)) errors.push(`${f}.accept" must be a command or null`);
+      if (c.ci !== undefined && c.ci !== null && !text(c.ci)) errors.push(`${f}.ci" must say why the ticket has to change CI, or be null`);
       if (c.owner_step !== undefined && c.owner_step !== null && !text(c.owner_step)) errors.push(`${f}.owner_step" must say what the owner will be asked to do, or be null`);
       const deps = c.depends_on ?? [];
       if (!Array.isArray(deps) || deps.some((k) => typeof k !== "string")) errors.push(`${f}.depends_on" must be a list of keys`);
@@ -304,6 +307,7 @@ const STAGE_PARSERS: Record<StageName, StageParser> = {
         depends_on: Array.isArray(deps) ? deps.map(String) : [],
         owner_step: text(c.owner_step) ? c.owner_step.trim() : null,
         hosts: hostsOk ? (hosts as Obj[]).map((h) => ({ host: String(h.host).trim().toLowerCase(), why: String(h.why).trim() })) : [],
+        ci: text(c.ci) ? c.ci.trim() : null,
       });
     });
     checkKeys(out, "children", errors);

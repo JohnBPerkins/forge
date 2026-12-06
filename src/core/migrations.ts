@@ -364,4 +364,12 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE tickets ADD COLUMN hosts TEXT NOT NULL DEFAULT '[]';
     `,
   },
+  {
+    id: 17,
+    name: "ci grants",
+    sql: `
+      -- Why the owner allowed this ticket to change .github/workflows/ (Phase 4 task 17); null for every other ticket.
+      ALTER TABLE tickets ADD COLUMN ci TEXT;
+    `,
+  },
 ];

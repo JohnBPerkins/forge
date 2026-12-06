@@ -171,7 +171,7 @@ describe("hosts per ticket", () => {
     const s = await makeToyForge();
     const { loadManifest } = await import("../../src/core/manifest");
     const m = loadManifest(s.home, "toy");
-    const planned = (host: string) => [{ key: "a", title: "A", body: "", paths: ["site/a"], accept: null, depends_on: [], owner_step: null, hosts: [{ host, why: "w" }] }];
+    const planned = (host: string) => [{ key: "a", title: "A", body: "", paths: ["site/a"], accept: null, depends_on: [], owner_step: null, hosts: [{ host, why: "w" }], ci: null }];
     expect(planProblems(planned("registry.npmjs.org"), m)).toEqual([]);
     expect(planProblems(planned("*.npmjs.org"), m)[0]).toContain("not a wildcard");
     expect(planProblems(planned("validator.taile11646.ts.net"), m)[0]).toContain("could reach this machine or its tailnet");
