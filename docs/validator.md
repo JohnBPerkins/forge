@@ -52,6 +52,15 @@ With a personal token, Forge's pull requests come from you, and GitHub never let
 6. Restart Forge (`sudo systemctl restart forge`). Each clone, push, PR and repo check now uses a token for that one repo, minted when needed and good for an hour. Then delete the `.pem` from your Mac, remove `~/.forge/secrets/github-token`, and revoke that token on GitHub. A control repo with its own `control-token` keeps using it; without one, Forge pulls the control repo with a token the App mints with Contents: read only, and refuses one GitHub grants more. The personal token is never used for the pull.
 7. Optional, to approve PRs in Forge (Phase 4 task 6) and to make repos for new projects (task 9): in the App's settings, turn on **Enable Device Flow** and copy the **Client ID** (it starts `Iv`), set `github_client_id: <it>` in config.yaml, restart Forge, and connect your account in the app's Settings → Access.
 
+### A project on an API key
+
+Projects run on your Claude subscription unless their manifest says `model_key: api`. Those run on an Anthropic API key, which the agent never sees:
+
+1. In the app's Settings → Keys, paste the key into **Anthropic API key**. It appears there once a project has `model_key: api`; or, as `forge`: `install -m 600 /dev/null ~/.forge/secrets/anthropic-api-key` and paste it in.
+2. Never run `sbx secret set anthropic` yourself without `--sandbox`. A machine-wide key would move every project onto API billing, and Forge refuses to start while one exists (`sbx secret rm anthropic` removes it).
+
+Forge gives each of that project's agent sandboxes the key through `sbx secret set anthropic --sandbox <name>`, and sbx's proxy adds it to requests to Anthropic.
+
 ### Repos for new projects
 
 When intake proposes a new project for an idea, **Create project…** on the idea makes its repo as you, from a template, and sends the idea to planning. It needs step 7, the App's Administration permission (step 1), and in config.yaml:

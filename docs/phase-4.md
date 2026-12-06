@@ -132,9 +132,19 @@ Out:
   - Staging is a second unit and binary (`forge-staging`) running as the same `forge` user, with `~/.forge-staging`, its own port and `instance: staging`. It shares the sbx and Docker logins. Its sandboxes are `forge-staging-…`, and each instance lists, recovers and stops only names that are exactly its own. That also means a sandbox made by hand is never touched.
   - The forced failure is covered by unit tests. On validator, stopping the Docker Hub cache before a staging update fails the sandbox check for real.
 
-- [ ] **12. Model-key handling** (moved from Phase 2, task 5)
-  Needed before the main project runs on an API key. First check whether Docker Sandboxes' own secret handling (`sbx secret set anthropic`) keeps the key out of the sandbox while Claude Code streams normally. If it does, use it. If not, build a relay on the host: the sandbox gets `ANTHROPIC_BASE_URL` pointing at it, and the relay adds the key, passes streaming responses through untouched, counts tokens, and refuses requests once the run's spend cap is reached. Projects on the owner's subscription keep the current arrangement, where the agent can read the subscription login (accepted 2026-12-03). Record the decision in `docs/sbx-notes.md`.
+- [x] **12. Model-key handling** (moved from Phase 2, task 5)
+  Needed before any project runs on an API key. First check whether Docker Sandboxes' own secret handling (`sbx secret set anthropic`) keeps the key out of the sandbox while Claude Code streams normally. If it does, use it. If not, build a relay on the host: the sandbox gets `ANTHROPIC_BASE_URL` pointing at it, and the relay adds the key, passes streaming responses through untouched, counts tokens, and refuses requests once the run's spend cap is reached. Projects on the owner's subscription keep the current arrangement, where the agent can read the subscription login (accepted 2026-12-03). Record the decision in `docs/sbx-notes.md`.
   *Done when:* a security test proves an API key isn't in the sandbox's environment or files, Claude Code streams normally, and a run is cut off at its spend cap.
+  *Changed:*
+  - **sbx's own secret store, no relay.** Docker's docs say a secret can be scoped to one sandbox (`sbx secret set anthropic --sandbox <name>`), and a scoped one takes precedence over a global one.
+  - **Per project:** a manifest's `model_key: api` puts that project on `secrets/anthropic-api-key` (Settings → Keys lists it). Its agent sandboxes get the key on stdin, scoped to each sandbox and removed with it. Check sandboxes, intake and projects on the subscription (the default) get none.
+  - **At startup**, Forge refuses a machine-wide `anthropic` secret, which would move every subscription project onto API billing.
+  - **Spend:** the cap is enforced as before, from Claude Code's usage events (Phase 1 task 10), so no relay is needed for it either.
+  - **Tests:** `test/security/model-key.test.ts` runs on fakes, because sbx checks a key with Anthropic when it's set.
+  - **Still to check on validator** (`docs/sbx-notes.md`, Model credential), with a real key and a toy project on `model_key: api`:
+    - Claude Code streams and reports API usage;
+    - `env` and `~/.claude` in the sandbox hold no key;
+    - a run with a tiny `spend_per_run_usd` is cut off.
 
 - [x] **13. App tests and UI property testing**
   Browser tests in CI for approve, send back, stop a run and replace a key, plus a macOS local-mode integration run nightly. Model-based property tests (fast-check's model-based commands through Playwright are the candidate) generate random sequences of real actions on Forge's app and check after every step: no uncaught or console errors, the UI matches the server, every control works by keyboard, an accessibility check passes, no text clipped at phone, laptop and wide sizes, and irreversible actions ask first. A failure shrinks to the shortest repro. A short run on every PR that touches the app, a long one nightly as a job. The real-sandbox CI job also runs `test/integration`, so the egress tests stop being validator-only.
