@@ -16,6 +16,7 @@ import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { getTicket, TransitionError, type Ticket } from "./tickets";
 import { localDayOf } from "./usage-time";
+import { reviewBudget } from "./settings";
 
 export type DecisionKind = "pr" | "plan" | "proposal" | "findings" | "stuck";
 
@@ -171,6 +172,19 @@ export function focusQueue(db: Db, now: Date, sandboxes: number): FocusQueue {
   const grouped = order.flatMap((g) => decisions.filter((d) => d.group === g)).map(({ score: _, ...d }) => d);
   later.sort((a, b) => a.until.localeCompare(b.until));
   return { decisions: grouped, total_min: grouped.reduce((n, d) => n + d.estimate_min, 0), later };
+}
+
+/**
+ * Back-pressure (Phase 4 task 5): why new epics must wait, or null. When the
+ * decisions waiting for the owner would take more than `days` of their daily
+ * review budget, Forge stops starting new epics; running work carries on.
+ */
+export function backPressure(db: Db, now: Date, sandboxes: number): string | null {
+  const { minutes, days } = reviewBudget(db);
+  if (minutes === null) return null;
+  const waiting = focusQueue(db, now, sandboxes).total_min;
+  if (waiting <= minutes * days) return null;
+  return `${waiting} min of decisions wait for you, more than ${days} ${days === 1 ? "day" : "days"} of your ${minutes}-minute daily review budget, so new epics wait until you catch up`;
 }
 
 /** Put a decision off until `until` (YYYY-MM-DD, after today), with why. A third time is refused. */
