@@ -6,11 +6,13 @@ import type { Occurrence, Problem, ProblemStatus } from "../core/problems";
 import type { Pause, Spent } from "../core/caps";
 import type { DiffLine, ProjectDetail as ProjectFile } from "../server/projects";
 import type { Board, Item, TicketDetail } from "../server/views";
+import type { Decision, DecisionKind, FocusQueue } from "../core/focus";
 import type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, TopTicket, UsageReport, UsageSums, UsageTotals } from "../core/usage-report";
 import type { Period } from "../core/usage-time";
 import type { PlanPriceResponse, UsageResponse } from "../server/usage";
 
 export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedEpic, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
+export type { Decision, DecisionKind, FocusQueue };
 export type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, Period, PlanPriceResponse, TopTicket, UsageReport, UsageResponse, UsageSums, UsageTotals };
 export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
@@ -51,6 +53,10 @@ export const project = (name: string) => get<ProjectDetail>(`/api/projects/${enc
 export const addTicket = (t: { project: string; title: string; body?: string; accept?: string; ci?: string }) => post<{ ticket: Ticket }>("/api/tickets", t);
 export const addIdea = (text: string) => post<{ ticket: Ticket }>("/api/ideas", { text });
 export const sendBack = (id: number, note: string) => post(`/api/tickets/${id}/send-back`, { note });
+/** The focus queue (Phase 4 task 4). */
+export const focus = () => get<FocusQueue>("/api/focus");
+export const defer = (id: number, until: string, reason: string) => post(`/api/tickets/${id}/defer`, { until, reason });
+export const reviewed = (id: number, kind: DecisionKind, ms: number) => post("/api/focus/reviewed", { id, kind, ms });
 /** Answer the step a ticket's agent asked you for: done, with what you pasted back, or not, with why. */
 export const answerStep = (id: number, done: boolean, text: string) => post(`/api/tickets/${id}/owner-step`, { done, text });
 export const reject = (id: number) => post(`/api/tickets/${id}/reject`);
