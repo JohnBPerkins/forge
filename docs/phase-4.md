@@ -1,6 +1,14 @@
 # Phase 4: the rest of the app, and the server
 
 > Final, 2026-12-05. Revised after Phases 1 and 2, with items pulled in from `docs/backlog.md`. The HTTP server, the app's scaffold and its main window were built in Phase 2; the GitHub App's installation tokens came early, in Phase 2 task 9.
+>
+> **Done, 2026-12-06.**
+> - **Tasks:** every one is built and ticked. Task 14 was removed, since the main project is onboarded whenever the owner is ready.
+> - **Confirmed on validator once the release is installed:**
+>   - task 6: an approval in Forge counts on GitHub;
+>   - task 9: a repo is made from the template, and the personal token is removed;
+>   - task 12: an API-key run, only if a project ever uses one (none does);
+>   - the GitHub App's Device Flow and Administration permission, set up as in `docs/validator.md`.
 
 **Goal:** the owner runs everything from the app on the Mac or the phone, decisions arrive one at a time with what's needed to make them, review happens inside Forge, the server is hardened and updates itself safely, and Forge can do any of its own work (including this phase's).
 
