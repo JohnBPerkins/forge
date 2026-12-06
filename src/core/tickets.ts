@@ -1,7 +1,7 @@
 /** Tickets and their states. The only way a ticket changes state is `transition`. */
 import type { Db } from "./db";
 import { recordEvent } from "./events";
-import type { OwnerStep, PlannedTicket, Spec } from "./result";
+import type { OwnerStep, PlannedEpic, PlannedTicket, Spec } from "./result";
 import { reportProblem } from "./problems";
 
 // parked: in the backlog, accepted but not scheduled (src/core/backlog.ts).
@@ -38,6 +38,8 @@ export interface Ticket {
   paths: string;
   /** An epic's plan, as JSON; null until the planner writes one. */
   plan: string | null;
+  /** The epics the planner split a too-big epic into, as JSON PlannedEpic[]; null unless it did. */
+  split: string | null;
   /** A backlog item's details (src/core/backlog.ts). */
   why: string | null;
   size: "S" | "M" | "L" | null;
@@ -151,6 +153,11 @@ export const pathsOf = (t: Ticket): string[] => JSON.parse(t.paths) as string[];
 /** An epic's plan, parsed; null when it has none. */
 export function planOf(t: Ticket): PlannedTicket[] | null {
   return t.plan === null ? null : (JSON.parse(t.plan) as PlannedTicket[]);
+}
+
+/** The epics a too-big epic was split into, parsed; null when it wasn't split. */
+export function splitOf(t: Ticket): PlannedEpic[] | null {
+  return t.split === null ? null : (JSON.parse(t.split) as PlannedEpic[]);
 }
 
 /** An idea's spec, parsed; null when it has none. */

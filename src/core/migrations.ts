@@ -348,4 +348,12 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE tickets ADD COLUMN owner_step TEXT;
     `,
   },
+  {
+    id: 15,
+    name: "epic splits",
+    sql: `
+      -- The epics a spec too big for one epic is split into (Phase 4 task 18), as JSON; null unless the planner split it.
+      ALTER TABLE tickets ADD COLUMN split TEXT;
+    `,
+  },
 ];

@@ -79,9 +79,23 @@ export interface PlannedTicket {
   owner_step: string | null;
 }
 
+/**
+ * One part of a spec too big for one epic (Phase 4 task 18). On approval each
+ * becomes an epic of its own, planned once the parts it depends on have merged.
+ */
+export interface PlannedEpic {
+  key: string;
+  title: string;
+  /** This part's spec: what changes, why, and how anyone will know it works. */
+  body: string;
+  depends_on: string[];
+}
+
+/** A plan is child tickets, or, for work too big for one epic, epics; never both. */
 export interface PlanResult extends Common {
   stage: "plan";
   children: PlannedTicket[];
+  epics: PlannedEpic[];
 }
 
 export interface ReviewComment {
@@ -120,7 +134,7 @@ const COMMON_KEYS = ["version", "stage", "outcome", "summary", "notes", "owner_s
 const STAGE_KEYS: Record<StageName, string[]> = {
   implement: ["proposed_tickets"],
   intake: ["spec"],
-  plan: ["children"],
+  plan: ["children", "epics"],
   plan_review: ["verdict", "comments"],
   code_review: ["verdict", "comments"],
   job: [],
@@ -129,6 +143,7 @@ const MAX_SUMMARY = 4000;
 const MAX_STEP = 8000;
 const MAX_PROPOSED = 10;
 const MAX_CHILDREN = 20;
+const MAX_EPICS = 20;
 const MAX_COMMENTS = 50;
 const KEY = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
@@ -250,7 +265,9 @@ const STAGE_PARSERS: Record<StageName, StageParser> = {
       errors.push(`"children" must be an array`);
       return { children: [] };
     }
-    if (success && children.length === 0) errors.push(`"children" must hold at least one ticket when the outcome is success`);
+    const epics = parseEpics(d.epics, errors);
+    if (success && children.length === 0 && epics.length === 0) errors.push(`"children" must hold at least one ticket when the outcome is success, or "epics" at least one epic`);
+    if (children.length > 0 && epics.length > 0) errors.push(`a plan is "children" or "epics", not both`);
     if (children.length > MAX_CHILDREN) errors.push(`"children" may hold at most ${MAX_CHILDREN} tickets`);
     const out: PlannedTicket[] = [];
     children.forEach((c, i) => {
@@ -278,24 +295,52 @@ const STAGE_PARSERS: Record<StageName, StageParser> = {
         owner_step: text(c.owner_step) ? c.owner_step.trim() : null,
       });
     });
-    const keys = out.map((c) => c.key);
-    const dup = keys.find((k, i) => keys.indexOf(k) !== i);
-    if (dup !== undefined) errors.push(`"children": key "${dup}" is used twice`);
-    for (const c of out) {
-      for (const k of c.depends_on) {
-        if (k === c.key) errors.push(`"children": "${c.key}" depends on itself`);
-        else if (!keys.includes(k)) errors.push(`"children": "${c.key}" depends on "${k}", which isn't in the plan`);
-      }
-    }
-    const cycle = findCycle(out);
-    if (cycle !== null) errors.push(`"children": dependencies go round in a circle: ${cycle.join(" -> ")}`);
-    return { children: out };
+    checkKeys(out, "children", errors);
+    return { children: out, epics };
   },
 
   plan_review: (d, success, errors) => review(d, success, errors),
   code_review: (d, success, errors) => review(d, success, errors),
   job: () => ({}),
 };
+
+function parseEpics(v: unknown, errors: string[]): PlannedEpic[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) {
+    errors.push(`"epics" must be an array`);
+    return [];
+  }
+  if (v.length > MAX_EPICS) errors.push(`"epics" may hold at most ${MAX_EPICS} epics`);
+  const out: PlannedEpic[] = [];
+  v.forEach((e, i) => {
+    const f = `"epics[${i}]`;
+    if (!isRecord(e)) return void errors.push(`${f}" must be an object`);
+    for (const k of Object.keys(e)) if (!["key", "title", "body", "depends_on"].includes(k)) errors.push(`unknown field ${f}.${k}"`);
+    if (typeof e.key !== "string" || !KEY.test(e.key)) errors.push(`${f}.key" must be lowercase letters, digits and dashes`);
+    if (!text(e.title)) errors.push(`${f}.title" must be a non-empty string`);
+    if (!text(e.body)) errors.push(`${f}.body" must be this part's spec, a non-empty string`);
+    const deps = e.depends_on ?? [];
+    if (!Array.isArray(deps) || deps.some((k) => typeof k !== "string")) errors.push(`${f}.depends_on" must be a list of keys`);
+    out.push({ key: String(e.key), title: String(e.title ?? "").trim(), body: String(e.body ?? ""), depends_on: Array.isArray(deps) ? deps.map(String) : [] });
+  });
+  checkKeys(out, "epics", errors);
+  return out;
+}
+
+/** Keys used once, dependencies that name others in the same list, and no cycles. */
+function checkKeys(items: Keyed[], field: string, errors: string[]): void {
+  const keys = items.map((c) => c.key);
+  const dup = keys.find((k, i) => keys.indexOf(k) !== i);
+  if (dup !== undefined) errors.push(`"${field}": key "${dup}" is used twice`);
+  for (const c of items) {
+    for (const k of c.depends_on) {
+      if (k === c.key) errors.push(`"${field}": "${c.key}" depends on itself`);
+      else if (!keys.includes(k)) errors.push(`"${field}": "${c.key}" depends on "${k}", which isn't in the plan`);
+    }
+  }
+  const cycle = findCycle(items);
+  if (cycle !== null) errors.push(`"${field}": dependencies go round in a circle: ${cycle.join(" -> ")}`);
+}
 
 function review(d: Obj, success: boolean, errors: string[]): Obj {
   const verdict = d.verdict ?? null;
@@ -321,8 +366,10 @@ function review(d: Obj, success: boolean, errors: string[]): Obj {
   return { verdict, comments: out };
 }
 
-/** A dependency cycle among planned tickets, as the keys around it, or null. */
-function findCycle(children: PlannedTicket[]): string[] | null {
+type Keyed = { key: string; depends_on: string[] };
+
+/** A dependency cycle among planned tickets or epics, as the keys around it, or null. */
+function findCycle(children: Keyed[]): string[] | null {
   const deps = new Map(children.map((c) => [c.key, c.depends_on]));
   const state = new Map<string, "visiting" | "done">();
   const path: string[] = [];
