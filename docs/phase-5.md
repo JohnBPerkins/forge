@@ -1,6 +1,8 @@
 # Phase 5: cutover
 
 > Final, 2026-12-05. Revised after Phases 1 and 2, with items pulled in from `docs/backlog.md`. The main project's setup and the start of the parallel run moved to Phase 4, task 14.
+>
+> **2026-12-06:** the main project is mostly paused, and its onboarding (Phase 4 task 14) is deferred until the owner is ready. The parts of this phase that move it off the old pipeline wait until then. Tuning from real data and keeping the owner's understanding up can go ahead on the projects Forge runs now.
 
 **Goal:** the main project moves fully onto Forge, the old pipeline is turned off, Forge's limits and prompts are tuned from real data, and the owner's understanding of the code keeps up with what agents change.
 
