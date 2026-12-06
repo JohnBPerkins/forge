@@ -15,13 +15,15 @@ import { VERSION } from "../core/version";
 import { CONTROL_POLL_MS, controlToken, controlUrl, syncControl } from "../core/control";
 import { PR_POLL_MS, refreshPrs } from "../core/prs";
 import { FetchGitHubClient } from "../git/github";
-import { loadCredentials, TokenError, tokenForUrl } from "../git/credentials";
+import { ciCredentials, loadCredentials, TokenError, tokenForUrl } from "../git/credentials";
 import { SbxError, SbxRunner } from "../runner/sbx";
 import { mkdirSync } from "node:fs";
 import { forgeCommand } from "./service";
 import { releaseTemplateFetcher } from "./update";
 import { startAdminServer } from "../server/admin";
 import { AgentApi } from "../server/agent";
+import { sandboxesAtOnce } from "../core/settings";
+import { checkRoom } from "../core/room";
 
 /** Builds what the loop runs with. Tests pass fakes. */
 export type MakeDeps = (home: string, config: Config, db: Db) => Promise<LoopDeps>;
@@ -45,6 +47,7 @@ export const realDeps: MakeDeps = async (home, config, db) => {
     agent: new ClaudeCodeAdapter(),
     github: new FetchGitHubClient(credentials),
     credentials,
+    ciCredentials: ciCredentials(home),
     maxAgents: manifestMaxAgents(home),
   };
 };
@@ -141,7 +144,7 @@ export async function up(
   const loop = new Loop({ ...s.deps, agentApi }, { log: (l) => io.out(l) });
   let admin;
   try {
-    admin = startAdminServer({ db: s.db, home: s.deps.home, owners: config.owners, sandboxes: config.sandboxes, control: loop, github: s.deps.github, control_source: config.control }, config.admin_port);
+    admin = startAdminServer({ db: s.db, home: s.deps.home, owners: config.owners, sandboxes: config.sandboxes, control: loop, github: s.deps.github, control_source: config.control, token_source: config.token_source, time_zone: config.time_zone }, config.admin_port);
   } catch (e) {
     await agentApi.stop();
     s.db.close();
@@ -163,7 +166,11 @@ export async function up(
     io.out("forge up: stopping, no new tickets will be claimed");
     stopping ??= loop.stop(graceMs);
   });
-  io.out(`forge up: running (up to ${s.deps.config.sandboxes} at once)`);
+  const atOnce = sandboxesAtOnce(s.db, s.deps.config.sandboxes);
+  // Room for the machine's other services (task 10): said, not enforced.
+  const room = checkRoom(s.db, atOnce, { cpus: config.sandbox_cpus, memoryGb: config.sandbox_memory_gb });
+  if (room !== null) io.err(`forge up: ${room}`);
+  io.out(`forge up: running (up to ${atOnce} at once)`);
   try {
     await loop.run();
     await stopping;

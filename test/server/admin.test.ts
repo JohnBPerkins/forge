@@ -42,7 +42,12 @@ async function api(control?: LoopControl) {
     return { status: r.status, body: (await r.json()) as Record<string, unknown> };
   };
   const get = async <T,>(path: string) => (await call("GET", path)).body as T;
-  return { forge, handle, call, get, board: () => get<Board>("/api/board") };
+  /** Set a passphrase and sign in again with it, for changes that raise a limit or loosen a permission. */
+  const signIn = async () => {
+    await call("PUT", "/api/access/passphrase", { next: "correct horse battery" });
+    return call("POST", "/api/access/sign-in", { passphrase: "correct horse battery" });
+  };
+  return { forge, handle, call, get, signIn, board: () => get<Board>("/api/board") };
 }
 
 describe("admin API: who may call it", () => {
@@ -309,6 +314,11 @@ describe("admin API: project rules", () => {
     // Nothing is saved by a preview.
     expect(readFileSync(join(paths(a.forge.home).projects, "toy.yaml"), "utf8")).toBe(p.text);
 
+    // Raising a limit needs signing in again first.
+    const refused = await a.call("PUT", "/api/projects/toy", { text, base: p.hash });
+    expect(refused).toEqual({ status: 428, body: { error: "This edit (raises spend_per_run_usd) needs you to sign in again", sign_in_again: true } });
+    expect(readFileSync(join(paths(a.forge.home).projects, "toy.yaml"), "utf8")).toBe(p.text);
+    expect((await a.signIn()).status).toBe(200);
     const saved = await a.call("PUT", "/api/projects/toy", { text, base: p.hash });
     expect(saved).toEqual({ status: 200, body: { hash: hashText(text) } });
     expect(readFileSync(join(paths(a.forge.home).projects, "toy.yaml"), "utf8")).toBe(text);
@@ -337,6 +347,9 @@ describe("admin API: project rules", () => {
     const p = await a.get<ProjectDetail>("/api/projects/blog");
     expect(p).toMatchObject({ exists: false, hash: "" });
     expect(p.text).toContain("project: blog");
+    // A new project gives agents its repos: sign in again first.
+    expect((await a.call("PUT", "/api/projects/blog", { text: p.text, base: "" })).status).toBe(428);
+    await a.signIn();
     expect((await a.call("PUT", "/api/projects/blog", { text: p.text, base: "" })).status).toBe(200);
     expect((await a.board()).projects.map((x) => x.name)).toEqual(["blog", "example", "toy"]);
     expect((await a.call("GET", "/api/projects/Bad_Name")).status).toBe(400);

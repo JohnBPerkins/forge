@@ -38,6 +38,13 @@ export interface Ticket {
   paths: string;
   /** Hosts granted to this ticket's sandboxes beyond the manifest's egress, as JSON TicketHost[]. */
   hosts: string;
+  /** Why the owner allowed this ticket to change CI; null, the default, means it may not. */
+  ci: string | null;
+  /** YYYY-MM-DD (local) a deferred decision comes back on; null when it isn't deferred. */
+  deferred_until: string | null;
+  defer_reason: string | null;
+  /** How often this decision was deferred; a third time is refused. */
+  defer_count: number;
   /** An epic's plan, as JSON; null until the planner writes one. */
   plan: string | null;
   /** The epics the planner split a too-big epic into, as JSON PlannedEpic[]; null unless it did. */
@@ -97,18 +104,20 @@ export interface NewTicket {
   title: string;
   body?: string;
   accept?: string;
+  /** The owner allows it to change CI, and why (Phase 4 task 17). */
+  ci?: string;
 }
 
 export function addTicket(db: Db, t: NewTicket, at: Date = new Date()): Ticket {
   const now = at.toISOString();
   return db.transaction(() => {
     const row = db
-      .query<Ticket, [string, string, string, string | null, string, string]>(
-        `INSERT INTO tickets (project, title, body, accept, state, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'queued', ?, ?) RETURNING *`,
+      .query<Ticket, [string, string, string, string | null, string | null, string, string]>(
+        `INSERT INTO tickets (project, title, body, accept, ci, state, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?) RETURNING *`,
       )
-      .get(t.project, t.title, t.body ?? "", t.accept ?? null, now, now) as Ticket;
-    recordEvent(db, { kind: "ticket.added", ticketId: row.id, data: { project: t.project, title: t.title } }, at);
+      .get(t.project, t.title, t.body ?? "", t.accept ?? null, t.ci ?? null, now, now) as Ticket;
+    recordEvent(db, { kind: "ticket.added", ticketId: row.id, data: { project: t.project, title: t.title, ...(t.ci !== undefined && { ci: t.ci }) } }, at);
     return row;
   })();
 }
@@ -190,12 +199,18 @@ export function transition(db: Db, id: number, to: TicketState, reason?: string,
     const t = getTicket(db, id);
     if (t === null) throw new Error(`ticket ${id} not found`);
     if (!ALLOWED[t.state].includes(to)) throw new TransitionError(id, t.state, to);
-    // An owner step lasts only while the ticket waits for it.
+    // An owner step lasts only while the ticket waits for it; so does a deferral, which belongs to one decision.
+    const waiting = to === "needs_you" || to === "failed";
     const row = db
-      .query<Ticket, [string, string | null, string, string, number]>(
-        "UPDATE tickets SET state = ?, reason = ?, updated_at = ?, owner_step = CASE WHEN ? = 'needs_you' THEN owner_step ELSE NULL END WHERE id = ? RETURNING *",
+      .query<Ticket, [string, string | null, string, string, number, number]>(
+        `UPDATE tickets SET state = ?1, reason = ?2, updated_at = ?3,
+           owner_step = CASE WHEN ?4 = 'needs_you' THEN owner_step ELSE NULL END,
+           deferred_until = CASE WHEN ?6 THEN deferred_until ELSE NULL END,
+           defer_reason = CASE WHEN ?6 THEN defer_reason ELSE NULL END,
+           defer_count = CASE WHEN ?6 THEN defer_count ELSE 0 END
+         WHERE id = ?5 RETURNING *`,
       )
-      .get(to, reason ?? null, at.toISOString(), to, id) as Ticket;
+      .get(to, reason ?? null, at.toISOString(), to, id, waiting ? 1 : 0) as Ticket;
     recordEvent(db, { kind: "ticket.state", ticketId: id, data: { from: t.state, to, reason: reason ?? null } }, at);
     return row;
   })();

@@ -198,7 +198,7 @@ test("a PR touching always_needs_you paths says so first", async () => {
     ok: true,
     results: [...passed.results, { name: "paths", repo: "site", ok: true, summary: "needs your review: touches auth/x.ts", needsReview: ["auth/x.ts"] }],
   };
-  const ticket = { id: 42, type: "ticket" as const, project: "site", title: "t", body: "", accept: null, state: "running" as const, reason: null, note: null, priority: 0, spec: null, parent_id: null, depends_on: "[]", paths: "[]", plan: null, why: null, size: null, tags: "[]", links: "[]", revisit_on: null, depth: 0, unblocked_at: null, job: null, owner_step: null, split: null, hosts: "[]", created_at: "", updated_at: "" };
+  const ticket = { id: 42, type: "ticket" as const, project: "site", title: "t", body: "", accept: null, state: "running" as const, reason: null, note: null, priority: 0, spec: null, parent_id: null, depends_on: "[]", paths: "[]", plan: null, why: null, size: null, tags: "[]", links: "[]", revisit_on: null, depth: 0, unblocked_at: null, job: null, owner_step: null, split: null, hosts: "[]", ci: null, deferred_until: null, defer_reason: null, defer_count: 0, created_at: "", updated_at: "" };
   const body = prBody({ ticket, ws: w.ws, result, checks, spendUsd: null, commits: commits.get("site")!, others: [] });
   expect(body).toStartWith("> [!IMPORTANT]\n> **Needs your review.**");
   expect(body).toContain("`site/auth/x.ts`");

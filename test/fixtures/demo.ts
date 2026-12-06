@@ -4,7 +4,7 @@
  * header that `tailscale serve` would, so it must never listen beyond
  * 127.0.0.1 or run against a real Forge home.
  */
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { init } from "../../src/commands/init";
@@ -18,6 +18,9 @@ import { addToBacklog } from "../../src/core/backlog";
 import { noteProblem, reportProblem } from "../../src/core/problems";
 import { addIdea, addTicket, runNext, setOwnerStep, setSpec, transition } from "../../src/core/tickets";
 import { ownerStepReason } from "../../src/core/resume";
+import { checkArtifact, storeArtifact } from "../../src/core/artifacts";
+import { suggestJob } from "../../src/core/schedules";
+import { writeSummary } from "../../src/core/summaries";
 import app from "../../src/app/index.html";
 import { adminHandler, OWNER_HEADER } from "../../src/server/admin";
 
@@ -63,6 +66,18 @@ recordEvent(db, { kind: "result", ticketId: shipped, runId: r2.id, data: { outco
 recordEvent(db, { kind: "check", ticketId: shipped, runId: r2.id, data: { name: "check", repo: "site", ok: true, summary: "passed", ms: 14_200 } }, ago(61));
 recordEvent(db, { kind: "check", ticketId: shipped, runId: r2.id, data: { name: "accept", ok: true, summary: "passed", ms: 3_100 } }, ago(61));
 recordPr(db, { ticketId: shipped, runId: r2.id, repo: "you/site", number: 31, url: "https://github.com/you/site/pull/31" });
+recordEvent(db, {
+  kind: "brief",
+  ticketId: shipped,
+  runId: r2.id,
+  data: {
+    changed: "Adds /feed.xml, built from the posts loader, and links it from the page head.",
+    risks: "A post with no date would sort last; the loader already requires one.",
+    check: "site/src/feed.ts:18, how the feed escapes post titles.",
+    recommendation: "Merge: the feed validates and the checks pass.",
+    by: "code_review",
+  },
+}, ago(61));
 endRun(db, r2, "succeeded", null, ago(60));
 transition(db, shipped, "done", undefined, ago(60));
 
@@ -113,6 +128,19 @@ db.run("UPDATE tickets SET type = 'epic', split = ? WHERE id = ?", [
 ]);
 transition(db, big, "running", undefined, ago(24));
 transition(db, big, "needs_you", "plan ready: split into 2 epics", ago(21));
+// Phase 4: what an agent published for the owner, a quiz and a report.
+for (const [name, type, title, content] of [
+  ["rules-quiz", "quiz", "Forge's rules", { questions: [
+    { prompt: "Which branches does Forge push?", options: ["main", "agent/<ticket id>", "whatever the agent names"], answer: 1, explanation: "Only agent/<ticket id>, built by Forge, after its checks." },
+    { prompt: "Where do the checks run?", options: ["Inside the agent's sandbox", "Outside it, in Forge's process or a fresh check sandbox"], answer: 1, explanation: "Forge never trusts what the agent reported." },
+  ] }],
+  ["spend", "report", "Spend this week", { sections: [
+    { heading: "Summary", text: "Spend fell by a third, mostly from fewer review reruns." },
+    { heading: "By day", table: { columns: ["Day", "USD"], rows: [["Mon", 3.5], ["Tue", 1.25], ["Wed", 2]] } },
+    { heading: "Trend", chart: { kind: "bar", labels: ["Mon", "Tue", "Wed"], series: [{ name: "USD", values: [3.5, 1.25, 2] }] } },
+  ] }],
+] as const) storeArtifact(db, { ticketId: failing, runId: r1.id, project: "forge", ...checkArtifact(name, type, title, content) }, ago(20));
+
 // Phase 4: a ticket whose agent stopped for something only the owner can do.
 const stepped = addTicket(db, { project: "forge", title: "Record the sbx version in the notes" }, ago(33)).id;
 transition(db, stepped, "running", undefined, ago(32));
@@ -124,6 +152,19 @@ for (const [i, when] of [ago(48 * 60), ago(26 * 60), ago(19)].entries()) {
   reportProblem(db, { kind: "check", project: "forge", title: "check in forge fails: the loop > drains", key: "check forge the loop > drains", ticketId: failing, detail: `(fail) the loop > drains [${5000 + i}ms]\n  ^ this test timed out after 5000ms.` }, when);
 }
 noteProblem(db, "site", "The preview deploy takes 20 minutes", "Noticed on the RSS ticket.", ago(300));
+
+// Phase 4 task 8: a job on a schedule, one on merges, and one an agent suggested.
+mkdirSync(join(paths(home).control, "jobs"), { recursive: true });
+for (const [name, yaml] of [
+  ["weekly-deps", 'schedule: "0 6 * * 1"\nproject: forge\nprompt: weekly-deps.md\naccess: read-write\n'],
+  ["doc-refresh", "on: merge\nmin_lines: 300\nproject: site\nprompt: doc-refresh.md\n"],
+] as const) {
+  writeFileSync(join(paths(home).control, "jobs", `${name}.yaml`), yaml);
+  writeFileSync(join(paths(home).prompts, `${name}.md`), `Do the ${name} job.\n`);
+}
+// Phase 4 task 5: this morning's brief, since things changed overnight.
+writeSummary(db, "morning", ago(5), 3);
+suggestJob(db, { name: "lint-sweep", yaml: 'schedule: "0 5 * * 2"\nproject: forge\nprompt: lint-sweep.md\n', prompt: "Run the linter on every repo and report new warnings." }, "Lint warnings kept slipping into PRs this week.", failing, ago(15));
 
 const handle = adminHandler({ db, home, owners: [OWNER], sandboxes: 3 });
 const server = Bun.serve({

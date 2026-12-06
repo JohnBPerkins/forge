@@ -13,8 +13,10 @@ export interface CheckResult {
   detail?: string;
   /** How long it took. */
   ms?: number;
-  /** Paths on the manifest's always_needs_you list that the commits touch. */
+  /** Paths that make the PR wait for the owner: always_needs_you paths, or workflows a CI-approved ticket changed. */
   needsReview?: string[];
+  /** The repo's commits change CI, which the owner allowed: its push needs the CI credential (Phase 4 task 17). */
+  ci?: boolean;
 }
 
 /** One line per check, for the PR body, the audit log and the app: name, result, time. */

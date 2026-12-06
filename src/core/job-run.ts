@@ -30,7 +30,7 @@ export async function runJob(deps: FlowDeps, ticketId: number): Promise<FlowOutc
     return end(out.reason.startsWith("Forge error:") ? "failed" : "needs_you", out.reason);
   }
   const { summary, notes } = out.result;
-  const to = job?.output === "backlog" || job?.output === "problem" ? job.output : "history";
+  const to = job?.output === "backlog" || job?.output === "problem" || job?.output === "decision" ? job.output : "history";
   recordEvent(db, { kind: "job.output", ticketId, runId: out.runId, data: { job: t.job, to, summary, notes: notes ?? null } });
   if (to === "backlog") {
     const item = addToBacklog(db, t.project, `${t.job}: ${summary}${notes === undefined ? "" : `\n\n${notes}`}`, { why: `Found by the ${t.job} job` });
@@ -40,5 +40,7 @@ export async function runJob(deps: FlowDeps, ticketId: number): Promise<FlowOutc
     const p = reportProblem(db, { kind: "job", project: t.project, title: `${t.job}: ${summary.split("\n")[0]!.slice(0, 120)}`, key: `${t.job} ${summary}`, ticketId, runId: out.runId, detail: notes ?? "" });
     return end("done", `recorded as problem #${p.id}: ${summary}`);
   }
+  // One batch of findings for the owner to decide on, in the focus queue (Phase 4 task 8).
+  if (to === "decision") return end("needs_you", summary);
   return end("done", summary);
 }

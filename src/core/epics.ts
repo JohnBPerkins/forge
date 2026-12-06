@@ -19,7 +19,7 @@ import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { runStage, SHUTDOWN_REASON, type FlowDeps, type FlowOutcome } from "./flow";
 import { hostProblem, loadManifest, type Manifest } from "./manifest";
-import type { PlannedEpic, PlannedTicket } from "./result";
+import type { Brief, PlannedEpic, PlannedTicket } from "./result";
 import { renderPlan, renderSplit, returnOrWait } from "./reviews";
 import { requeueOrFail } from "./resume";
 import { getTicket, planOf, specOf, splitOf, transition, type Ticket } from "./tickets";
@@ -140,13 +140,13 @@ export function approveEpic(db: Db, home: string, epicId: number, by = "owner", 
     for (const [i, c] of dependencyOrder(plan).entries()) {
       const now = at.toISOString();
       const row = db
-        .query<Ticket, [string, string, string, string | null, number, string, string, string, string, string, string]>(
+        .query<Ticket, [string, string, string, string | null, number, string, string, string, string | null, string, string, string]>(
           // Approved by the owner just now: unblocked, so they go first.
-          `INSERT INTO tickets (type, project, title, body, accept, parent_id, depends_on, paths, hosts, depth, state, unblocked_at, created_at, updated_at)
-           VALUES ('ticket', ?, ?, ?, ?, ?, ?, ?, ?, 1, 'queued', ?, ?, ?) RETURNING *`,
+          `INSERT INTO tickets (type, project, title, body, accept, parent_id, depends_on, paths, hosts, ci, depth, state, unblocked_at, created_at, updated_at)
+           VALUES ('ticket', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'queued', ?, ?, ?) RETURNING *`,
         )
-        // Plans made before task 16 have no hosts.
-        .get(epic.project, c.title, c.body, c.accept, epicId, JSON.stringify(c.depends_on.map((k) => ids.get(k))), JSON.stringify(c.paths), JSON.stringify(c.hosts ?? []), now, now, now) as Ticket;
+        // Plans made before tasks 16 and 17 have no hosts or ci.
+        .get(epic.project, c.title, c.body, c.accept, epicId, JSON.stringify(c.depends_on.map((k) => ids.get(k))), JSON.stringify(c.paths), JSON.stringify(c.hosts ?? []), c.ci ?? null, now, now, now) as Ticket;
       ids.set(c.key, row.id);
       recordEvent(db, { kind: "ticket.added", ticketId: row.id, data: { project: epic.project, title: c.title, epic: epicId } }, at);
       children.push(i < limit ? row : transition(db, row.id, "needs_you", `over epic #${epicId}'s limit of ${limit} tickets; queue it if you want it`, at));
@@ -256,11 +256,20 @@ export async function openEpicPrIfDone(db: Db, github: GitHubClient, epicId: num
     }
   }
   const spec = specOf(epic);
+  // The epic's brief (Phase 4 task 5): its tickets' briefs, part by part.
+  const briefs = kids.flatMap((k) => {
+    const b = ticketEvents(db, k.id).filter((e) => e.kind === "brief").at(-1)?.data as Brief | undefined;
+    return b === undefined ? [] : [{ k, b }];
+  });
+  const part = (f: keyof Brief) => briefs.map(({ k, b }) => `#${k.id}: ${b[f]}`).join("\n");
+  const brief: Brief | null = briefs.length === 0 ? null : { changed: part("changed"), risks: part("risks"), check: part("check"), recommendation: part("recommendation") };
+  if (brief !== null) recordEvent(db, { kind: "brief", ticketId: epicId, runId, data: { ...brief, by: "epic" } });
   const body = [
     `## Epic #${epic.id}: ${epic.title}`,
     spec?.body.trim() ?? epic.body.trim(),
     "### Tickets",
     kids.map((k) => `- #${k.id} ${k.title}`).join("\n"),
+    ...(briefs.length === 0 ? [] : ["### Briefs", briefs.map(({ k, b }) => [`**#${k.id} ${k.title}**`, `- What changed: ${b.changed}`, `- What could break: ${b.risks}`, `- What to check: ${b.check}`, `- Recommendation: ${b.recommendation}`].join("\n")).join("\n\n")]),
     `Forge merged each ticket into \`${epicBranch(epicId)}\` after its checks passed.`,
   ].join("\n\n");
   const out: Published[] = [];

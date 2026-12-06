@@ -8,9 +8,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { checkLine, type CheckResult } from "../checks/types";
 import * as api from "./api";
 import { Usage } from "./usage";
-import type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
+import type { Board, Decision, DecisionKind, DiffLine, FocusQueue, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
 
-type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | "usage" | `p:${string}`;
+type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | "usage" | "schedules" | "settings" | `p:${string}`;
 /** A ticket id, or "rules" for a project's rules. */
 type Pick = number | "rules" | null;
 
@@ -21,6 +21,8 @@ const ICONS = {
   backlog: "M2 3.2h12v3H2zM3 6.2v6.6h10V6.2M6.4 8.8h3.2",
   problems: "M8 2.2l6.2 11H1.8zM8 6.4v3.4M8 11.6v.4",
   usage: "M2.5 13.5h11M4 11V8M7 11V4.5M10 11V6.5M13 11V3",
+  schedules: "M2.5 4h11v9.5h-11zM2.5 6.8h11M5.2 2.5V5M10.8 2.5V5M5 9.3h1.4M7.3 9.3h1.4M9.6 9.3h1.4M5 11.4h1.4M7.3 11.4h1.4",
+  settings: "M8 5.9a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 0 0 0-4.2zM8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2",
   folder: "M1.8 4.2c0-.6.4-1 1-1h3.3l1.4 1.5h5.7c.6 0 1 .4 1 1v6.6c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1z",
   plus: "M8 4v8M4 8h8",
   compose: "M9.5 2.5h-6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-6M12.2 1.8l2 2L8 10H6V8z",
@@ -99,6 +101,17 @@ function App() {
   const [tick, setTick] = useState(0);
   const [entry, setEntry] = useState(false);
   const [newProject, setNewProject] = useState(false);
+  // Focus mode is the default way through Needs you (Phase 4 task 4); the plain list is a click away.
+  const [focusMode, setFocusMode] = useState(true);
+  const [queue, setQueue] = useState<FocusQueue | null>(null);
+  // Asked when a change needs signing in again (Phase 4 task 1); the API retries once signed in.
+  const [asking, setAsking] = useState<{ why: string; done: (ok: boolean) => void } | null>(null);
+  useEffect(() => api.onSignInNeeded((why) => new Promise<boolean>((resolve) => setAsking({ why, done: (ok) => (setAsking(null), resolve(ok)) }))), []);
+  /** The decision on screen in focus mode, and since when: its review time once it's decided. */
+  const shown = useRef<{ id: number; kind: DecisionKind; at: number } | null>(null);
+  // The phone view (Phase 4 task 3): the same site in one column, a list or one item at a time.
+  const phone = useMedia(PHONE);
+  const [phoneOpen, setPhoneOpen] = useState(false);
 
   const load = useCallback(() => {
     api.board().then(
@@ -110,6 +123,7 @@ function App() {
         if (e instanceof api.ApiError && e.status === 403) setRefused(e.message);
       },
     );
+    api.focus().then(setQueue, () => {});
   }, []);
 
   useEffect(() => {
@@ -128,11 +142,32 @@ function App() {
     };
   }, [load]);
 
-  const list = useMemo(() => (b === null ? [] : listFor(b, view)), [b, view]);
+  const focusing = view === "needs_you" && focusMode && queue !== null;
+  const list = useMemo(() => {
+    if (b === null) return [];
+    if (!focusing) return listFor(b, view);
+    // The queue's order: its decisions, then what's deferred.
+    const byId = new Map(b.items.map((i) => [i.id, i]));
+    return [...queue!.decisions.map((d) => d.id), ...queue!.later.map((l) => l.id)].map((id) => byId.get(id)).filter((i): i is Item => i !== undefined);
+  }, [b, view, focusing, queue]);
   const isProject = view.startsWith("p:");
 
   // Keep a selection: the picked item if it's still in the list, else the first.
   const current: Pick = isProject && pick === "rules" ? "rules" : list.some((i) => i.id === pick) ? pick : isProject ? "rules" : (list[0]?.id ?? null);
+
+  // Review times: from when a decision is on screen in focus mode until it leaves the queue.
+  const decision = focusing && typeof current === "number" ? (queue!.decisions.find((d) => d.id === current) ?? null) : null;
+  useEffect(() => {
+    if (decision !== null && shown.current?.id !== decision.id) shown.current = { id: decision.id, kind: decision.kind, at: Date.now() };
+  }, [decision]);
+  useEffect(() => {
+    const s = shown.current;
+    if (s === null || queue === null) return;
+    if (!queue.decisions.some((d) => d.id === s.id) && !queue.later.some((l) => l.id === s.id)) {
+      void api.reviewed(s.id, s.kind, Date.now() - s.at).catch(() => {});
+      shown.current = null;
+    }
+  }, [queue]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -158,11 +193,18 @@ function App() {
     setView(v);
     setPick(v.startsWith("p:") ? "rules" : null);
     setNewProject(false);
+    setPhoneOpen(false);
   };
   const openTicket = (project: string, id: number) => {
     setView(`p:${project}`);
     setPick(id);
     setNewProject(false);
+    setPhoneOpen(true);
+  };
+  /** Pick an item: on a phone, that opens it in place of the list. */
+  const open = (p: Pick) => {
+    setPick(p);
+    setPhoneOpen(true);
   };
   const projectName = isProject ? view.slice(2) : null;
   const title = projectName ?? BOARD_VIEWS.find((v) => v.id === view)?.label ?? "";
@@ -172,7 +214,9 @@ function App() {
       ? "Loading…"
       : isProject
         ? `${n} open ${n === 1 ? "item" : "items"}`
-        : view === "needs_you"
+        : focusing
+          ? `${queue!.decisions.length} ${queue!.decisions.length === 1 ? "decision" : "decisions"}, about ${queue!.total_min} min in all`
+          : view === "needs_you"
           ? `${n} ${n === 1 ? "decision" : "decisions"}, oldest at the bottom`
           : view === "running"
             ? `${n} of ${b.machine.sandboxes} sandboxes busy`
@@ -181,24 +225,35 @@ function App() {
               : `${n} ${n === 1 ? "ticket" : "tickets"}, run in this order`;
   const selected = typeof current === "number" ? (list.find((i) => i.id === current) ?? null) : null;
 
+  // On a phone, the list or the open item fills the screen, never both.
+  const showDetail = phone && phoneOpen && (selected !== null || current === "rules");
   return (
-    <div class="window">
-      <Sidebar
-        board={b}
-        reload={load}
-        view={view}
-        choose={choose}
-        newProject={newProject}
-        setNewProject={setNewProject}
-        create={(name) => {
-          setView(`p:${name}`);
-          setPick("rules");
-          setNewProject(false);
-        }}
-      />
-      <div class="panes">
+    <div class={phone ? "window phone" : "window"}>
+      {asking !== null && <SignInAgain why={asking.why} done={asking.done} openSettings={() => (asking.done(false), choose("settings"))} />}
+      {phone ? (
+        <PhoneNav board={b} view={view} choose={choose} />
+      ) : (
+        <Sidebar
+          board={b}
+          reload={load}
+          view={view}
+          choose={choose}
+          newProject={newProject}
+          setNewProject={setNewProject}
+          create={(name) => {
+            setView(`p:${name}`);
+            setPick("rules");
+            setNewProject(false);
+          }}
+        />
+      )}
+      <div class={phone ? (showDetail ? "panes detail-open" : "panes list-open") : "panes"}>
         {view === "problems" ? (
           <Problems projects={b?.projects.map((p) => p.name) ?? []} reload={load} />
+        ) : view === "settings" ? (
+          <Settings reload={load} />
+        ) : view === "schedules" ? (
+          <Schedules projects={b?.projects.map((p) => p.name) ?? []} />
         ) : view === "usage" ? (
           <Usage
             projects={b?.projects.map((p) => p.name) ?? []}
@@ -213,6 +268,11 @@ function App() {
               <h1>{title}</h1>
               <span class="sub">{sub}</span>
             </div>
+            {view === "needs_you" && (
+              <button type="button" class="link-button" title={focusMode ? "Newest first, as a plain list" : "One decision at a time, in the order that unblocks most"} onClick={() => setFocusMode(!focusMode)}>
+                {focusMode ? "List" : "Focus"}
+              </button>
+            )}
             <button type="button" class="icon-button hov" aria-expanded={entry} aria-label="New ticket" title="New ticket (⌘N)" onClick={() => setEntry(!entry)}>
               <Icon d={ICONS.compose} size={17} />
             </button>
@@ -229,31 +289,71 @@ function App() {
               }}
             />
           )}
+          {view === "needs_you" && <SummaryCard tick={tick} />}
+          {(view === "queued" || view === "needs_you") && b?.machine.epics_held != null && <p class="held-note">{b.machine.epics_held}</p>}
           <div class="rows">
             {isProject && (
-              <Row on={current === "rules"} next={list[0]?.id === current} onClick={() => setPick("rules")} title="Rules and limits" time="" sub="Repos, limits, what agents can do" />
+              <Row on={current === "rules"} next={list[0]?.id === current} onClick={() => open("rules")} title="Rules and limits" time="" sub="Repos, limits, what agents can do" />
             )}
-            {list.map((i, k) => (
-              <Row
-                key={i.id}
-                on={i.id === current}
-                next={list[k + 1]?.id === current}
-                onClick={() => setPick(i.id)}
-                title={i.title}
-                time={timeOf(i)}
-                sub={subline(i)}
-                {...(i.kind === "needs_you" && i.reason !== null && { preview: i.reason })}
-                {...(i.kind === "running" && { running: true, pct: spendPct(i) })}
-              />
-            ))}
+            {focusing
+              ? list.map((i, k) => {
+                  const d = queue!.decisions.find((x) => x.id === i.id);
+                  const later = queue!.later.find((x) => x.id === i.id);
+                  const prev = list[k - 1];
+                  const head = d !== undefined ? (queue!.decisions.find((x) => x.id === prev?.id)?.group === d.group ? null : d.group) : prev === undefined || queue!.later.every((x) => x.id !== prev.id) ? "Later" : null;
+                  return (
+                    <>
+                      {head !== null && <div class="group-head">{head}</div>}
+                      <Row
+                        key={i.id}
+                        on={i.id === current}
+                        next={list[k + 1]?.id === current}
+                        onClick={() => open(i.id)}
+                        title={i.title}
+                        time={d !== undefined ? `${d.estimate_min} min` : (later?.until ?? "")}
+                        sub={d !== undefined ? d.why : `${later?.reason ?? ""}`}
+                      />
+                    </>
+                  );
+                })
+              : list.map((i, k) => (
+                  <Row
+                    key={i.id}
+                    on={i.id === current}
+                    next={list[k + 1]?.id === current}
+                    onClick={() => open(i.id)}
+                    title={i.title}
+                    time={timeOf(i)}
+                    sub={subline(i)}
+                    {...(i.kind === "needs_you" && i.reason !== null && { preview: i.reason })}
+                    {...(i.kind === "running" && { running: true, pct: spendPct(i) })}
+                  />
+                ))}
             {b !== null && n === 0 && !isProject && <p class="empty">{EMPTY[view]}</p>}
           </div>
         </section>
         <section class="detail" aria-label="Detail">
+          {phone && (
+            <button type="button" class="phone-back" onClick={() => setPhoneOpen(false)}>
+              ‹ {title}
+            </button>
+          )}
           {current === "rules" && projectName !== null ? (
             <Rules key={projectName} name={projectName} reload={load} control={b?.machine.control ?? "local"} />
           ) : selected !== null ? (
-            <Detail key={selected.id} item={selected} tick={tick} reload={load} />
+            <>
+              {decision !== null && (
+                <FocusBar
+                  d={decision}
+                  place={queue!.decisions.indexOf(decision) + 1}
+                  count={queue!.decisions.length}
+                  totalMin={queue!.total_min}
+                  next={() => setPick(queue!.decisions[(queue!.decisions.indexOf(decision) + 1) % queue!.decisions.length]!.id)}
+                  reload={load}
+                />
+              )}
+              <Detail key={selected.id} item={selected} tick={tick} reload={load} />
+            </>
           ) : (
             <div class="detail-empty">{b === null ? "" : "Nothing selected"}</div>
           )}
@@ -262,6 +362,468 @@ function App() {
         )}
       </div>
     </div>
+  );
+}
+
+/** Tomorrow, as YYYY-MM-DD in local time. */
+function tomorrow(): string {
+  const d = new Date(Date.now() + 24 * 3600_000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Above a decision in focus mode: its place and why, the time left, Next and Defer. */
+function FocusBar(p: { d: Decision; place: number; count: number; totalMin: number; next: () => void; reload: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [until, setUntil] = useState(tomorrow());
+  const [reason, setReason] = useState("");
+  const [error, busy, act] = useAction(() => {
+    setOpen(false);
+    setReason("");
+    p.reload();
+  });
+  const left = 2 - p.d.deferred;
+  return (
+    <div class="focus-bar">
+      <div class="focus-line">
+        <span>
+          <strong>
+            {p.place} of {p.count}
+          </strong>{" "}
+          <span class="dim">
+            · about {p.totalMin} min in all · {p.d.group}
+          </span>
+        </span>
+        <span class="focus-actions">
+          <button type="button" class="btn" disabled={busy || left <= 0} title={left <= 0 ? "Deferred twice already: decide it or drop it" : `Put it off to a later day (${left} left)`} onClick={() => setOpen(!open)}>
+            Defer
+          </button>
+          <button type="button" class="btn" disabled={p.count < 2} title="The next decision; this one stays where it is" onClick={p.next}>
+            Next
+          </button>
+        </span>
+      </div>
+      <p class="dim focus-why">Here because: {p.d.why}</p>
+      {open && (
+        <form
+          class="focus-defer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            act(() => api.defer(p.d.id, until, reason));
+          }}
+        >
+          <input type="date" aria-label="Until" value={until} min={tomorrow()} onInput={(e) => setUntil((e.target as HTMLInputElement).value)} />
+          <input aria-label="Why it can wait" placeholder="Why it can wait" value={reason} onInput={(e) => setReason((e.target as HTMLInputElement).value)} />
+          <button type="submit" class="btn primary" disabled={busy || reason.trim() === ""}>
+            Defer
+          </button>
+        </form>
+      )}
+      {error !== null && <p class="error">{error}</p>}
+    </div>
+  );
+}
+
+/** The passphrase prompt, for a change that raises a limit or loosens a permission. */
+function SignInAgain(p: { why: string; done: (ok: boolean) => void; openSettings: () => void }) {
+  const [pass, setPass] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const noPassphrase = error?.includes("set a passphrase first") === true;
+  return (
+    <div class="modal-back" role="presentation">
+      <form
+        class="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sign-in-title"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setBusy(true);
+          api.signIn(pass).then(
+            () => p.done(true),
+            (x: unknown) => {
+              setBusy(false);
+              setError((x as Error).message);
+            },
+          );
+        }}
+      >
+        <h2 id="sign-in-title">Sign in again</h2>
+        <p class="dim">{p.why.replace(/ needs you to sign in again$/, "")} needs your passphrase: Forge asks for it before raising a limit or loosening a permission. Signing in lasts five minutes.</p>
+        <input type="password" autocomplete="current-password" aria-label="Passphrase" placeholder="Passphrase" value={pass} autoFocus onInput={(e) => setPass((e.target as HTMLInputElement).value)} />
+        {error !== null && <p class="error">{error}</p>}
+        <div class="modal-foot">
+          {noPassphrase && (
+            <button type="button" class="link-button" onClick={p.openSettings}>
+              Set one in Settings → Access
+            </button>
+          )}
+          <button type="button" class="btn" onClick={() => p.done(false)}>
+            Cancel
+          </button>
+          <button type="submit" class="btn primary" disabled={busy || pass === ""}>
+            Sign in
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/** Schedules (Phase 4 task 8): the owner's jobs, Forge's own, starters to add, and jobs agents suggested. */
+function Schedules({ projects }: { projects: string[] }) {
+  const [s, setS] = useState<api.SchedulesView | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [project, setProject] = useState(projects.find((p) => p !== "example") ?? projects[0] ?? "");
+  const load = () => {
+    api.schedules().then(setS, () => {});
+  };
+  useEffect(load, []);
+  const [error, busy, act] = useAction(load);
+  if (s === null) return <section class="settings" aria-label="Schedules" />;
+  const local = s.control === "local";
+  const have = new Set(s.jobs.map((j) => j.name));
+  return (
+    <section class="settings" aria-label="Schedules">
+      <header class="settings-head">
+        <h1>Schedules</h1>
+      </header>
+      <div class="settings-body">
+        {error !== null && <p class="error">{error}</p>}
+        {s.suggestions.length > 0 && (
+          <div class="group">
+            <h3>Suggested by agents, waiting for you</h3>
+            <div class="group-box">
+              {s.suggestions.map((g) => (
+                <div class="job-row">
+                  <div class="job-line">
+                    <span class="job-text">
+                      <strong>{g.name}</strong>
+                      <span class="dim">{g.why}</span>
+                    </span>
+                    <button type="button" class="btn" onClick={() => setOpen(open === `s${g.id}` ? null : `s${g.id}`)}>
+                      Show
+                    </button>
+                    <button type="button" class="btn primary" disabled={busy || !local} title={local ? "Add it to the control repo; it runs from then on" : `Commit it to ${s.control} instead`} onClick={() => act(() => api.decideSuggestion(g.id, true))}>
+                      Approve
+                    </button>
+                    <button type="button" class="btn" disabled={busy} onClick={() => act(() => api.decideSuggestion(g.id, false))}>
+                      Reject
+                    </button>
+                  </div>
+                  {open === `s${g.id}` && (
+                    <pre class="log">
+                      {g.yaml}
+                      {"\n"}
+                      {g.prompt}
+                    </pre>
+                  )}
+                </div>
+              ))}
+            </div>
+            <span class="group-foot">A suggested job never runs until you approve it.{suggestedFoot(s.suggestions)}</span>
+          </div>
+        )}
+        <div class="group">
+          <h3>Jobs</h3>
+          <div class="group-box">
+            {s.jobs.length === 0 && (
+              <div class="group-row">
+                <span class="dim">No jobs yet. Add a starter job below, or write jobs/&lt;name&gt;.yaml in the control repo.</span>
+              </div>
+            )}
+            {s.jobs.map((j) => {
+              const last = j.history[0];
+              return (
+                <div class="job-row">
+                  <div class="job-line">
+                    <span class="job-text">
+                      <strong>{j.name}</strong>
+                      <span class="dim">
+                        {j.project} · {j.when}
+                        {j.paused ? " · paused" : j.next_run !== null ? ` · next ${dayAndTime(j.next_run)}` : ""}
+                      </span>
+                      <span class="dim">
+                        {last === undefined ? "Hasn't run yet" : `Last: #${last.ticket} ${last.state}${last.reason !== null ? `, ${last.reason}` : ""}`} · ${j.month_usd.toFixed(2)} of ${j.budget_month_usd ?? 0} this month
+                      </span>
+                    </span>
+                    <button type="button" class="btn" disabled={busy} onClick={() => act(() => api.jobAction(j.name, j.paused ? "resume" : "pause"))}>
+                      {j.paused ? "Resume" : "Pause"}
+                    </button>
+                    <button type="button" class="btn" disabled={busy} title="Queue a run now" onClick={() => act(() => api.jobAction(j.name, "run"))}>
+                      Run now
+                    </button>
+                    {j.history.length > 0 && (
+                      <button type="button" class="btn" aria-expanded={open === j.name} onClick={() => setOpen(open === j.name ? null : j.name)}>
+                        History
+                      </button>
+                    )}
+                  </div>
+                  {open === j.name && (
+                    <ul class="job-history">
+                      {j.history.map((h) => (
+                        <li>
+                          #{h.ticket} <span class="dim">{ago(h.at)}</span> {h.state}
+                          {h.reason !== null ? `: ${h.reason}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {s.problems.length > 0 && <pre class="log">{s.problems.join("\n")}</pre>}
+        </div>
+        <div class="group">
+          <h3>Starter jobs</h3>
+          <div class="group-box">
+            {s.starters.map((st) => (
+              <div class="job-row">
+                <div class="job-line">
+                  <span class="job-text">
+                    <strong>{st.title}</strong>
+                    <span class="dim">{st.about}</span>
+                  </span>
+                  <button type="button" class="btn" disabled={busy || have.has(st.name) || !local || project === ""} title={!local ? `Commit it to ${s.control} instead` : have.has(st.name) ? "Already added" : `Add it for ${project}`} onClick={() => act(() => api.addStarter(st.name, project))}>
+                    {have.has(st.name) ? "Added" : "Add"}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <span class="group-foot">
+            Added for{" "}
+            <select aria-label="Project for starter jobs" value={project} onChange={(e) => setProject((e.target as HTMLSelectElement).value)}>
+              {projects.map((p) => (
+                <option value={p}>{p}</option>
+              ))}
+            </select>
+            . Each is a job file and a prompt in the control repo; edit them there afterwards.
+          </span>
+        </div>
+        <Group name="Forge's own" rows={s.builtIn.map((b) => [b.name, `${b.about} (${b.when})`] as [string, string])} />
+      </div>
+    </section>
+  );
+}
+
+const suggestedFoot = (list: api.Suggestion[]) => (list.some((g) => /^access:\s*read-write\b/m.test(g.yaml)) ? " Approving one that changes code asks you to sign in again." : "");
+
+/** A coming time as "Mon 14 Dec, 06:00". */
+const dayAndTime = (iso: string) => new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+
+type SettingsTab = "general" | "keys" | "access";
+
+/** Settings (Phase 4 task 1): General, Keys and Access, built to docs/design/settings.dc.html. */
+function Settings({ reload }: { reload: () => void }) {
+  const [tab, setTab] = useState<SettingsTab>("general");
+  const [s, setS] = useState<api.SettingsView | null>(null);
+  const load = () => {
+    api.settings().then(setS, () => {});
+  };
+  useEffect(load, []);
+  const tabs: [SettingsTab, string][] = [
+    ["general", "General"],
+    ["keys", "Keys"],
+    ["access", "Access"],
+  ];
+  return (
+    <section class="settings" aria-label="Settings">
+      <header class="settings-head">
+        <h1>Settings</h1>
+        <div role="tablist" aria-label="Settings" class="settings-tabs">
+          {tabs.map(([id, label]) => (
+            <button type="button" role="tab" aria-selected={tab === id} class={tab === id ? "on" : ""} onClick={() => setTab(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </header>
+      <div class="settings-body">
+        {s === null ? null : tab === "general" ? <General s={s} reload={() => (load(), reload())} /> : tab === "keys" ? <Keys s={s} reload={load} /> : <Access s={s} reload={load} />}
+      </div>
+    </section>
+  );
+}
+
+function General({ s, reload }: { s: api.SettingsView; reload: () => void }) {
+  const [error, busy, act] = useAction(reload);
+  const n = s.machine.sandboxes;
+  return (
+    <>
+      <div class="group">
+        <h3>This machine</h3>
+        <div class="group-box">
+          <div class="group-row">
+            <span>Name</span>
+            <span class="dim">{s.machine.name}</span>
+          </div>
+          <div class="group-row">
+            <span>Sandboxes at once</span>
+            <span class="stepper">
+              <button type="button" aria-label="Fewer sandboxes" disabled={busy || n <= 1} onClick={() => act(() => api.setSandboxes(n - 1))}>
+                −
+              </button>
+              <span>{n}</span>
+              <button type="button" aria-label="More sandboxes" title="Raising it asks you to sign in again" disabled={busy || n >= s.machine.max_sandboxes} onClick={() => act(() => api.setSandboxes(n + 1))}>
+                +
+              </button>
+            </span>
+          </div>
+          <div class="group-row">
+            <span>Sandbox</span>
+            <span class="dim">Docker Sandboxes, one microVM per run</span>
+          </div>
+        </div>
+        <span class="group-foot">Replaces config.yaml's sandboxes. Raising it asks you to sign in again.</span>
+      </div>
+      <ReviewBudget s={s} reload={reload} />
+      <div class="group-box settings-stop">
+        <div>
+          <strong>Stop all agents</strong>
+          <p class="dim">Ends every sandbox and starts nothing new until you resume. The queue is kept.</p>
+        </div>
+        <button type="button" class="btn stop" disabled={busy} onClick={() => act(() => api.stopAll())}>
+          Stop all
+        </button>
+      </div>
+      {error !== null && <p class="error">{error}</p>}
+    </>
+  );
+}
+
+/** The daily review budget (Phase 4 task 5): past this many days of it waiting, new epics wait. */
+function ReviewBudget({ s, reload }: { s: api.SettingsView; reload: () => void }) {
+  const [minutes, setMinutes] = useState(s.review.minutes === null ? "" : String(s.review.minutes));
+  const [days, setDays] = useState(String(s.review.days));
+  const [error, busy, act] = useAction(reload);
+  const save = () => act(() => api.setReviewBudget(minutes.trim() === "" ? null : Number(minutes), Number(days)));
+  return (
+    <div class="group">
+      <h3>Your review time</h3>
+      <form
+        class="group-box"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <div class="group-row">
+          <span>Minutes a day for decisions</span>
+          <input class="small-input" inputMode="numeric" aria-label="Minutes a day for decisions" placeholder="Off" value={minutes} onInput={(e) => setMinutes((e.target as HTMLInputElement).value)} />
+        </div>
+        <div class="group-row">
+          <span>Days of waiting work before new epics wait</span>
+          <input class="small-input" inputMode="numeric" aria-label="Days of waiting work allowed" value={days} onInput={(e) => setDays((e.target as HTMLInputElement).value)} />
+        </div>
+        <div class="group-row">
+          <span />
+          <button type="submit" class="btn" disabled={busy}>
+            Save
+          </button>
+        </div>
+      </form>
+      {error !== null && <p class="error">{error}</p>}
+      <span class="group-foot">When decisions waiting for you would take longer than this, Forge stops starting new epics and says why; running work carries on. Leave the minutes empty to turn it off.</span>
+    </div>
+  );
+}
+
+function Keys({ s, reload }: { s: api.SettingsView; reload: () => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [value, setValue] = useState("");
+  const [error, busy, act] = useAction(() => {
+    setOpen(null);
+    setValue("");
+    reload();
+  });
+  return (
+    <div class="group">
+      <div class="group-box">
+        {s.keys.map((k) => (
+          <div class="key-row">
+            <div class="key-line">
+              <span class="key-badge" aria-hidden="true">
+                {k.label.slice(0, 1)}
+              </span>
+              <span class="key-text">
+                <strong>{k.label}</strong>
+                <span class="dim">{k.use}</span>
+              </span>
+              <span class="dim key-tail">{k.set ? `•••• ${k.tail}` : "Not set"}</span>
+              <button type="button" class="btn" aria-expanded={open === k.name} onClick={() => (setOpen(open === k.name ? null : k.name), setValue(""))}>
+                {k.set ? "Replace" : "Add"}
+              </button>
+            </div>
+            {open === k.name && (
+              <form
+                class="key-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  act(() => api.replaceKey(k.name, value));
+                }}
+              >
+                {k.name.endsWith(".pem") ? (
+                  <textarea aria-label={`New ${k.label} key`} rows={4} class="mono-input" placeholder="Paste the whole .pem file" value={value} onInput={(e) => setValue((e.target as HTMLTextAreaElement).value)} />
+                ) : (
+                  <input type="password" autocomplete="off" aria-label={`New ${k.label} key`} placeholder="Paste the new key" value={value} onInput={(e) => setValue((e.target as HTMLInputElement).value)} />
+                )}
+                <button type="submit" class="btn primary" disabled={busy || value.trim() === ""}>
+                  Save
+                </button>
+              </form>
+            )}
+          </div>
+        ))}
+      </div>
+      {error !== null && <p class="error">{error}</p>}
+      <span class="group-foot">Saved keys are never shown again: Forge only says whether one is set and its last four characters. They stay in secrets/, readable only by Forge's user, and never reach a sandbox. Replacing one asks you to sign in again.</span>
+    </div>
+  );
+}
+
+function Access({ s, reload }: { s: api.SettingsView; reload: () => void }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [error, busy, act] = useAction(() => {
+    setCurrent("");
+    setNext("");
+    reload();
+  });
+  const until = s.access.signed_in_until;
+  return (
+    <>
+      <Group
+        name="Who can use Forge"
+        rows={[
+          ["Reachable from", "Your tailnet only"],
+          ["Sign in with", "Tailscale"],
+          ["Ask to sign in again before", "Raising limits or loosening permissions"],
+          ["Agents", "Can't open this app or change settings"],
+        ]}
+      />
+      <div class="group">
+        <h3>Passphrase</h3>
+        <form
+          class="group-box passphrase"
+          onSubmit={(e) => {
+            e.preventDefault();
+            act(() => api.setPassphrase(next, s.access.passphrase_set ? current : undefined));
+          }}
+        >
+          {s.access.passphrase_set && <input type="password" autocomplete="current-password" aria-label="Current passphrase" placeholder="Current passphrase" value={current} onInput={(e) => setCurrent((e.target as HTMLInputElement).value)} />}
+          <input type="password" autocomplete="new-password" aria-label="New passphrase" placeholder="New passphrase, 10 characters or more" value={next} onInput={(e) => setNext((e.target as HTMLInputElement).value)} />
+          <button type="submit" class="btn primary" disabled={busy || next.length < 10}>
+            {s.access.passphrase_set ? "Change" : "Set"}
+          </button>
+        </form>
+        <span class="group-foot">
+          {s.access.passphrase_set ? (until !== null ? `You're signed in again until ${clock(until)}.` : "Asked for before raising a limit or loosening a permission.") : "Set one before raising a limit or loosening a permission: those ask for it. Forge keeps only a hash of it."}
+        </span>
+      </div>
+      {error !== null && <p class="error">{error}</p>}
+    </>
   );
 }
 
@@ -428,6 +990,68 @@ function NoteProblem(p: { projects: string[]; close: () => void; added: (id: num
   );
 }
 
+/** Where the phone view takes over: one column, no sidebar. */
+const PHONE = "(max-width: 700px)";
+
+function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const change = () => setOn(mq.matches);
+    mq.addEventListener("change", change);
+    return () => mq.removeEventListener("change", change);
+  }, [query]);
+  return on;
+}
+
+/**
+ * The phone view's way around (Phase 4 task 3, docs/design/phone.dc.html):
+ * Needs you and Running as a switch, everything else in a menu, and the
+ * machine's line at the bottom. The same site, not an app to install.
+ */
+function PhoneNav(p: { board: Board | null; view: View; choose: (v: View) => void }) {
+  const b = p.board;
+  const needs = b?.items.filter((i) => i.kind === "needs_you" || i.kind === "pr").length ?? 0;
+  const running = b?.machine.running ?? 0;
+  const others: [View, string][] = [
+    ["queued", "Queued"],
+    ["backlog", "Backlog"],
+    ["problems", "Problems"],
+    ["usage", "Usage"],
+    ["schedules", "Schedules"],
+    ["settings", "Settings"],
+    ...(b?.projects ?? []).map((x): [View, string] => [`p:${x.name}`, `Project: ${x.name}`]),
+  ];
+  const seg = (v: View, label: string) => (
+    <button type="button" role="tab" aria-selected={p.view === v} class={p.view === v ? "on" : ""} onClick={() => p.choose(v)}>
+      {label}
+    </button>
+  );
+  return (
+    <>
+      <nav class="phone-nav" aria-label="Forge">
+        <div role="tablist" class="phone-segs">
+          {seg("needs_you", `Needs you ${needs}`)}
+          {seg("running", `Running ${running}`)}
+        </div>
+        <select aria-label="More" value={others.some(([v]) => v === p.view) ? p.view : ""} onChange={(e) => p.choose((e.target as HTMLSelectElement).value as View)}>
+          <option value="" disabled>
+            More…
+          </option>
+          {others.map(([v, label]) => (
+            <option value={v}>{label}</option>
+          ))}
+        </select>
+      </nav>
+      {b !== null && (
+        <footer class="phone-foot">
+          {b.machine.name}, {b.machine.running} of {b.machine.sandboxes} busy{b.machine.paused !== null ? " · stopped" : ""}
+        </footer>
+      )}
+    </>
+  );
+}
+
 function Sidebar(p: {
   board: Board | null;
   reload: () => void;
@@ -463,6 +1087,16 @@ function Sidebar(p: {
         <button type="button" class="nav" aria-current={p.view === "usage" ? "page" : undefined} onClick={() => p.choose("usage")}>
           <Icon d={ICONS.usage} color="#B0B0B0" />
           <span class="label">Usage</span>
+          <span class="count" />
+        </button>
+        <button type="button" class="nav" aria-current={p.view === "schedules" ? "page" : undefined} onClick={() => p.choose("schedules")}>
+          <Icon d={ICONS.schedules} color="#B0B0B0" />
+          <span class="label">Schedules</span>
+          <span class="count" />
+        </button>
+        <button type="button" class="nav" aria-current={p.view === "settings" ? "page" : undefined} onClick={() => p.choose("settings")}>
+          <Icon d={ICONS.settings} color="#B0B0B0" />
+          <span class="label">Settings</span>
           <span class="count" />
         </button>
       </div>
@@ -580,6 +1214,8 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
   const [project, setProject] = useState(p.initial !== null && p.projects.includes(p.initial) ? p.initial : (p.projects.find((x) => x !== "example") ?? p.projects[0] ?? ""));
   const [text, setText] = useState("");
   const [accept, setAccept] = useState("");
+  // Empty: the ticket may not change CI. Text: it may, and this is why (Phase 4 task 17).
+  const [ci, setCi] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const box = useFocus<HTMLTextAreaElement>();
@@ -590,12 +1226,13 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
   const [later, setLater] = useState(false);
   const submit = () => {
     if (title.trim() === "" || busy) return;
+    if (ci !== null && ci.trim() === "") return setError("Say why it may change CI, or untick it.");
     setBusy(true);
     (later
       ? api.addToBacklog(project, text)
       : idea
         ? api.addIdea(text)
-        : api.addTicket({ project, title: title.trim(), body: rest.join("\n").trim(), accept: accept.trim() })
+        : api.addTicket({ project, title: title.trim(), body: rest.join("\n").trim(), accept: accept.trim(), ...(ci !== null && { ci: ci.trim() }) })
     ).then(
       (r) => p.added(r.ticket.id, project),
       (e: unknown) => {
@@ -645,6 +1282,15 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
           onKeyDown={keys}
         />
       )}
+      {!idea && !later && ci !== null && (
+        <input
+          aria-label="Why it may change CI"
+          placeholder="Why it may change .github/workflows/ (its PR always waits for you)"
+          value={ci}
+          onInput={(e) => setCi((e.target as HTMLInputElement).value)}
+          onKeyDown={keys}
+        />
+      )}
       {error !== null && <span class="field-problem">{error}</span>}
       <div class="entry-foot">
         <select aria-label="Project" value={project} onChange={(e) => setProject((e.target as HTMLSelectElement).value)}>
@@ -656,6 +1302,11 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
         <label class="hint">
           <input type="checkbox" checked={later} onChange={(e) => setLater((e.target as HTMLInputElement).checked)} /> Park in the backlog
         </label>
+        {!idea && !later && (
+          <label class="hint" title="Let this ticket change .github/workflows/; its PR always waits for you">
+            <input type="checkbox" checked={ci !== null} onChange={(e) => setCi((e.target as HTMLInputElement).checked ? "" : null)} /> May change CI
+          </label>
+        )}
         <span class="hint">⌘↩ to add, Esc to cancel</span>
         <button type="submit" class="btn primary" disabled={title.trim() === "" || busy}>
           {later ? "Add to backlog" : idea ? "Add idea" : "Add ticket"}
@@ -820,14 +1471,242 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         <Meta rows={meta} />
         {error !== null && <p class="error">{error}</p>}
         <div class="rule" />
+        {d?.brief != null && (item.kind === "needs_you" || item.kind === "pr") && <BriefBlock b={d.brief} />}
         {item.kind === "needs_you" && <NeedsYou item={item} d={d} note={note} setNote={setNote} />}
         {item.kind === "pr" && <PullRequest item={item} d={d} />}
         {item.kind === "running" && <Running item={item} />}
         {item.kind === "queued" && <Queued item={item} />}
         {item.kind === "backlog" && <BacklogItem item={item} reload={reload} />}
+        {d !== null && d.artifacts.length > 0 && <Artifacts list={d.artifacts} />}
         {d !== null && <History d={d} />}
       </div>
     </>
+  );
+}
+
+/** The owner's brief on a change (Phase 4 task 5), read before the diff, never instead of it. */
+function BriefBlock({ b }: { b: NonNullable<TicketDetail["brief"]> }) {
+  const parts: [string, string][] = [
+    ["What changed", b.changed],
+    ["What could break", b.risks],
+    ["What to check", b.check],
+    ["Recommendation", b.recommendation],
+  ];
+  return (
+    <section class="block brief">
+      <h3>Brief{b.by === "code_review" ? ", from the code review" : b.by === "epic" ? ", from its tickets" : ""}</h3>
+      {parts.map(([k, v]) => (
+        <p class="pre">
+          <strong>{k}.</strong> {v}
+        </p>
+      ))}
+    </section>
+  );
+}
+
+/** The morning brief or evening summary you haven't read yet, at the top of Needs you. */
+function SummaryCard({ tick }: { tick: number }) {
+  const [s, setS] = useState<api.Summary | null>(null);
+  useEffect(() => {
+    api.summary().then((r) => setS(r.summary), () => {});
+  }, [tick]);
+  if (s === null) return null;
+  return (
+    <section class="summary-card" aria-label={s.kind === "morning" ? "Morning brief" : "Evening summary"}>
+      <div class="summary-head">
+        <strong>{s.kind === "morning" ? "Morning brief" : "Evening summary"}</strong>
+        <span class="dim">{clock(s.at).slice(0, 5)}</span>
+        <button type="button" class="link-button" onClick={() => void api.summarySeen(s.id).then(() => setS(null))}>
+          Done
+        </button>
+      </div>
+      {s.sections.map((sec) => (
+        <div class="summary-section">
+          <span class="dim">{sec.heading}</span>
+          <ul>
+            {sec.lines.map((l) => (
+              <li>{l}</li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** What a ticket's agents published (Phase 4 task 7), each opened in Forge's own viewer. */
+function Artifacts({ list }: { list: TicketDetail["artifacts"] }) {
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <section class="block artifacts">
+      <h3>Published by its agents</h3>
+      <ul class="links">
+        {list.map((a) => (
+          <li>
+            <button type="button" class="link-button" onClick={() => setOpen(a.id)}>
+              {a.title}
+            </button>{" "}
+            <span class="dim">
+              {a.type}
+              {a.version > 1 ? `, version ${a.version}` : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {open !== null && <ArtifactViewer id={open} close={() => setOpen(null)} />}
+    </section>
+  );
+}
+
+function ArtifactViewer({ id, close }: { id: number; close: () => void }) {
+  const [shown, setShown] = useState(id);
+  const [a, setA] = useState<api.ArtifactView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setA(null);
+    api.artifact(shown).then(setA, (e: unknown) => setError((e as Error).message));
+  }, [shown]);
+  return (
+    <div class="modal-back" role="presentation" onClick={(e) => e.target === e.currentTarget && close()}>
+      <div class="modal artifact" role="dialog" aria-modal="true" aria-label={a?.artifact.title ?? "Artifact"}>
+        <div class="artifact-head">
+          <h2>{a?.artifact.title ?? "Loading…"}</h2>
+          {a !== null && a.versions.length > 1 && (
+            <select aria-label="Version" value={shown} onChange={(e) => setShown(Number((e.target as HTMLSelectElement).value))}>
+              {a.versions.map((v) => (
+                <option value={v.id}>
+                  Version {v.version} · {ago(v.created_at)}
+                </option>
+              ))}
+            </select>
+          )}
+          <button type="button" class="btn" onClick={close}>
+            Close
+          </button>
+        </div>
+        {error !== null && <p class="error">{error}</p>}
+        {a !== null && (a.artifact.type === "quiz" ? <QuizForm id={a.artifact.id} quiz={a.view as api.QuizView} results={a.results} /> : <ReportView report={a.view as api.Report} />)}
+      </div>
+    </div>
+  );
+}
+
+function QuizForm({ id, quiz, results }: { id: number; quiz: api.QuizView; results: api.ArtifactView["results"] }) {
+  const [answers, setAnswers] = useState<Record<number, number>>({});
+  const [graded, setGraded] = useState<api.QuizResult | null>(null);
+  const [error, busy, act] = useAction();
+  const byId = graded === null ? null : new Map(graded.questions.map((q) => [q.id, q]));
+  return (
+    <form
+      class="quiz"
+      onSubmit={(e) => {
+        e.preventDefault();
+        act(() => api.answerQuiz(id, answers).then(setGraded));
+      }}
+    >
+      {quiz.questions.map((q, n) => {
+        const r = byId?.get(q.id);
+        return (
+          <fieldset>
+            <legend>
+              {n + 1}. {q.prompt}
+            </legend>
+            {q.options.map((o) => (
+              <label class={r === undefined ? "" : o.id === r.answer ? "right" : o.id === r.chosen ? "wrong" : ""}>
+                <input type="radio" name={`q${q.id}`} disabled={graded !== null} checked={answers[q.id] === o.id} onChange={() => setAnswers({ ...answers, [q.id]: o.id })} /> {o.text}
+              </label>
+            ))}
+            {r !== undefined && <p class="dim">{r.explanation}</p>}
+          </fieldset>
+        );
+      })}
+      {graded === null ? (
+        <button type="submit" class="btn primary" disabled={busy || Object.keys(answers).length === 0}>
+          Check answers
+        </button>
+      ) : (
+        <p>
+          <strong>
+            {graded.score} of {graded.total} right.
+          </strong>
+        </p>
+      )}
+      {error !== null && <p class="error">{error}</p>}
+      {results.length > 0 && graded === null && <p class="dim">Answered before: {results.map((r) => `${r.score}/${r.total} ${ago(r.created_at)}`).join(", ")}</p>}
+    </form>
+  );
+}
+
+function ReportView({ report }: { report: api.Report }) {
+  return (
+    <div class="report">
+      {report.sections.map((s) => (
+        <section>
+          <h3>{s.heading}</h3>
+          {s.text !== undefined && <p class="pre">{s.text}</p>}
+          {s.table !== undefined && (
+            <table>
+              <thead>
+                <tr>
+                  {s.table.columns.map((c) => (
+                    <th>{c}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {s.table.rows.map((r) => (
+                  <tr>
+                    {r.map((c) => (
+                      <td class={typeof c === "number" ? "num" : ""}>{c}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {s.chart !== undefined && <Chart chart={s.chart} />}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+const SERIES = ["#4C9AFF", "#5FC27E", "#E6B450", "#C792EA", "#FF8E84", "#9A9A9A"];
+
+/** A bar or line chart drawn by Forge, from the report's data alone. */
+function Chart({ chart }: { chart: NonNullable<api.Report["sections"][number]["chart"]> }) {
+  const w = 560;
+  const h = 180;
+  const pad = 24;
+  const max = Math.max(1, ...chart.series.flatMap((s) => s.values));
+  const step = (w - pad * 2) / chart.labels.length;
+  const y = (v: number) => h - pad - (Math.max(0, v) / max) * (h - pad * 2);
+  return (
+    <figure class="chart">
+      <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label={chart.series.map((s) => s.name).join(", ")}>
+        <line x1={pad} y1={h - pad} x2={w - pad} y2={h - pad} stroke="#444" />
+        {chart.kind === "bar"
+          ? chart.series.flatMap((s, si) =>
+              s.values.map((v, i) => {
+                const bw = (step * 0.8) / chart.series.length;
+                return <rect x={pad + i * step + step * 0.1 + si * bw} y={y(v)} width={bw} height={h - pad - y(v)} fill={SERIES[si % SERIES.length]}><title>{`${chart.labels[i]}: ${v}`}</title></rect>;
+              }),
+            )
+          : chart.series.map((s, si) => <polyline fill="none" stroke={SERIES[si % SERIES.length]} stroke-width="2" points={s.values.map((v, i) => `${pad + i * step + step / 2},${y(v)}`).join(" ")} />)}
+        {chart.labels.map((l, i) => (
+          <text x={pad + i * step + step / 2} y={h - 6} text-anchor="middle" font-size="10" fill="#9a9a9a">
+            {l}
+          </text>
+        ))}
+      </svg>
+      {chart.series.length > 1 && (
+        <figcaption class="dim">
+          {chart.series.map((s, si) => (
+            <span style={{ color: SERIES[si % SERIES.length] }}>{s.name} </span>
+          ))}
+        </figcaption>
+      )}
+    </figure>
   );
 }
 
@@ -869,6 +1748,7 @@ function Plan({ item }: { item: Item }) {
             <p class="sub">{c.accept === null ? "No acceptance command" : <>Done when <code>{c.accept}</code> passes</>}</p>
             {c.depends_on.length > 0 && <p class="sub">After {c.depends_on.map((k) => plan.find((x) => x.key === k)?.title ?? k).join(", ")}</p>}
             {(c.owner_step ?? null) !== null && <p class="sub">Needs you partway: {c.owner_step}</p>}
+            {(c.ci ?? null) !== null && <p class="sub">May change CI: {c.ci}</p>}
             {(c.hosts ?? []).length > 0 && (
               <p class="sub">
                 Also reaches {(c.hosts ?? []).map((h) => <><code>{h.host}</code> ({h.why})</>).reduce<ComponentChildren[]>((a, x, i) => (i === 0 ? [x] : [...a, ", ", x]), [])}

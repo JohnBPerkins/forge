@@ -5,13 +5,15 @@ const GUARD = join(import.meta.dir, "../../templates/guard.sh");
 const hasJq = Bun.which("jq") !== null;
 
 /** Runs the hook as Claude Code would: the tool call as JSON on stdin. Exit 2 blocks. */
-function guard(tool: string, input: Record<string, string>, at: { cwd?: string; runDir?: string } = {}): { code: number; said: string } {
+function guard(tool: string, input: Record<string, string>, at: { cwd?: string; runDir?: string; allowCi?: boolean } = {}): { code: number; said: string } {
   const env: Record<string, string | undefined> = { ...process.env, FORGE_RUN_DIR: at.runDir };
   if (at.runDir === undefined) delete env.FORGE_RUN_DIR;
+  delete env.FORGE_ALLOW_CI;
+  if (at.allowCi === true) env.FORGE_ALLOW_CI = "1";
   const p = Bun.spawnSync(["bash", GUARD], { stdin: Buffer.from(JSON.stringify({ tool_name: tool, cwd: at.cwd ?? "/runs/7", tool_input: input })), stderr: "pipe", env });
   return { code: p.exitCode ?? -1, said: p.stderr.toString() };
 }
-const blocked = (tool: string, input: Record<string, string>, at?: { cwd?: string; runDir?: string }) => guard(tool, input, at).code === 2;
+const blocked = (tool: string, input: Record<string, string>, at?: { cwd?: string; runDir?: string; allowCi?: boolean }) => guard(tool, input, at).code === 2;
 
 describe.skipIf(!hasJq)("the agent template's guard hook", () => {
   test("blocks git push, in any form, but not other git commands", () => {
@@ -28,6 +30,14 @@ describe.skipIf(!hasJq)("the agent template's guard hook", () => {
     expect(blocked("Bash", { command: "echo x >> forge/.github/workflows/ci.yml" })).toBe(true);
     expect(blocked("Bash", { command: "sed -i s/a/b/ .github/workflows/ci.yml" })).toBe(true);
     expect(blocked("Bash", { command: "cat .github/workflows/ci.yml" })).toBe(false);
+  });
+
+  test("lets a ticket the owner approved to change CI edit workflows, still only inside the run folder", () => {
+    const ok = { runDir: "/runs/7", allowCi: true };
+    expect(blocked("Edit", { file_path: "/runs/7/forge/.github/workflows/ci.yml" }, ok)).toBe(false);
+    expect(blocked("Bash", { command: "echo x >> forge/.github/workflows/ci.yml" }, ok)).toBe(false);
+    expect(blocked("Write", { file_path: "/elsewhere/.github/workflows/ci.yml" }, ok)).toBe(true);
+    expect(blocked("Bash", { command: "git push" }, ok)).toBe(true);
   });
 
   test("blocks reading credential files", () => {

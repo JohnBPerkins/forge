@@ -165,7 +165,7 @@ These hold in every phase. `AGENTS.md` lists the ones Phase 1 enforces.
 - **No host Docker socket** anywhere; sandboxes are managed through the `sbx` CLI, on a machine whose default network policy is deny-all.
 - **Claude Code locked down inside:** Forge's agent template pins Claude Code, removes sudo, and bakes in a root-owned managed settings file (writes stay in the workspace, auto-update off) and a guard hook that blocks risky commands. The guard matches text, so it's a second line of defence behind the checks outside the sandbox.
 - **Untrusted input** (web pages, issue text, MCP results) only reaches read-only stages; implementers work from the approved spec.
-- **No stage** can merge, change `.github/workflows`, or write to the control repo. The one exception is a ticket the owner approved to change CI; its PR always waits for the owner (Phase 4 task 17).
+- **No stage** can merge, change `.github/workflows`, or write to the control repo. The one exception is a ticket the owner approved to change CI. Its PR always waits for the owner, and its push uses a separate token with Workflows write, while the App keeps Workflows at No access (Phase 4 task 17).
 - **GitHub as backstop:** rulesets on the default branch with required reviews and named checks, Forge (a GitHub App) never a bypass actor, CODEOWNERS on high-risk paths, CI on agent branches without secrets.
 - **MCP** goes through Forge only: Forge is the one MCP endpoint in the sandbox, holds the credentials, and exposes per-stage tool lists from the manifest.
 - **The app:** agents reach only a narrow agent API (Phase 3); the admin API listens on 127.0.0.1, answers only the Tailscale logins in `owners`, and is unreachable from sandboxes; keys are write-only in the UI; the server UI is served on the tailnet only. Agent-written artifacts never run in the app's origin.
@@ -190,7 +190,7 @@ The later Usage screen shows totals (today, week, month), charts over time, brea
 
 ## The app (Phase 2 onward)
 
-The HTTP server, the app's scaffold and the main window came in Phase 2; the backlog and problems views in Phase 3; the settings window, Usage screen, phone view, focus queue, diff viewer and artifacts in Phase 4. A web app embedded in the binary, styled as a dark, native-feeling Mac app, plus a phone view (PWA over Tailscale).
+The HTTP server, the app's scaffold and the main window came in Phase 2; the backlog and problems views in Phase 3; the settings window, Usage screen, phone view, focus queue, diff viewer and artifacts in Phase 4. A web app embedded in the binary, styled as a dark, native-feeling Mac app, plus a phone view: the same site in one column over Tailscale, not an app to install, and without notifications (decided 2026-12-06).
 
 - **Main window:** sidebar with Needs you, Running, Queued and projects. A list in the middle; the selected item on the right. Waiting items get Approve, Send back and Reject plus a note for the next agent. Running items show a live log and their limits. Projects show their rules as grouped settings. Each ticket has its history (the audit log).
 - **Focus queue and review:** one decision at a time, ordered by what it unblocks, with a brief; PRs reviewed in Forge's own diff viewer, with the approval submitted to GitHub as the owner.

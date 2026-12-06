@@ -24,6 +24,7 @@ test("each stage runs on its role's model", () => {
     implement: "sonnet",
     code_review: "opus-review",
     job: "sonnet",
+    brief: "opus-review",
   });
 });
 

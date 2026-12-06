@@ -364,4 +364,84 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE tickets ADD COLUMN hosts TEXT NOT NULL DEFAULT '[]';
     `,
   },
+  {
+    id: 17,
+    name: "ci grants",
+    sql: `
+      -- Why the owner allowed this ticket to change .github/workflows/ (Phase 4 task 17); null for every other ticket.
+      ALTER TABLE tickets ADD COLUMN ci TEXT;
+    `,
+  },
+  {
+    id: 18,
+    name: "defer",
+    sql: `
+      -- A decision the owner put off (Phase 4 task 4): until when, why, and how often; at most twice.
+      ALTER TABLE tickets ADD COLUMN deferred_until TEXT;
+      ALTER TABLE tickets ADD COLUMN defer_reason TEXT;
+      ALTER TABLE tickets ADD COLUMN defer_count INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    id: 19,
+    name: "artifacts",
+    sql: `
+      -- Typed artifacts agents publish (Phase 4 task 7): a ticket's, by name, one row per version.
+      CREATE TABLE artifacts (
+        id         INTEGER PRIMARY KEY,
+        ticket_id  INTEGER NOT NULL REFERENCES tickets(id),
+        run_id     INTEGER REFERENCES runs(id),
+        project    TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        version    INTEGER NOT NULL,
+        type       TEXT NOT NULL,
+        title      TEXT NOT NULL,
+        content    TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (ticket_id, name, version)
+      );
+      CREATE TABLE quiz_results (
+        id          INTEGER PRIMARY KEY,
+        artifact_id INTEGER NOT NULL REFERENCES artifacts(id),
+        by          TEXT NOT NULL,
+        answers     TEXT NOT NULL,
+        score       INTEGER NOT NULL,
+        total       INTEGER NOT NULL,
+        created_at  TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    id: 20,
+    name: "schedules",
+    sql: `
+      -- Phase 4 task 8: a job the owner paused, and jobs agents suggest, which wait for approval.
+      ALTER TABLE jobs ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE job_suggestions (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        yaml       TEXT NOT NULL,
+        prompt     TEXT NOT NULL,
+        why        TEXT NOT NULL,
+        ticket_id  INTEGER REFERENCES tickets(id),
+        state      TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'approved', 'rejected')),
+        created_at TEXT NOT NULL,
+        decided_at TEXT
+      );
+    `,
+  },
+  {
+    id: 21,
+    name: "summaries",
+    sql: `
+      -- The morning brief and evening summary (Phase 4 task 5), written only when something changed; seen_at once the owner has read one.
+      CREATE TABLE summaries (
+        id      INTEGER PRIMARY KEY,
+        kind    TEXT NOT NULL CHECK (kind IN ('morning', 'evening')),
+        at      TEXT NOT NULL,
+        content TEXT NOT NULL,
+        seen_at TEXT
+      );
+    `,
+  },
 ];
