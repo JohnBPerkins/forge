@@ -40,6 +40,8 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 button, input, textarea, select { font: inherit; color: inherit; }
+/* A select's own face everywhere: browsers' defaults differ, and Linux Chromium's fails WCAG AA contrast. More specific rules below restyle it. */
+select { background-color: var(--entry); color: var(--text); border: 1px solid var(--group-ring); border-radius: 6px; }
 button { cursor: default; }
 a { color: var(--accent-icon); }
 a:hover { color: #7db5ff; }
@@ -518,7 +520,8 @@ input.narrow { width: 4em; }
 /* Lighter than --accent-icon, which is 4.2:1 on this face. */
 .btn.on { background: var(--nav-on); color: #79b3ff; }
 .diff-pager { display: flex; gap: 6px; align-items: center; }
-.diff-pager select { flex: 1; min-width: 0; }
+/* Its own colours: Linux Chromium's default select fails WCAG AA contrast here (CI's browser job). */
+.diff-pager select { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--group-ring); background: var(--entry); color: var(--text); }
 .diff-file { border-radius: 8px; background: var(--log-bg); box-shadow: 0 0 0 1px var(--group-ring); overflow: hidden; }
 .diff-file.viewed .diff-path { color: var(--text-2); }
 .diff-file-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--group); flex-wrap: wrap; position: sticky; top: 0; }
