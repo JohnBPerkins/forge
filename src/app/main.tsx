@@ -289,6 +289,8 @@ function App() {
               }}
             />
           )}
+          {view === "needs_you" && <SummaryCard tick={tick} />}
+          {(view === "queued" || view === "needs_you") && b?.machine.epics_held != null && <p class="held-note">{b.machine.epics_held}</p>}
           <div class="rows">
             {isProject && (
               <Row on={current === "rules"} next={list[0]?.id === current} onClick={() => open("rules")} title="Rules and limits" time="" sub="Repos, limits, what agents can do" />
@@ -676,6 +678,7 @@ function General({ s, reload }: { s: api.SettingsView; reload: () => void }) {
         </div>
         <span class="group-foot">Replaces config.yaml's sandboxes. Raising it asks you to sign in again.</span>
       </div>
+      <ReviewBudget s={s} reload={reload} />
       <div class="group-box settings-stop">
         <div>
           <strong>Stop all agents</strong>
@@ -687,6 +690,43 @@ function General({ s, reload }: { s: api.SettingsView; reload: () => void }) {
       </div>
       {error !== null && <p class="error">{error}</p>}
     </>
+  );
+}
+
+/** The daily review budget (Phase 4 task 5): past this many days of it waiting, new epics wait. */
+function ReviewBudget({ s, reload }: { s: api.SettingsView; reload: () => void }) {
+  const [minutes, setMinutes] = useState(s.review.minutes === null ? "" : String(s.review.minutes));
+  const [days, setDays] = useState(String(s.review.days));
+  const [error, busy, act] = useAction(reload);
+  const save = () => act(() => api.setReviewBudget(minutes.trim() === "" ? null : Number(minutes), Number(days)));
+  return (
+    <div class="group">
+      <h3>Your review time</h3>
+      <form
+        class="group-box"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <div class="group-row">
+          <span>Minutes a day for decisions</span>
+          <input class="small-input" inputMode="numeric" aria-label="Minutes a day for decisions" placeholder="Off" value={minutes} onInput={(e) => setMinutes((e.target as HTMLInputElement).value)} />
+        </div>
+        <div class="group-row">
+          <span>Days of waiting work before new epics wait</span>
+          <input class="small-input" inputMode="numeric" aria-label="Days of waiting work allowed" value={days} onInput={(e) => setDays((e.target as HTMLInputElement).value)} />
+        </div>
+        <div class="group-row">
+          <span />
+          <button type="submit" class="btn" disabled={busy}>
+            Save
+          </button>
+        </div>
+      </form>
+      {error !== null && <p class="error">{error}</p>}
+      <span class="group-foot">When decisions waiting for you would take longer than this, Forge stops starting new epics and says why; running work carries on. Leave the minutes empty to turn it off.</span>
+    </div>
   );
 }
 
@@ -1431,6 +1471,7 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         <Meta rows={meta} />
         {error !== null && <p class="error">{error}</p>}
         <div class="rule" />
+        {d?.brief != null && (item.kind === "needs_you" || item.kind === "pr") && <BriefBlock b={d.brief} />}
         {item.kind === "needs_you" && <NeedsYou item={item} d={d} note={note} setNote={setNote} />}
         {item.kind === "pr" && <PullRequest item={item} d={d} />}
         {item.kind === "running" && <Running item={item} />}
@@ -1440,6 +1481,56 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         {d !== null && <History d={d} />}
       </div>
     </>
+  );
+}
+
+/** The owner's brief on a change (Phase 4 task 5), read before the diff, never instead of it. */
+function BriefBlock({ b }: { b: NonNullable<TicketDetail["brief"]> }) {
+  const parts: [string, string][] = [
+    ["What changed", b.changed],
+    ["What could break", b.risks],
+    ["What to check", b.check],
+    ["Recommendation", b.recommendation],
+  ];
+  return (
+    <section class="block brief">
+      <h3>Brief{b.by === "code_review" ? ", from the code review" : b.by === "epic" ? ", from its tickets" : ""}</h3>
+      {parts.map(([k, v]) => (
+        <p class="pre">
+          <strong>{k}.</strong> {v}
+        </p>
+      ))}
+    </section>
+  );
+}
+
+/** The morning brief or evening summary you haven't read yet, at the top of Needs you. */
+function SummaryCard({ tick }: { tick: number }) {
+  const [s, setS] = useState<api.Summary | null>(null);
+  useEffect(() => {
+    api.summary().then((r) => setS(r.summary), () => {});
+  }, [tick]);
+  if (s === null) return null;
+  return (
+    <section class="summary-card" aria-label={s.kind === "morning" ? "Morning brief" : "Evening summary"}>
+      <div class="summary-head">
+        <strong>{s.kind === "morning" ? "Morning brief" : "Evening summary"}</strong>
+        <span class="dim">{clock(s.at).slice(0, 5)}</span>
+        <button type="button" class="link-button" onClick={() => void api.summarySeen(s.id).then(() => setS(null))}>
+          Done
+        </button>
+      </div>
+      {s.sections.map((sec) => (
+        <div class="summary-section">
+          <span class="dim">{sec.heading}</span>
+          <ul>
+            {sec.lines.map((l) => (
+              <li>{l}</li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </section>
   );
 }
 

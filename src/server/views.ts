@@ -8,6 +8,8 @@ import { MACHINE, pauseOf, pauses, projectScope, type Pause } from "../core/caps
 import type { Db } from "../core/db";
 import { describe } from "../core/describe";
 import { ticketArtifacts, type ArtifactRow } from "../core/artifacts";
+import { backPressure } from "../core/focus";
+import type { Brief } from "../core/result";
 import { ticketEvents } from "../core/events";
 import { loadManifest, type Manifest } from "../core/manifest";
 import { allPrs, ticketPrs, type PrRow } from "../core/prs";
@@ -47,7 +49,8 @@ export interface Item extends Ticket {
 }
 
 export interface Board {
-  machine: { name: string; sandboxes: number; running: number; paused: Pause | null; control: string };
+  /** `epics_held`: why new epics wait (back-pressure, Phase 4 task 5), or null. */
+  machine: { name: string; sandboxes: number; running: number; paused: Pause | null; control: string; epics_held: string | null };
   projects: { name: string; needs_you: number; problem: string | null; paused: Pause | null }[];
   items: Item[];
   /** Problems still open (Phase 3, task 12). */
@@ -66,6 +69,8 @@ export interface TicketDetail {
   history: { id: number; at: string; run_id: number | null; kind: string; text: string[] }[];
   /** What its agents published (Phase 4 task 7): the latest version of each. */
   artifacts: Omit<ArtifactRow, "content">[];
+  /** The owner's brief on its latest change (Phase 4 task 5), and who wrote it; null without one. */
+  brief: (Brief & { by: string }) | null;
 }
 
 /** Loads each project's manifest once per request; null when it won't load. */
@@ -138,7 +143,7 @@ export function board(db: Db, home: string, sandboxes: number, control = "local"
   for (const i of items) if (i.kind === "needs_you" || i.kind === "pr") needs.set(i.project, (needs.get(i.project) ?? 0) + 1);
   const paused = new Map(pauses(db).map((p) => [p.scope, p]));
   return {
-    machine: { name: hostname(), sandboxes, running: items.filter((i) => i.kind === "running").length, paused: paused.get(MACHINE) ?? null, control },
+    machine: { name: hostname(), sandboxes, running: items.filter((i) => i.kind === "running").length, paused: paused.get(MACHINE) ?? null, control, epics_held: backPressure(db, new Date(), sandboxes) },
     problems_open: db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM problems WHERE status = 'open'").get()?.n ?? 0,
     projects: listProjects(home).map((p) => ({
       name: p.name,
@@ -177,5 +182,6 @@ export function ticketDetail(db: Db, home: string, id: number): TicketDetail | n
     result,
     history: events.map((e) => ({ id: e.id, at: e.at, run_id: e.run_id, kind: e.kind, text: describe(e) })),
     artifacts: ticketArtifacts(db, id),
+    brief: (events.filter((e) => e.kind === "brief").at(-1)?.data as (Brief & { by: string }) | undefined) ?? null,
   };
 }

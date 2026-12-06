@@ -60,6 +60,30 @@ export function setSandboxesAtOnce(db: Db, n: number, at: Date = new Date()): vo
 }
 
 /**
+ * The owner's daily review budget (Phase 4 task 5): minutes a day for
+ * decisions, and how many days of waiting work Forge allows before it stops
+ * starting new epics. No minutes set: no back-pressure.
+ */
+export const REVIEW_MINUTES = "review.budget_minutes";
+export const REVIEW_DAYS = "review.days";
+export const DEFAULT_REVIEW_DAYS = 2;
+
+export function reviewBudget(db: Db): { minutes: number | null; days: number } {
+  const m = Number(getSetting(db, REVIEW_MINUTES));
+  const d = Number(getSetting(db, REVIEW_DAYS));
+  return { minutes: getSetting(db, REVIEW_MINUTES) !== null && Number.isInteger(m) && m > 0 ? m : null, days: Number.isInteger(d) && d > 0 ? d : DEFAULT_REVIEW_DAYS };
+}
+
+/** Set the budget; null minutes turns back-pressure off. */
+export function setReviewBudget(db: Db, minutes: number | null, days: number, at: Date = new Date()): void {
+  if (minutes !== null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 24 * 60)) throw new SettingsError("the daily review budget is a whole number of minutes, from 1 to 1440");
+  if (!Number.isInteger(days) || days < 1 || days > 30) throw new SettingsError("the days of waiting work allowed is a whole number from 1 to 30");
+  if (minutes === null) deleteSetting(db, REVIEW_MINUTES);
+  else setSetting(db, REVIEW_MINUTES, String(minutes), at);
+  setSetting(db, REVIEW_DAYS, String(days), at);
+}
+
+/**
  * The owner's sign-in passphrase (Phase 4 task 1): asked for again before
  * raising a limit or loosening a permission. Kept only as a scrypt hash.
  */

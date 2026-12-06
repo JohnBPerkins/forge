@@ -19,7 +19,7 @@ import { makeToyForge } from "../fixtures";
 
 const NOW = new Date("2026-12-10T12:00:00.000Z");
 const at = (iso: string) => new Date(iso);
-const NOTHING: Record<BuiltIn, () => void> = { "nightly-sweep": () => {}, "backlog-revisit": () => {}, "daily-backup": () => {}, "cache-check": () => {}, triggers: () => {} };
+const NOTHING: Record<BuiltIn, () => void> = { "nightly-sweep": () => {}, "backlog-revisit": () => {}, "daily-backup": () => {}, "cache-check": () => {}, triggers: () => {}, "morning-brief": () => {}, "evening-summary": () => {} };
 
 /** The toy Forge, its own ticket set aside, with jobs written to its control repo. */
 async function withJobs(files: Record<string, string>) {

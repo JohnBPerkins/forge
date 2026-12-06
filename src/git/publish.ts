@@ -7,7 +7,7 @@ import type { Db } from "../core/db";
 import { recordEvent } from "../core/events";
 import { recordPr } from "../core/prs";
 import { ticketArtifacts } from "../core/artifacts";
-import type { ImplementResult } from "../core/result";
+import type { Brief, ImplementResult } from "../core/result";
 import type { Ticket } from "../core/tickets";
 import { tokenForUrl, type Credentials } from "./credentials";
 import type { GitHubClient, PullRequest } from "./github";
@@ -28,6 +28,8 @@ export interface PublishInput {
   /** For a repo whose commits change CI with the owner's leave; nothing else uses it (credentials.ts). */
   ciCredentials?: Credentials | undefined;
   github: GitHubClient;
+  /** The owner's brief (Phase 4 task 5), at the top of the PR body. */
+  brief?: Brief | null;
 }
 
 export interface Published {
@@ -94,6 +96,12 @@ export interface PrBodyInput {
   others: string[];
   /** What the ticket's agents published (Phase 4 task 7), opened in Forge. */
   artifacts?: { title: string; type: string; version: number }[];
+  brief?: Brief | null;
+}
+
+/** A brief as PR markdown; the app shows the same four parts. */
+export function briefMarkdown(b: Brief): string[] {
+  return ["## Brief", "", `**What changed.** ${b.changed}`, "", `**What could break.** ${b.risks}`, "", `**What to check.** ${b.check}`, "", `**Recommendation.** ${b.recommendation}`, ""];
 }
 
 export function prBody(i: PrBodyInput): string {
@@ -107,6 +115,7 @@ export function prBody(i: PrBodyInput): string {
     );
   }
   lines.push(i.result.summary, "");
+  if (i.brief != null) lines.push(...briefMarkdown(i.brief));
   if (i.result.notes !== undefined && i.result.notes.trim() !== "") {
     lines.push("## Notes from the agent", "", i.result.notes.trim(), "");
   }

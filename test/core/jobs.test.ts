@@ -34,6 +34,8 @@ async function withJob(yaml: string, name = "deps") {
     "daily-backup": () => void calls.push("daily-backup"),
     "cache-check": () => void calls.push("cache-check"),
     triggers: () => void calls.push("triggers"),
+    "morning-brief": () => void calls.push("morning-brief"),
+    "evening-summary": () => void calls.push("evening-summary"),
   };
   const tick = (now: Date, startedAt = at("2026-01-01T00:00:00Z")) => tickJobs({ db: s.db, home: s.home, timeZone: "UTC", now, startedAt, builtIn });
   const jobTickets = () => s.db.query<Ticket, []>("SELECT * FROM tickets WHERE job IS NOT NULL ORDER BY id").all();

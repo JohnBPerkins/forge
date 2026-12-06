@@ -9,6 +9,7 @@ import type { Board, Item, TicketDetail } from "../server/views";
 import type { Decision, DecisionKind, FocusQueue } from "../core/focus";
 import type { ArtifactRow, QuizResult, QuizView, Report } from "../core/artifacts";
 import type { JobView, Suggestion } from "../core/schedules";
+import type { Summary } from "../core/summaries";
 import type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, TopTicket, UsageReport, UsageSums, UsageTotals } from "../core/usage-report";
 import type { Period } from "../core/usage-time";
 import type { PlanPriceResponse, UsageResponse } from "../server/usage";
@@ -16,7 +17,7 @@ import type { PlanPriceResponse, UsageResponse } from "../server/usage";
 export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedEpic, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
 export type { Decision, DecisionKind, FocusQueue };
 export type { ArtifactRow, QuizResult, QuizView, Report };
-export type { JobView, Suggestion };
+export type { JobView, Suggestion, Summary };
 export type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, Period, PlanPriceResponse, TopTicket, UsageReport, UsageResponse, UsageSums, UsageTotals };
 export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
@@ -97,10 +98,16 @@ export interface SettingsView {
   machine: { name: string; sandboxes: number; max_sandboxes: number };
   keys: { name: string; label: string; use: string; set: boolean; tail: string | null }[];
   access: { passphrase_set: boolean; signed_in_until: string | null };
+  /** The daily review budget behind back-pressure (Phase 4 task 5). */
+  review: { minutes: number | null; days: number };
 }
 export const settings = () => get<SettingsView>("/api/settings");
 const put = <T,>(path: string, body?: unknown) => call<T>("PUT", path, body);
 export const setSandboxes = (n: number) => put<{ sandboxes: number }>("/api/settings/sandboxes", { n });
+export const setReviewBudget = (minutes: number | null, days: number) => put("/api/settings/review-budget", { minutes, days });
+/** The morning brief or evening summary you haven't read yet (Phase 4 task 5). */
+export const summary = () => get<{ summary: Summary | null }>("/api/summary");
+export const summarySeen = (id: number) => post(`/api/summaries/${id}/seen`);
 export const replaceKey = (name: string, value: string) => put(`/api/keys/${encodeURIComponent(name)}`, { value });
 export const signIn = (passphrase: string) => post<{ signed_in_until: string }>("/api/access/sign-in", { passphrase });
 export const setPassphrase = (next: string, current?: string) => put("/api/access/passphrase", { next, ...(current !== undefined && { current }) });

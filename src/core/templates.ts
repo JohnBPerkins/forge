@@ -201,6 +201,15 @@ ${OUTCOMES}
 The spec follows.
 `;
 
+/** What a brief holds (Phase 4 task 5), for code review and the brief stage alike. */
+const BRIEF_FIELDS = `- \`changed\`: what changed and why, in a few sentences;
+- \`risks\`: what could break, and where;
+- \`check\`: what the owner should look at first, citing files and lines as
+  \`site/src/feed.ts:12\`;
+- \`recommendation\`: merge, change or drop it, and why.
+
+Cite only files and lines that are in the change.`;
+
 const REVIEW_RESULT = (stage: string) => `When you are done, write \`.forge/result.json\` in this folder:
 
 \`\`\`json
@@ -253,6 +262,37 @@ request.
 
 ${REVIEW_RESULT("code_review")}
 
+Also write the owner's brief, as \`"brief"\` in result.json, beside the verdict:
+
+${BRIEF_FIELDS}
+
+The change follows.
+`;
+
+export const BRIEF_PROMPT = `# Brief the owner on a change
+
+${READ_ONLY}
+
+The change below has passed Forge's checks and waits for the owner's review.
+Write them a brief: short, specific, and true to the diff. They read it before
+the diff, never instead of it.
+
+When you are done, write \`.forge/result.json\` in this folder:
+
+\`\`\`json
+{
+  "version": 2,
+  "stage": "brief",
+  "outcome": "success",
+  "summary": "The change in one sentence.",
+  "brief": { "changed": "...", "risks": "...", "check": "...", "recommendation": "..." }
+}
+\`\`\`
+
+${BRIEF_FIELDS}
+
+${OUTCOMES}
+
 The change follows.
 `;
 
@@ -289,4 +329,5 @@ export const STAGE_PROMPTS: Record<StageName, string> = {
   implement: IMPLEMENT_PROMPT,
   code_review: CODE_REVIEW_PROMPT,
   job: JOB_PROMPT,
+  brief: BRIEF_PROMPT,
 };
