@@ -28,6 +28,7 @@ import { implementAgent } from "./step-up";
 import { failingTest, reportProblem } from "./problems";
 import { jobBudget } from "./jobs";
 import { DRAINED_REASON, ownerStepReason, requeueOrFail, salvage, STUCK_REASON } from "./resume";
+import { ticketPrs } from "./prs";
 import { openEpicPrIfDone } from "./epics";
 import { mergeIntoEpic } from "../git/epic-branch";
 import { epicBranch } from "../git/push";
@@ -240,6 +241,8 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       // An epic's child starts from the epic's branch, which holds the children already done (task 8).
       ...(ticket.parent_id !== null && { baseBranch: epicBranch(ticket.parent_id) }),
       ...(resumed !== null && { resume: resumed.repos }),
+      // A PR the owner sent back carries on from its own commits, and the push updates the same PR (Phase 4 task 6).
+      ...(resumed === null && ticketPrs(db, ticketId).some((p) => p.state === "open") && { continuePr: true }),
     });
     // Each repo's starting point, so a later run can rebuild this one's folder if it's interrupted.
     const base = Object.fromEntries(ws.repos.map((r) => [r.dir, { sha: r.baseSha, branch: r.baseBranch, default: r.defaultBranch }]));

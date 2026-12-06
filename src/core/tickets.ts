@@ -79,7 +79,8 @@ const ALLOWED: Record<TicketState, readonly TicketState[]> = {
   // done: an epic the owner approved; its children carry the work on.
   needs_you: ["queued", "closed", "done", "parked"],
   failed: ["queued", "closed", "parked"],
-  done: [],
+  // Only while it has an open PR (checked in transition): the owner sent it back or rejected it in the diff viewer (Phase 4 task 6).
+  done: ["queued", "closed"],
   closed: [],
   // queued: promoted; needs_you: its revisit day came; closed: dropped.
   parked: ["queued", "needs_you", "closed"],
@@ -199,6 +200,8 @@ export function transition(db: Db, id: number, to: TicketState, reason?: string,
     const t = getTicket(db, id);
     if (t === null) throw new Error(`ticket ${id} not found`);
     if (!ALLOWED[t.state].includes(to)) throw new TransitionError(id, t.state, to);
+    // A done ticket moves only while its PR is open: sent back or rejected from the diff viewer.
+    if (t.state === "done" && db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM prs WHERE ticket_id = ? AND state = 'open'").get(id)!.n === 0) throw new TransitionError(id, t.state, to);
     // An owner step lasts only while the ticket waits for it; so does a deferral, which belongs to one decision.
     const waiting = to === "needs_you" || to === "failed";
     const row = db
@@ -221,7 +224,8 @@ export function sendBack(db: Db, id: number, note: string, at: Date = new Date()
   return db.transaction(() => {
     // Only a ticket Forge stopped on; a running one goes back to the queue only when a stage hands it on.
     const t = getTicket(db, id);
-    if (t !== null && t.state !== "needs_you" && t.state !== "failed") throw new TransitionError(id, t.state, "queued");
+    // Or a done one whose PR is still open, which transition checks.
+    if (t !== null && t.state !== "needs_you" && t.state !== "failed" && t.state !== "done") throw new TransitionError(id, t.state, "queued");
     transition(db, id, "queued", undefined, at);
     const text = note.trim() === "" ? null : note.trim();
     // A send-back with a reason is a problem too: the same mistake coming back shows up as one.
