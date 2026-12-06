@@ -72,9 +72,15 @@ Out:
   - **Secrets:** contents and title go through the same gitleaks rules as commits before they're stored.
   - **Where they show:** on the ticket ("Published by its agents") and in its PR body, which lists them to open in Forge. Briefs link them with task 5. The phone view comes with task 3. Links from problems and backlog items aren't built: those name the ticket, which shows its artifacts.
 
-- [ ] **8. Schedules screen and owner-defined jobs**
+- [x] **8. Schedules screen and owner-defined jobs**
   The Schedules screen shows each job's next run, last result, cost this month and history, with Pause and Run now. Event triggers join schedules: a merge to the default branch, CI failing on it, a problem recurring, found by polling (no public webhook endpoint). Forge offers starter jobs: weekly dependency updates, a flaky-test hunt, a doc refresh after large merges, a weekly security and secret audit, a monthly cost report, and a weekly backlog grooming pass that suggests duplicates, stale items and rough costs as one batch for the focus queue. Agents can suggest a job; a new job always waits for approval.
   *Done when:* a job can be paused and run now from the app, an event trigger fires from a polled merge, and an agent-suggested job waits for approval.
+  *Changed:*
+  - **Event triggers:** a job file has `on:` (merge, with optional `min_lines`; ci_failure; or problem_repeats, with `repeats`) in place of `schedule`. A built-in `triggers` job polls every five minutes: each repo's default-branch head and check runs through the GitHub API, and the problems table. The first poll only takes a reading, and what was seen is kept in state.db.
+  - **Pause** is stored on the `jobs` row (migration 20) and stops both schedules and events. **Run now** queues a run unless the last is still going or the month's budget is spent.
+  - **Starter jobs** are added for a chosen project as a job file and a prompt committed to the local control repo; with the rules on GitHub, the app says to commit them there. The backlog grooming starter uses a new `decision` output: its findings wait in Needs you as one "job findings" decision in the focus queue. Its prompt gets the project's backlog through a `{{backlog}}` placeholder, since the backlog lives in Forge, not the repo.
+  - **Agent suggestions:** agents suggest jobs with a `suggest_job` tool. A suggestion must be for the agent's own project and pass the secret scan. It waits in a `job_suggestions` table, so it's shown on the Schedules screen rather than in Needs you (ticket types are fixed by a CHECK constraint). Approving one adds the job; approving one that changes code asks you to sign in again.
+  - The app bundle's size test went from 100 KB to 150 KB for Phase 4's screens, with no new dependency.
 
 - [ ] **9. GitHub App, the rest**
   Forge creates a new repo from a template with branch protection on, for projects that come from ideas. The App becomes the only token source on the server. The control repo pull uses a read-only token: `control-token`, or an installation token minted with Contents: read only, never the App's write token.
