@@ -21,19 +21,19 @@ import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { loadManifest, type AgentSpec, type Manifest } from "./manifest";
 import { paths } from "./paths";
-import { buildPrompt, loadPromptTemplate } from "./prompt";
+import { buildPrompt, loadPromptTemplate, OWNER_STEP_STAGES } from "./prompt";
 import { parseResult, RESULT_PATH, type ParseResult, type ResultFor, type ReviewResult } from "./result";
 import { prReview, renderChange, returnOrWait } from "./reviews";
 import { implementAgent } from "./step-up";
 import { failingTest, reportProblem } from "./problems";
 import { jobBudget } from "./jobs";
-import { DRAINED_REASON, requeueOrFail, salvage, STUCK_REASON } from "./resume";
+import { DRAINED_REASON, ownerStepReason, requeueOrFail, salvage, STUCK_REASON } from "./resume";
 import { openEpicPrIfDone } from "./epics";
 import { mergeIntoEpic } from "../git/epic-branch";
 import { epicBranch } from "../git/push";
 import { agentFor, STAGES, type StageName } from "./stages";
 import { endRun, startRun, type Run, type RunState } from "./runs";
-import { getTicket, transition, type Ticket } from "./tickets";
+import { getTicket, setOwnerStep, transition, type Ticket } from "./tickets";
 import { headroom, pauseAtCap, type Headroom } from "./caps";
 import { checkProject } from "../checks/repo-check";
 import { agentEgress, checkEgress } from "./egress";
@@ -161,7 +161,7 @@ export async function runStage<S extends StageName>(deps: FlowDeps, ticketId: nu
     recordEvent(db, { kind: "workspace", ticketId, runId: run.id, data: { branch: ws.branch, repos: ws.repos.map((r) => r.name) } });
     mkdirSync(join(ws.root, ".forge"));
     // `extra` is what the stage works on beyond the ticket: a plan to review, a diff.
-    writeFileSync(join(ws.root, PROMPT_PATH), `${buildPrompt(loadPromptTemplate(deps.home, stage), ticket, manifest)}${extra === "" ? "" : `\n${extra.trimEnd()}\n`}`);
+    writeFileSync(join(ws.root, PROMPT_PATH), `${buildPrompt(loadPromptTemplate(deps.home, stage), ticket, manifest, stage)}${extra === "" ? "" : `\n${extra.trimEnd()}\n`}`);
 
     const plan = planFor(deps, ws, manifest, stage);
     const jobUsd = jobBudget(deps.home, ticket);
@@ -174,6 +174,12 @@ export async function runStage<S extends StageName>(deps: FlowDeps, ticketId: nu
     const result = readResult(ws.root, stage);
     recordEvent(db, { kind: "result", ticketId, runId: run.id, data: result.ok ? { ...result.value } : { errors: result.errors } });
     if (!result.ok) return fail("failed", `${RESULT_PATH} is invalid: ${result.errors.join("; ")}`);
+    const step = result.value.owner_step;
+    if (step !== undefined && OWNER_STEP_STAGES.includes(stage)) {
+      // The caller moves the ticket to Needs you with this reason; the step stays on it until the owner answers.
+      setOwnerStep(db, ticketId, step);
+      return fail("stopped", ownerStepReason(step.where));
+    }
     if (result.value.outcome !== "success") return fail("failed", `the agent reported ${result.value.outcome}: ${result.value.notes ?? result.value.summary}`);
     endRun(db, run, "succeeded", null);
     return { runId: run.id, ok: true, result: result.value };
@@ -271,6 +277,12 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     const result = readResult(ws.root, "implement");
     recordEvent(db, { kind: "result", ticketId, runId: run.id, data: result.ok ? { ...result.value } : { errors: result.errors } });
     if (!result.ok) return end("needs_you", "failed", `${RESULT_PATH} is invalid: ${result.errors.join("; ")}`);
+    const step = result.value.owner_step;
+    if (step !== undefined) {
+      // Its folder is kept: once the owner answers, the next run resumes from these commits (resume.ts).
+      setOwnerStep(db, ticketId, step);
+      return end("needs_you", "stopped", ownerStepReason(step.where));
+    }
     if (result.value.outcome !== "success") {
       const why = result.value.notes ?? result.value.summary;
       problem("blocker", `An agent in ${manifest.project} was blocked: ${why.split("\n")[0]!.slice(0, 120)}`, why, `#${ticketId} ${ticket.title}`);
