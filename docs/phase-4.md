@@ -2,17 +2,16 @@
 
 > Final, 2026-12-05. Revised after Phases 1 and 2, with items pulled in from `docs/backlog.md`. The HTTP server, the app's scaffold and its main window were built in Phase 2; the GitHub App's installation tokens came early, in Phase 2 task 9.
 
-**Goal:** the owner runs everything from the app on the Mac or the phone, decisions arrive one at a time with what's needed to make them, review happens inside Forge, the server is hardened and updates itself safely, Forge can do any of its own work (including this phase's), and the main project starts running on Forge.
+**Goal:** the owner runs everything from the app on the Mac or the phone, decisions arrive one at a time with what's needed to make them, review happens inside Forge, the server is hardened and updates itself safely, and Forge can do any of its own work (including this phase's). The main project's move onto Forge is deferred until the owner onboards it (task 14, decided 2026-12-06).
 
 **Done when:**
-- the main project runs on Forge alongside the old pipeline, reviewed and approved from the app;
 - a PR is reviewed and approved inside Forge, and GitHub counts the approval;
 - the owner works through Needs you in focus mode, each decision with a brief;
 - the tasks after 15–18 can be done as Forge tickets, with owner steps wherever a machine or setting outside the repo is involved.
 
 ## Scope
 
-In: the settings window, the Usage screen, the phone view (a mobile view of the site, without notifications), the focus queue and briefs, the diff viewer and PR review, typed artifacts (quiz and report), the Schedules screen and owner-defined jobs, the rest of the GitHub App, server hardening, staging and updates, model-key handling, app tests and UI property testing for Forge's own app, the main project's setup; and what Forge needs to do its own work: owner steps, network per ticket and reading the web, CI changes on approved tickets, turning a big idea into several epics.
+In: the settings window, the Usage screen, the phone view (a mobile view of the site, without notifications), the focus queue and briefs, the diff viewer and PR review, typed artifacts (quiz and report), the Schedules screen and owner-defined jobs, the rest of the GitHub App, server hardening, staging and updates, model-key handling, app tests and UI property testing for Forge's own app; and what Forge needs to do its own work: owner steps, network per ticket and reading the web, CI changes on approved tickets, turning a big idea into several epics.
 
 Out:
 - turning off the old pipeline (Phase 5);
@@ -119,7 +118,8 @@ Out:
   Browser tests in CI for approve, send back, stop a run and replace a key, plus a macOS local-mode integration run nightly. Model-based property tests (fast-check's model-based commands through Playwright are the candidate) generate random sequences of real actions on Forge's app and check after every step: no uncaught or console errors, the UI matches the server, every control works by keyboard, an accessibility check passes, no text clipped at phone, laptop and wide sizes, and irreversible actions ask first. A failure shrinks to the shortest repro. A short run on every PR that touches the app, a long one nightly as a job. The real-sandbox CI job also runs `test/integration`, so the egress tests stop being validator-only.
   *Done when:* all of these run in CI, a broken button fails the build, and a planted bug is found and shrunk to a short repro.
 
-- [ ] **14. The main project's setup**
+- [ ] **14. The main project's setup** (deferred, 2026-12-06)
+  *Deferred:* the main project is mostly paused. The owner will onboard it when ready, so this task, task 12's API-key work it depends on, and Phase 5's move off the old pipeline wait until then. As written:
   Write the main project's manifest in the control repo with its always-needs-you list, starting limits, models per stage and MCP servers, on an API key through task 12. Fix every gap Forge's repo check reports for its repos. Start the parallel run: new work for the main project goes to Forge while the old pipeline finishes what it already has.
   *Done when:* the manifest validates, the repo check passes on every repo of the main project, and its first ticket ships as a PR reviewed in Forge.
 
