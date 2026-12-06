@@ -27,6 +27,7 @@ import { handleMcp, text, type McpTool, type ToolResult, type ToolSet } from "./
 import { UpstreamMcp } from "./mcp-upstream";
 import { fetchPage, type Lookup } from "./fetch-url";
 import { checkArtifact, storeArtifact } from "../core/artifacts";
+import { checkJobFiles, suggestJob } from "../core/schedules";
 import { scanText } from "../checks/secret-scan";
 
 export interface AgentRunRef {
@@ -188,6 +189,28 @@ export class AgentApi implements AgentAccess {
           const t = getTicket(db, ref.ticketId);
           const row = storeArtifact(db, { ticketId: ref.ticketId, runId: ref.runId, project: t?.project ?? "", name: a.name, type: a.type, title: a.title, json: a.json });
           return text(`Published ${row.name} version ${row.version}. The owner opens it from ticket #${ref.ticketId} in Forge.`);
+        },
+      },
+      {
+        name: "suggest_job",
+        description:
+          'Suggest a recurring job for this project, such as a weekly check you found yourself wishing for. It never runs until the owner approves it. "yaml" is the job file (a "schedule" in cron, or "on": merge, ci_failure or problem_repeats; "project"; "prompt": <name>.md; optional "access", "output", "budget"); "prompt" is its instructions; "why" says what it would catch.',
+        inputSchema: {
+          type: "object",
+          properties: { name: { type: "string" }, yaml: { type: "string" }, prompt: { type: "string" }, why: { type: "string" } },
+          required: ["name", "yaml", "prompt", "why"],
+        },
+        call: async (args) => {
+          const files = { name: str(args.name, "name", true)!, yaml: str(args.yaml, "yaml", true)!, prompt: str(args.prompt, "prompt", true)! };
+          const why = str(args.why, "why", true)!;
+          // Only for this run's own project, and never with a secret in it.
+          const project = getTicket(db, ref.ticketId)?.project ?? "";
+          const job = checkJobFiles(files);
+          if (job.project !== project) throw new ProposalError(`a job you suggest must be for this run's project, ${project || "(none)"}`);
+          const found = await scanText(`${files.yaml}\n${files.prompt}\n${why}`, this.deps.gitleaks);
+          if (found !== null) throw new ProposalError(`that looks like it holds a secret (${found.join("; ")}); nothing was suggested`);
+          const s = suggestJob(db, files, why, ref.ticketId);
+          return text(`Suggested as job "${s.name}". It waits for the owner's approval in Schedules, and won't run until then.`);
         },
       },
     ];

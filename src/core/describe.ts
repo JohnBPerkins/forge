@@ -42,7 +42,12 @@ export function describe(e: ForgeEvent): string[] {
     case "problem":
       return [`problem #${s(d.problem)}: ${s(d.title)}${typeof d.count === "number" && d.count > 1 ? ` (seen ${d.count} times)` : ""}`];
     case "job.fired":
-      return [`queued by the ${s(d.job)} job`];
+      return [`queued by the ${s(d.job)} job${d.why !== undefined ? `, for ${s(d.why)}` : ""}`];
+    case "job.suggested":
+      return [`suggested the job "${s(d.name)}": ${s(d.why)}; it waits for your approval in Schedules`];
+    case "job.suggestion_approved":
+    case "job.suggestion_rejected":
+      return [`the job "${s(d.name)}" it suggested was ${e.kind.endsWith("approved") ? "approved" : "rejected"} by ${s(d.by)}`];
     case "job.output":
       return [`${s(d.job)} found: ${s(d.summary)}${d.to === "backlog" ? " (added to the backlog)" : ""}`, ...indent(d.notes)];
     case "sweep.stuck":

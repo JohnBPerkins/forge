@@ -59,7 +59,8 @@ describe("the app", () => {
       const total = assets.reduce((n, a) => n + a.size, 0);
       console.log(`app bundle: ${assets.map((a) => `${a.path} ${a.size} B`).join(", ")}; ${total} B in all`);
       // Keep the bundle small: Preact and the app, not a framework the size of the server.
-      expect(total).toBeLessThan(100_000);
+      // Raised from 100 KB in Phase 4 task 8, for the app's own new screens (Settings, focus mode, artifacts, Schedules), with no new dependency.
+      expect(total).toBeLessThan(150_000);
     } finally {
       proc.kill();
       await proc.exited;

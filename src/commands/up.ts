@@ -144,7 +144,7 @@ export async function up(
   const loop = new Loop({ ...s.deps, agentApi }, { log: (l) => io.out(l) });
   let admin;
   try {
-    admin = startAdminServer({ db: s.db, home: s.deps.home, owners: config.owners, sandboxes: config.sandboxes, control: loop, github: s.deps.github, control_source: config.control, token_source: config.token_source }, config.admin_port);
+    admin = startAdminServer({ db: s.db, home: s.deps.home, owners: config.owners, sandboxes: config.sandboxes, control: loop, github: s.deps.github, control_source: config.control, token_source: config.token_source, time_zone: config.time_zone }, config.admin_port);
   } catch (e) {
     await agentApi.stop();
     s.db.close();

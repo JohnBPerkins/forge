@@ -24,6 +24,8 @@ import { listProblems, noteProblem, occurrences, ProblemError, setProblemStatus,
 import { checkPassphrase, hasPassphrase, MAX_SANDBOXES, sandboxesAtOnce, setPassphrase, setSandboxesAtOnce, SettingsError } from "../core/settings";
 import { KeyError, listKeys, replaceKey } from "../core/keys";
 import { ArtifactError, getArtifact, gradeQuiz, quizResults, quizView, versionsOf, type Quiz, type Report } from "../core/artifacts";
+import { addJob, decideSuggestion, scheduleView, ScheduleError, STARTERS, waitingSuggestions } from "../core/schedules";
+import { fireJob, loadJobs, setJobPaused } from "../core/jobs";
 import { hostname } from "node:os";
 import { loosens, StepUp, StepUpRequired } from "./step-up";
 import { DeferError, deferDecision, focusQueue, isDecisionKind, recordReview } from "../core/focus";
@@ -63,6 +65,8 @@ export interface AdminDeps {
   control_source?: string;
   /** config.yaml's token_source, for the keys Settings lists. */
   token_source?: "file" | "github-app";
+  /** config.yaml's time_zone, for jobs' next runs; the machine's when absent. */
+  time_zone?: string;
   /** For the GitHub repo check on a project's page. */
   github?: GitHubClient;
   /** How often the event stream looks for new events. */
@@ -410,6 +414,59 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         return json(gradeQuiz(db, a, b.answers as Record<string, unknown>, login, now()));
       },
     ],
+    // Schedules (Phase 4 task 8): jobs with their next run, last result and cost; starters; agents' suggestions.
+    [
+      "GET",
+      /^\/api\/schedules$/,
+      () =>
+        json({
+          ...scheduleView(db, deps.home, deps.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, now()),
+          starters: STARTERS.map(({ name, title, about }) => ({ name, title, about })),
+          suggestions: waitingSuggestions(db),
+          control: deps.control_source ?? "local",
+        }),
+    ],
+    [
+      "POST",
+      /^\/api\/jobs\/([a-z0-9-]+)\/(pause|resume|run)$/,
+      async (req, _u, login, m) => {
+        await body(req);
+        const job = loadJobs(deps.home).jobs.find((j) => j.name === m[1]);
+        if (job === undefined) throw new HttpError(404, `no job ${m[1]}`);
+        if (m[2] !== "run") {
+          setJobPaused(db, job.name, m[2] === "pause", now());
+          return json({ paused: m[2] === "pause" });
+        }
+        const t = fireJob(db, deps.home, job, now(), `Run now, by ${login}`);
+        if ("skipped" in t) throw new HttpError(409, `it didn't run: ${t.skipped}`);
+        deps.control?.poke();
+        return json({ ticket: t });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/schedules\/starters\/([a-z0-9-]+)$/,
+      async (req, _u, login, m) => {
+        const b = await body(req);
+        const starter = STARTERS.find((s) => s.name === m[1]);
+        if (starter === undefined) throw new HttpError(404, `no starter job ${m[1]}`);
+        const project = str(b, "project", true)!;
+        loadManifest(deps.home, project);
+        await addJob(deps.home, deps.control_source ?? "local", { name: starter.name, yaml: starter.yaml(project), prompt: starter.prompt }, login, "a starter job");
+        return json({ added: starter.name }, 201);
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/schedules\/suggestions\/(\d+)\/(approve|reject)$/,
+      async (req, _u, login, m) => {
+        await body(req);
+        const approve = m[2] === "approve";
+        // A suggested job that changes code runs agents with write access on a schedule: sign in again first.
+        if (approve && waitingSuggestions(db).some((s) => s.id === Number(m[1]) && /^access:\s*read-write\b/m.test(s.yaml))) needsSignIn(login, "Approving a job that changes code");
+        return json({ suggestion: await decideSuggestion(db, deps.home, deps.control_source ?? "local", Number(m[1]), approve, login, now()) });
+      },
+    ],
     ["GET", /^\/api\/problems$/, () => json({ problems: listProblems(db) })],
     [
       "GET",
@@ -553,6 +610,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       if (e instanceof StepUpRequired) return Response.json({ error: e.message, sign_in_again: true }, { status: 428 });
       if (e instanceof KeyError) return refuse(400, e.message);
       if (e instanceof ArtifactError) return refuse(400, e.message);
+      if (e instanceof ScheduleError) return refuse(e.status, e.message);
       if (e instanceof DeferError) return refuse(e.message.includes("deferred") ? 409 : 400, e.message);
       if (e instanceof ProjectEditError) return refuse(e.status, e.message, e.problems);
       if (e instanceof TransitionError || e instanceof EpicError) return refuse(409, e.message);

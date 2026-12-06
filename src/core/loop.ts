@@ -6,6 +6,7 @@
  */
 import { backupState } from "./backup";
 import { checkCache } from "./cache-check";
+import { pollTriggers } from "./triggers";
 import { sandboxesAtOnce } from "./settings";
 import type { Runner } from "../runner/runner";
 import { headroom, MACHINE, pauseAtCap, pauseOf, projectScope, type Headroom } from "./caps";
@@ -202,6 +203,16 @@ export class Loop {
             void checkCache(db, config.registry_mirror).then((down) => {
               if (down !== null) this.log(down);
             });
+          },
+          // Phase 4 task 8: jobs that run on a merge, CI failing, or a problem coming back.
+          triggers: () => {
+            void pollTriggers(db, home, this.deps.github).then(
+              (fired) => {
+                for (const f of fired) this.log(`job ${f.job}: queued as ticket ${f.ticket}, for ${f.why}`);
+                if (fired.length > 0) this.poke();
+              },
+              (e: unknown) => this.log(`triggers: ${(e as Error).message}`),
+            );
           },
         },
       });
