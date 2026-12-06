@@ -45,6 +45,8 @@ export interface AgentRunInput {
   model: string;
   /** Forge's MCP endpoint for this run (the agent API), and the run's token for it. */
   mcp?: { url: string; token: string };
+  /** The owner approved this ticket to change CI (Phase 4 task 17): the guard hook lets it edit workflows. */
+  allowCi?: boolean;
 }
 
 export interface AgentRun {

@@ -16,14 +16,23 @@ import app from "../app/index.html";
 import { MACHINE, pause, pauseOf, projectScope, resume, spent } from "../core/caps";
 import type { Db } from "../core/db";
 import { eventsAfter, latestEventId, recordEvent } from "../core/events";
-import { ManifestError, loadManifest } from "../core/manifest";
+import { ManifestError, loadManifest, parseManifest } from "../core/manifest";
 import { runLogAfter } from "../core/runlog";
 import { addToBacklog, BacklogError, checkFields, editItem, park, promote } from "../core/backlog";
 import { approveEpic, EpicError } from "../core/epics";
 import { listProblems, noteProblem, occurrences, ProblemError, setProblemStatus, type ProblemStatus } from "../core/problems";
-import { SettingsError } from "../core/settings";
 import type { HealthMonitor } from "../core/health";
-import { addIdea, addTicket, getTicket, listTickets, runNext, sendBack, transition, TransitionError } from "../core/tickets";
+import { checkPassphrase, hasPassphrase, MAX_SANDBOXES, reviewBudget, sandboxesAtOnce, setPassphrase, setReviewBudget, setSandboxesAtOnce, SettingsError } from "../core/settings";
+import { markSeen, unseenSummary } from "../core/summaries";
+import { KeyError, listKeys, replaceKey } from "../core/keys";
+import { ArtifactError, getArtifact, gradeQuiz, quizResults, quizView, versionsOf, type Quiz, type Report } from "../core/artifacts";
+import { addJob, decideSuggestion, scheduleView, ScheduleError, STARTERS, waitingSuggestions } from "../core/schedules";
+import { fireJob, loadJobs, setJobPaused } from "../core/jobs";
+import { hostname } from "node:os";
+import { loosens, StepUp, StepUpRequired } from "./step-up";
+import { DeferError, deferDecision, focusQueue, isDecisionKind, recordReview } from "../core/focus";
+import { addIdea, addTicket, answerOwnerStep, getTicket, listTickets, ownerStepOf, planOf, runNext, sendBack, transition, TransitionError } from "../core/tickets";
+import { scanText } from "../checks/secret-scan";
 import { checkProject } from "../checks/repo-check";
 import type { GitHubClient } from "../git/github";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
@@ -56,6 +65,10 @@ export interface AdminDeps {
   control?: LoopControl;
   /** config.yaml's `control`: in GitHub mode the app can't commit rules, only show the change. */
   control_source?: string;
+  /** config.yaml's token_source, for the keys Settings lists. */
+  token_source?: "file" | "github-app";
+  /** config.yaml's time_zone, for jobs' next runs; the machine's when absent. */
+  time_zone?: string;
   /** For the GitHub repo check on a project's page. */
   github?: GitHubClient;
   /** How often the event stream looks for new events. */
@@ -64,6 +77,8 @@ export interface AdminDeps {
   now?: () => Date;
   /** The startup health check, served at GET /healthz to this machine only (Phase 4 task 11). */
   health?: HealthMonitor;
+  /** The gitleaks binary, for scanning what the owner pastes back to an agent. */
+  gitleaks?: string;
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -126,6 +141,10 @@ type Handler = (req: Request, url: URL, login: string, m: RegExpExecArray, serve
 export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<undefined>) => Promise<Response> {
   const { db } = deps;
   const now = deps.now ?? (() => new Date());
+  // Signing in again before raising a limit or loosening a permission (Phase 4 task 1).
+  const stepUp = new StepUp();
+  const needsSignIn = (login: string, what: string) => stepUp.require(login, now().getTime(), what);
+  const keyConfig = () => ({ token_source: deps.token_source ?? "github-app", control: (deps.control_source ?? "local") as "local" | `github:${string}` });
   const ticketOr404 = (id: string) => {
     const t = getTicket(db, Number(id));
     if (t === null) throw new HttpError(404, `no ticket ${id}`);
@@ -138,7 +157,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
 
   const routes: [string, RegExp, Handler][] = [
     ["GET", /^\/api\/me$/, (_r, _u, login) => json({ login })],
-    ["GET", /^\/api\/board$/, () => json(board(db, deps.home, deps.sandboxes, deps.control_source))],
+    ["GET", /^\/api\/board$/, () => json(board(db, deps.home, sandboxesAtOnce(db, deps.sandboxes), deps.control_source))],
     ["GET", /^\/api\/tickets$/, () => json({ tickets: listTickets(db) })],
     [
       "GET",
@@ -218,7 +237,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
     [
       "POST",
       /^\/api\/tickets$/,
-      async (req) => {
+      async (req, _u, login) => {
         const b = await body(req);
         const project = str(b, "project", true)!;
         const title = str(b, "title", true)!;
@@ -226,11 +245,15 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         loadManifest(deps.home, project);
         const text = str(b, "body", false);
         const accept = str(b, "accept", false);
+        // The owner allows this ticket to change CI, and says why (Phase 4 task 17).
+        const ci = str(b, "ci", false);
+        if (ci !== undefined) needsSignIn(login, "Letting a ticket change CI");
         const t = addTicket(db, {
           project,
           title: title.trim(),
           ...(text !== undefined && { body: text.trim() }),
           ...(accept !== undefined && { accept: accept.trim() }),
+          ...(ci !== undefined && { ci: ci.trim() }),
         });
         deps.control?.poke();
         return json({ ticket: t }, 201);
@@ -262,18 +285,216 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       },
     ],
     [
+      // The owner's answer to a step the agent stopped for (Phase 4 task 15): done with what they pasted back, or not with why.
+      "POST",
+      /^\/api\/tickets\/(\d+)\/owner-step$/,
+      async (req, _u, _l, m) => {
+        const b = await body(req);
+        const t = ticketOr404(m[1]!);
+        if (ownerStepOf(t) === null) throw new HttpError(409, `ticket ${t.id} isn't waiting on a step from you`);
+        if (typeof b.done !== "boolean") throw new HttpError(400, `"done" must be true or false`);
+        const text = str(b, "text", true)!;
+        // It goes into the agent's prompt, inside its sandbox: never a secret.
+        const found = await scanText(text, deps.gitleaks);
+        if (found !== null) throw new HttpError(400, `that looks like it holds a secret (${found.join("; ")}); remove it and send the rest`);
+        const answered = answerOwnerStep(db, t.id, { done: b.done, text });
+        deps.control?.poke();
+        return json({ ticket: answered });
+      },
+    ],
+    [
       "POST",
       /^\/api\/tickets\/(\d+)\/approve$/,
       async (req, _u, login, m) => {
         await body(req);
         const t = ticketOr404(m[1]!);
+        // A plan that gives a ticket more network or leave to change CI loosens a permission.
+        if (planOf(t)?.some((c) => (c.hosts ?? []).length > 0 || (c.ci ?? null) !== null) === true) needsSignIn(login, "Approving a plan that grants hosts or CI changes");
         const children = approveEpic(db, deps.home, t.id, login);
         deps.control?.poke();
         return json({ ticket: getTicket(db, t.id), children });
       },
     ],
+    // Settings (Phase 4 task 1): General, Keys and Access.
+    [
+      "GET",
+      /^\/api\/settings$/,
+      (_r, _u, login) => {
+        const until = stepUp.until(login, now().getTime());
+        return json({
+          machine: { name: hostname(), sandboxes: sandboxesAtOnce(db, deps.sandboxes), max_sandboxes: MAX_SANDBOXES },
+          keys: listKeys(deps.home, keyConfig()),
+          access: { passphrase_set: hasPassphrase(db), signed_in_until: until === null ? null : new Date(until).toISOString() },
+          review: reviewBudget(db),
+        });
+      },
+    ],
+    [
+      // The daily review budget behind back-pressure (Phase 4 task 5); minutes null turns it off.
+      "PUT",
+      /^\/api\/settings\/review-budget$/,
+      async (req) => {
+        const b = await body(req);
+        if ((b.minutes !== null && typeof b.minutes !== "number") || typeof b.days !== "number") throw new HttpError(400, `"minutes" (a number or null) and "days" are required`);
+        setReviewBudget(db, b.minutes as number | null, b.days, now());
+        deps.control?.poke();
+        return json({ review: reviewBudget(db) });
+      },
+    ],
+    // The morning brief and evening summary (Phase 4 task 5): the newest unseen one, and marking it read.
+    ["GET", /^\/api\/summary$/, () => json({ summary: unseenSummary(db) })],
+    [
+      "POST",
+      /^\/api\/summaries\/(\d+)\/seen$/,
+      async (req, _u, _l, m) => {
+        await body(req);
+        markSeen(db, Number(m[1]), now());
+        return json({ seen: true });
+      },
+    ],
+    [
+      "PUT",
+      /^\/api\/settings\/sandboxes$/,
+      async (req, _u, login) => {
+        const b = await body(req);
+        if (typeof b.n !== "number") throw new HttpError(400, `"n" must be a number`);
+        if (b.n > sandboxesAtOnce(db, deps.sandboxes)) needsSignIn(login, "Raising sandboxes at once");
+        setSandboxesAtOnce(db, b.n, now());
+        deps.control?.poke();
+        return json({ sandboxes: sandboxesAtOnce(db, deps.sandboxes) });
+      },
+    ],
+    [
+      "PUT",
+      /^\/api\/keys\/([^/]+)$/,
+      async (req, _u, login, m) => {
+        const b = await body(req);
+        needsSignIn(login, "Replacing a key");
+        // The answer says whether it's set and its last four characters: never the key.
+        return json({ key: replaceKey(deps.home, keyConfig(), decodeURIComponent(m[1]!), str(b, "value", true)!) });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/access\/sign-in$/,
+      async (req, _u, login) => {
+        const b = await body(req);
+        const pass = str(b, "passphrase", true)!;
+        if (!hasPassphrase(db)) throw new HttpError(409, "set a passphrase first, in Settings → Access");
+        const ok = stepUp.attempt(login, () => checkPassphrase(db, pass), now().getTime());
+        if (ok === null) throw new HttpError(429, "too many wrong passphrases; wait a minute");
+        if (!ok) throw new HttpError(401, "that passphrase is wrong");
+        return json({ signed_in_until: new Date(stepUp.until(login, now().getTime())!).toISOString() });
+      },
+    ],
+    [
+      "PUT",
+      /^\/api\/access\/passphrase$/,
+      async (req) => {
+        const b = await body(req);
+        setPassphrase(db, str(b, "next", true)!, typeof b.current === "string" ? b.current : null, now());
+        return json({ passphrase_set: true });
+      },
+    ],
     ["GET", /^\/api\/usage$/, (_r, url) => json(usageResponse(db, url, now()))],
     ["PUT", /^\/api\/settings\/plan-price$/, async (req) => json(savePlanPrice(db, await body(req), now()))],
+    // The focus queue (Phase 4 task 4): Needs you in order, with why, estimates and what's deferred.
+    ["GET", /^\/api\/focus$/, () => json(focusQueue(db, now(), sandboxesAtOnce(db, deps.sandboxes)))],
+    [
+      "POST",
+      /^\/api\/tickets\/(\d+)\/defer$/,
+      async (req, _u, _l, m) => {
+        const b = await body(req);
+        const t = deferDecision(db, ticketOr404(m[1]!).id, str(b, "until", true)!, str(b, "reason", true)!, now());
+        return json({ ticket: t });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/focus\/reviewed$/,
+      async (req) => {
+        const b = await body(req);
+        if (typeof b.id !== "number" || typeof b.ms !== "number" || !isDecisionKind(b.kind)) throw new HttpError(400, `needs "id", "kind" and "ms"`);
+        recordReview(db, b.id, b.kind, b.ms, now());
+        return json({ ok: true });
+      },
+    ],
+    // Typed artifacts (Phase 4 task 7): a quiz arrives shuffled and without its key; answering grades it.
+    [
+      "GET",
+      /^\/api\/artifacts\/(\d+)$/,
+      (_r, _u, _l, m) => {
+        const a = getArtifact(db, Number(m[1]));
+        if (a === null) throw new HttpError(404, `no artifact ${m[1]}`);
+        const { content, ...meta } = a;
+        const view = a.type === "quiz" ? quizView(JSON.parse(content) as Quiz) : (JSON.parse(content) as Report);
+        return json({ artifact: meta, view, versions: versionsOf(db, a), results: a.type === "quiz" ? quizResults(db, a.id) : [] });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/artifacts\/(\d+)\/answers$/,
+      async (req, _u, login, m) => {
+        const b = await body(req);
+        const a = getArtifact(db, Number(m[1]));
+        if (a === null) throw new HttpError(404, `no artifact ${m[1]}`);
+        if (typeof b.answers !== "object" || b.answers === null || Array.isArray(b.answers)) throw new HttpError(400, `"answers" maps each question's id to an option's id`);
+        return json(gradeQuiz(db, a, b.answers as Record<string, unknown>, login, now()));
+      },
+    ],
+    // Schedules (Phase 4 task 8): jobs with their next run, last result and cost; starters; agents' suggestions.
+    [
+      "GET",
+      /^\/api\/schedules$/,
+      () =>
+        json({
+          ...scheduleView(db, deps.home, deps.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, now()),
+          starters: STARTERS.map(({ name, title, about }) => ({ name, title, about })),
+          suggestions: waitingSuggestions(db),
+          control: deps.control_source ?? "local",
+        }),
+    ],
+    [
+      "POST",
+      /^\/api\/jobs\/([a-z0-9-]+)\/(pause|resume|run)$/,
+      async (req, _u, login, m) => {
+        await body(req);
+        const job = loadJobs(deps.home).jobs.find((j) => j.name === m[1]);
+        if (job === undefined) throw new HttpError(404, `no job ${m[1]}`);
+        if (m[2] !== "run") {
+          setJobPaused(db, job.name, m[2] === "pause", now());
+          return json({ paused: m[2] === "pause" });
+        }
+        const t = fireJob(db, deps.home, job, now(), `Run now, by ${login}`);
+        if ("skipped" in t) throw new HttpError(409, `it didn't run: ${t.skipped}`);
+        deps.control?.poke();
+        return json({ ticket: t });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/schedules\/starters\/([a-z0-9-]+)$/,
+      async (req, _u, login, m) => {
+        const b = await body(req);
+        const starter = STARTERS.find((s) => s.name === m[1]);
+        if (starter === undefined) throw new HttpError(404, `no starter job ${m[1]}`);
+        const project = str(b, "project", true)!;
+        loadManifest(deps.home, project);
+        await addJob(deps.home, deps.control_source ?? "local", { name: starter.name, yaml: starter.yaml(project), prompt: starter.prompt }, login, "a starter job");
+        return json({ added: starter.name }, 201);
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/schedules\/suggestions\/(\d+)\/(approve|reject)$/,
+      async (req, _u, login, m) => {
+        await body(req);
+        const approve = m[2] === "approve";
+        // A suggested job that changes code runs agents with write access on a schedule: sign in again first.
+        if (approve && waitingSuggestions(db).some((s) => s.id === Number(m[1]) && /^access:\s*read-write\b/m.test(s.yaml))) needsSignIn(login, "Approving a job that changes code");
+        return json({ suggestion: await decideSuggestion(db, deps.home, deps.control_source ?? "local", Number(m[1]), approve, login, now()) });
+      },
+    ],
     ["GET", /^\/api\/problems$/, () => json({ problems: listProblems(db) })],
     [
       "GET",
@@ -376,7 +597,21 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         }
         const text = str(b, "text", true)!;
         const base = typeof b.base === "string" ? b.base : "";
-        return json(await saveProject(deps.home, decodeURIComponent(m[1]!), text, base, login));
+        const name = decodeURIComponent(m[1]!);
+        // An edit that raises a limit or loosens a permission needs signing in again; an invalid one is refused by saveProject.
+        let after = null;
+        try {
+          after = parseManifest(text, `${name}.yaml`);
+        } catch {}
+        if (after !== null) {
+          let before = null;
+          try {
+            before = loadManifest(deps.home, name);
+          } catch {}
+          const what = loosens(before, after);
+          if (what.length > 0) needsSignIn(login, `This edit (${what.join("; ")})`);
+        }
+        return json(await saveProject(deps.home, name, text, base, login));
       },
     ],
   ];
@@ -404,6 +639,11 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       if (e instanceof HttpError) return refuse(e.status, e.message, e.problems);
       if (e instanceof UsageRequestError) return refuse(e.status, e.message);
       if (e instanceof SettingsError) return refuse(400, e.message);
+      if (e instanceof StepUpRequired) return Response.json({ error: e.message, sign_in_again: true }, { status: 428 });
+      if (e instanceof KeyError) return refuse(400, e.message);
+      if (e instanceof ArtifactError) return refuse(400, e.message);
+      if (e instanceof ScheduleError) return refuse(e.status, e.message);
+      if (e instanceof DeferError) return refuse(e.message.includes("deferred") ? 409 : 400, e.message);
       if (e instanceof ProjectEditError) return refuse(e.status, e.message, e.problems);
       if (e instanceof TransitionError || e instanceof EpicError) return refuse(409, e.message);
       if (e instanceof BacklogError) return refuse(e.message.includes("isn't in the backlog") ? 409 : 400, e.message);

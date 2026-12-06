@@ -33,6 +33,9 @@ describe("parseConfig", () => {
       time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       flag_waiting_days: 3,
       instance: "production",
+      registry_mirror: null,
+      sandbox_cpus: 2,
+      sandbox_memory_gb: 4,
     });
   });
 

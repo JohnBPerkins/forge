@@ -84,6 +84,22 @@ export function lastFiring(c: Cron, tz: string, after: Date, upTo: Date, maxDays
   return null;
 }
 
+/** The next minute after `from` when the schedule fires, or null within `maxDays`. Skips whole days and hours that can't match. */
+export function nextFiring(c: Cron, tz: string, from: Date, maxDays = 35): Date | null {
+  const end = from.getTime() + maxDays * 86_400_000;
+  for (let t = Math.floor(from.getTime() / 60_000) * 60_000 + 60_000; t <= end; ) {
+    const w = wallClock(new Date(t), tz);
+    const dom = c.dom.has(w.day);
+    const dow = c.dow.has(w.weekday);
+    const day = c.month.has(w.month) && (c.domAny && c.dowAny ? true : c.domAny ? dow : c.dowAny ? dom : dom || dow);
+    if (!day) t += (24 * 60 - (w.hour * 60 + w.minute)) * 60_000;
+    else if (!c.hour.has(w.hour)) t += (60 - w.minute) * 60_000;
+    else if (c.minute.has(w.minute)) return new Date(t);
+    else t += 60_000;
+  }
+  return null;
+}
+
 /** Whether an IANA time zone name is one Intl knows. */
 export function validTimeZone(tz: string): boolean {
   try {

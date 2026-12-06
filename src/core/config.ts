@@ -41,6 +41,11 @@ export interface Config {
   flag_waiting_days: number;
   /** "staging" for a second Forge on this machine (Phase 4 task 11): its sandboxes are named apart. */
   instance: Instance;
+  /** The Docker Hub cache sbx pulls through, as host:port, or null for none; watched every five minutes. */
+  registry_mirror: string | null;
+  /** Each sandbox's CPUs and memory, sized to leave room for the machine's other services. */
+  sandbox_cpus: number;
+  sandbox_memory_gb: number;
 }
 
 export class ConfigError extends Error {
@@ -53,10 +58,12 @@ export class ConfigError extends Error {
   }
 }
 
-const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd", "intake_agent", "time_zone", "flag_waiting_days", "instance"]);
+const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd", "intake_agent", "time_zone", "flag_waiting_days", "instance", "registry_mirror", "sandbox_cpus", "sandbox_memory_gb"]);
 
 export const DEFAULT_SANDBOXES = 3;
 export const DEFAULT_ADMIN_PORT = 7420;
+export const DEFAULT_SANDBOX_CPUS = 2;
+export const DEFAULT_SANDBOX_MEMORY_GB = 4;
 /** Intake plans, so it runs on the planner's model by default (decided 2026-12-05). */
 export const DEFAULT_INTAKE_AGENT = "claude-code/opus";
 
@@ -144,6 +151,12 @@ export function parseConfig(text: string, file: string, home: string): Config {
 
   const instance = data.instance ?? "production";
   if (instance !== "production" && instance !== "staging") problems.push(`"instance": must be "production" or "staging"`);
+  const mirror = data.registry_mirror ?? null;
+  if (mirror !== null && !(typeof mirror === "string" && /^[A-Za-z0-9.-]+:\d{1,5}$/.test(mirror))) problems.push(`"registry_mirror": must be host:port, such as 127.0.0.1:5000`);
+  const cpus = data.sandbox_cpus ?? DEFAULT_SANDBOX_CPUS;
+  if (typeof cpus !== "number" || !Number.isInteger(cpus) || cpus < 1) problems.push(`"sandbox_cpus": must be a whole number of CPUs, at least 1`);
+  const memory = data.sandbox_memory_gb ?? DEFAULT_SANDBOX_MEMORY_GB;
+  if (typeof memory !== "number" || !Number.isInteger(memory) || memory < 1) problems.push(`"sandbox_memory_gb": must be a whole number of GB, at least 1`);
 
   if (problems.length > 0) throw new ConfigError(file, problems);
   return {
@@ -159,6 +172,9 @@ export function parseConfig(text: string, file: string, home: string): Config {
     time_zone: tz as string,
     flag_waiting_days: flagDays as number,
     instance: instance as Instance,
+    registry_mirror: mirror as string | null,
+    sandbox_cpus: cpus as number,
+    sandbox_memory_gb: memory as number,
   };
 }
 

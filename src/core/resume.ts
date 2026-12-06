@@ -28,6 +28,9 @@ export const DRAINED_REASON = "Forge shut down before the run finished";
 export const STUCK_REASON = "stuck past its time limit; restarted by the nightly sweep";
 export const MAX_INTERRUPTIONS = 3;
 export const RESUME_REASON = "Forge stopped mid-run; it picks up from the agent's last commit when it runs again";
+/** How a run that stopped for an owner step (Phase 4 task 15) ends; the next run resumes from it too. */
+export const OWNER_STEP_PREFIX = "waiting on you for a step on ";
+export const ownerStepReason = (where: string) => `${OWNER_STEP_PREFIX}${where}`;
 
 /** Runs of this ticket that Forge interrupted: drained, or found running after a crash. */
 export function interruptions(db: Db, ticketId: number): number {
@@ -53,11 +56,13 @@ export function requeueOrFail(db: Db, ticketId: number, at: Date = new Date()): 
   return "queued";
 }
 
-/** The ticket's last implement run, if Forge interrupted it. */
+/** The ticket's last implement run, if Forge interrupted it or it stopped for an owner step. */
 export function interruptedRun(db: Db, ticketId: number): Run | null {
   const last = db.query<Run, [number]>("SELECT * FROM runs WHERE ticket_id = ? AND stage = 'implement' AND state != 'running' ORDER BY id DESC LIMIT 1").get(ticketId);
   if (last === null) return null;
-  const interrupted = (last.state === "stopped" && (last.reason === DRAINED_REASON || last.reason === STUCK_REASON)) || (last.state === "failed" && last.reason === CRASH_REASON);
+  const interrupted =
+    (last.state === "stopped" && (last.reason === DRAINED_REASON || last.reason === STUCK_REASON || last.reason?.startsWith(OWNER_STEP_PREFIX) === true)) ||
+    (last.state === "failed" && last.reason === CRASH_REASON);
   return interrupted ? last : null;
 }
 

@@ -14,7 +14,7 @@ These protect the machine Forge runs on. A change that weakens any of them is re
 2. **The control folder is never visible to a sandbox.** Nothing under `~/.forge/` is mounted, copied or passed into a sandbox.
 3. **Forge only pushes to `agent/*` branches.** Never the default branch, never a branch an agent named.
 4. **Checks run outside the sandbox.** Acceptance tests, the project check command and the secret scan run in Forge's process against the agent's commits, never trusting what the agent reported.
-5. **Agents can't change CI.** A run whose commits touch `.github/workflows/` fails its checks. (Phase 4 task 17 adds the one exception: a ticket the owner approved to change CI, whose PR always waits for the owner.)
+5. **Agents can't change CI.** A run whose commits touch `.github/workflows/` fails its checks. The one exception is a ticket the owner approved to change CI, when adding it or with its plan. Its change is flagged so its PR waits for the owner, and it's pushed with a separate credential used for nothing else. The GitHub App keeps Workflows at No access.
 6. **Security tests are not deleted or skipped** to make a change pass. If one needs to change, say so plainly in the PR description.
 
 Architecture rules in `.forge/rules/` (ast-grep) run as a check on every Forge run; new violations fail it. Change a rule only in a reviewed PR.

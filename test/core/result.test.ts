@@ -102,7 +102,7 @@ describe("parseResult, version 2", () => {
       ["a", [], "true"],
       ["b", ["a"], null],
     ]);
-    expect(errors(base("plan"), "plan")).toContain('"children" must hold at least one ticket when the outcome is success');
+    expect(errors(base("plan"), "plan")).toContain('"children" must hold at least one ticket when the outcome is success, or "epics" at least one epic');
     expect(errors({ ...base("plan"), children: [child("a"), child("a")] }, "plan")).toContain('"children": key "a" is used twice');
     expect(errors({ ...base("plan"), children: [child("a", { depends_on: ["z"] })] }, "plan")).toContain('"children": "a" depends on "z", which isn\'t in the plan');
     expect(errors({ ...base("plan"), children: [child("a", { paths: ["../etc"] })] }, "plan")[0]).toContain("paths");

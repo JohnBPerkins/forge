@@ -21,19 +21,19 @@ import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { loadManifest, type AgentSpec, type Manifest } from "./manifest";
 import { paths } from "./paths";
-import { buildPrompt, loadPromptTemplate } from "./prompt";
+import { buildPrompt, loadPromptTemplate, OWNER_STEP_STAGES } from "./prompt";
 import { parseResult, RESULT_PATH, type ParseResult, type ResultFor, type ReviewResult } from "./result";
 import { prReview, renderChange, returnOrWait } from "./reviews";
 import { implementAgent } from "./step-up";
 import { failingTest, reportProblem } from "./problems";
 import { jobBudget } from "./jobs";
-import { DRAINED_REASON, requeueOrFail, salvage, STUCK_REASON } from "./resume";
+import { DRAINED_REASON, ownerStepReason, requeueOrFail, salvage, STUCK_REASON } from "./resume";
 import { openEpicPrIfDone } from "./epics";
 import { mergeIntoEpic } from "../git/epic-branch";
 import { epicBranch } from "../git/push";
 import { agentFor, STAGES, type StageName } from "./stages";
 import { endRun, startRun, type Run, type RunState } from "./runs";
-import { getTicket, transition, type Ticket } from "./tickets";
+import { getTicket, hostsOf, setOwnerStep, transition, type Ticket } from "./tickets";
 import { headroom, pauseAtCap, type Headroom } from "./caps";
 import { checkProject } from "../checks/repo-check";
 import { agentEgress, checkEgress } from "./egress";
@@ -41,7 +41,8 @@ import { RunLog } from "./runlog";
 import { recordLimits, setReportedCost, SpendRecorder } from "./usage";
 
 /** Per sandbox, from the plan's sizing; tune from real runs. */
-export const SANDBOX_CAPS = { cpus: 2, memoryGb: 4 };
+/** Each sandbox's CPUs and memory, from config.yaml (Phase 4 task 10). */
+export const sandboxCaps = (config: Pick<Config, "sandbox_cpus" | "sandbox_memory_gb">) => ({ cpus: config.sandbox_cpus, memoryGb: config.sandbox_memory_gb });
 /** Each check command's time limit. */
 export const CHECK_TIMEOUT_MS = 15 * 60_000;
 export const PROMPT_PATH = ".forge/prompt.md";
@@ -57,6 +58,8 @@ export interface FlowDeps {
   github: GitHubClient;
   /** GitHub tokens for cloning private repos and the push. Never enter a sandbox. */
   credentials?: Credentials;
+  /** For pushing a change to CI the owner allowed (Phase 4 task 17); nothing else uses it. */
+  ciCredentials?: Credentials;
   gitleaks?: string;
   /**
    * Aborted to stop the run: its sandbox is stopped. With reason OWNER_STOP
@@ -161,7 +164,7 @@ export async function runStage<S extends StageName>(deps: FlowDeps, ticketId: nu
     recordEvent(db, { kind: "workspace", ticketId, runId: run.id, data: { branch: ws.branch, repos: ws.repos.map((r) => r.name) } });
     mkdirSync(join(ws.root, ".forge"));
     // `extra` is what the stage works on beyond the ticket: a plan to review, a diff.
-    writeFileSync(join(ws.root, PROMPT_PATH), `${buildPrompt(loadPromptTemplate(deps.home, stage), ticket, manifest)}${extra === "" ? "" : `\n${extra.trimEnd()}\n`}`);
+    writeFileSync(join(ws.root, PROMPT_PATH), `${buildPrompt(loadPromptTemplate(deps.home, stage), ticket, manifest, stage)}${extra === "" ? "" : `\n${extra.trimEnd()}\n`}`);
 
     const plan = planFor(deps, ws, manifest, stage);
     const jobUsd = jobBudget(deps.home, ticket);
@@ -174,6 +177,12 @@ export async function runStage<S extends StageName>(deps: FlowDeps, ticketId: nu
     const result = readResult(ws.root, stage);
     recordEvent(db, { kind: "result", ticketId, runId: run.id, data: result.ok ? { ...result.value } : { errors: result.errors } });
     if (!result.ok) return fail("failed", `${RESULT_PATH} is invalid: ${result.errors.join("; ")}`);
+    const step = result.value.owner_step;
+    if (step !== undefined && OWNER_STEP_STAGES.includes(stage)) {
+      // The caller moves the ticket to Needs you with this reason; the step stays on it until the owner answers.
+      setOwnerStep(db, ticketId, step);
+      return fail("stopped", ownerStepReason(step.where));
+    }
     if (result.value.outcome !== "success") return fail("failed", `the agent reported ${result.value.outcome}: ${result.value.notes ?? result.value.summary}`);
     endRun(db, run, "succeeded", null);
     return { runId: run.id, ok: true, result: result.value };
@@ -246,7 +255,12 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     // Step up to the larger model after repeated check failures, or for always-needs-you paths (task 9).
     const chosen = implementAgent(db, ticket, manifest);
     if (chosen.why !== null) recordEvent(db, { kind: "model.step_up", ticketId, runId: run.id, data: { model: chosen.agent.model, why: chosen.why } });
-    const plan = planFor(deps, ws, manifest, "implement");
+    // Hosts the owner granted this ticket with its plan (task 16), in its agent and check sandboxes alone.
+    const granted = hostsOf(ticket).map((h) => h.host);
+    if (granted.length > 0) recordEvent(db, { kind: "network.granted", ticketId, runId: run.id, data: { hosts: granted } });
+    // A ticket the owner allowed to change CI (task 17): its guard hook lets it, and its checks flag the change.
+    const allowCi = ticket.ci !== null;
+    const plan = { ...planFor(deps, ws, manifest, "implement", granted), allowCi };
     // A job's ticket keeps to the job's own per-run budget, if that's lower.
     const jobUsd = jobBudget(deps.home, ticket);
     const agent = await runAgent(deps, run, { ...plan, agent: chosen.agent, spendUsd: Math.min(plan.spendUsd, jobUsd ?? Infinity) });
@@ -271,6 +285,12 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     const result = readResult(ws.root, "implement");
     recordEvent(db, { kind: "result", ticketId, runId: run.id, data: result.ok ? { ...result.value } : { errors: result.errors } });
     if (!result.ok) return end("needs_you", "failed", `${RESULT_PATH} is invalid: ${result.errors.join("; ")}`);
+    const step = result.value.owner_step;
+    if (step !== undefined) {
+      // Its folder is kept: once the owner answers, the next run resumes from these commits (resume.ts).
+      setOwnerStep(db, ticketId, step);
+      return end("needs_you", "stopped", ownerStepReason(step.where));
+    }
     if (result.value.outcome !== "success") {
       const why = result.value.notes ?? result.value.summary;
       problem("blocker", `An agent in ${manifest.project} was blocked: ${why.split("\n")[0]!.slice(0, 120)}`, why, `#${ticketId} ${ticket.title}`);
@@ -285,11 +305,12 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       runner: deps.runner,
       ws,
       commits,
-      egress: checkEgress(manifest),
+      egress: checkEgress(manifest, granted),
+      ciAllowed: allowCi,
       instance: deps.config.instance,
       paths: { never_touch: manifest.never_touch, always_needs_you: manifest.always_needs_you },
       accept: ticket.accept,
-      ...SANDBOX_CAPS,
+      ...sandboxCaps(deps.config),
       timeoutMs: CHECK_TIMEOUT_MS,
       ...(deps.gitleaks !== undefined && { gitleaks: deps.gitleaks }),
     });
@@ -331,6 +352,19 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       } else review = r.result;
     }
 
+    // The owner's brief (Phase 4 task 5): from the code review when it wrote one, else from its own
+    // read-only run when the manifest's reviews include "brief". One that won't come is logged, never a reason to hold the change back.
+    let brief = review?.brief ?? null;
+    let briefBy = "code_review";
+    if (brief === null && manifest.reviews.includes("brief")) {
+      const b = await runStage(deps, ticketId, "brief", await renderChange(ws, commits));
+      if (aborted(deps)) return stopped();
+      if (b.ok) brief = b.result.brief;
+      else recordEvent(db, { kind: "brief.failed", ticketId, runId: run.id, data: { reason: b.reason } });
+      briefBy = "brief";
+    }
+    if (brief !== null) recordEvent(db, { kind: "brief", ticketId, runId: run.id, data: { ...brief, by: briefBy } });
+
     // An epic's child is merged into the epic's branch instead of getting a PR; the epic gets one PR when they're all in.
     // One that touches an always-needs-you path (such as .forge/rules/) gets its own PR, which waits for the owner, even inside an epic.
     if (ticket.parent_id !== null && needsReview(checks).length === 0) {
@@ -357,7 +391,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       }
     }
 
-    const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.spendUsd, credentials: deps.credentials, github: deps.github });
+    const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.spendUsd, credentials: deps.credentials, ciCredentials: deps.ciCredentials, github: deps.github, brief });
     // The PRs exist now: a review that won't post, or a folder that won't delete, is logged, not a failed ticket.
     if (review !== null || reviewTrouble !== null) {
       for (const p of prs) {
@@ -392,15 +426,17 @@ export interface AgentPlan {
   spendUsd: number;
   /** The spend caps that apply, read again after each model call. */
   caps: () => Headroom[];
+  /** The owner approved this ticket to change CI. */
+  allowCi?: boolean;
 }
 
-/** A stage's plan from its project's manifest. */
-function planFor(deps: FlowDeps, ws: Workspace, manifest: Manifest, stage: StageName): AgentPlan {
+/** A stage's plan from its project's manifest, with any hosts the owner granted the ticket. */
+function planFor(deps: FlowDeps, ws: Workspace, manifest: Manifest, stage: StageName, granted: readonly string[] = []): AgentPlan {
   return {
     root: ws.root,
     ticketId: ws.ticketId,
     project: manifest.project,
-    egress: agentEgress(manifest, deps.agent.hosts),
+    egress: agentEgress(manifest, deps.agent.hosts, granted),
     agent: agentFor(stage, manifest),
     minutes: manifest.limits.minutes_per_run,
     spendUsd: manifest.limits.spend_per_run_usd,
@@ -427,7 +463,7 @@ async function runAgentIn(deps: FlowDeps, run: Run, plan: AgentPlan, mcp: { port
     name,
     mount: plan.root,
     egress: mcp === null ? plan.egress : [...plan.egress, `localhost:${mcp.port}`],
-    ...SANDBOX_CAPS,
+    ...sandboxCaps(deps.config),
     env: {},
     kind: deps.agent.sandboxKind,
   });
@@ -457,6 +493,7 @@ async function runAgentIn(deps: FlowDeps, run: Run, plan: AgentPlan, mcp: { port
       promptFile: PROMPT_PATH,
       model,
       ...(mcp !== null && { mcp: { url: `http://${runner.hostAlias ?? "127.0.0.1"}:${mcp.port}/mcp`, token: mcp.token } }),
+      ...(plan.allowCi === true && { allowCi: true }),
     });
     for await (const e of agent.events) {
       if (e.kind === "usage") {
