@@ -38,6 +38,8 @@ export interface Ticket {
   paths: string;
   /** Hosts granted to this ticket's sandboxes beyond the manifest's egress, as JSON TicketHost[]. */
   hosts: string;
+  /** Why the owner allowed this ticket to change CI; null, the default, means it may not. */
+  ci: string | null;
   /** An epic's plan, as JSON; null until the planner writes one. */
   plan: string | null;
   /** The epics the planner split a too-big epic into, as JSON PlannedEpic[]; null unless it did. */
@@ -97,18 +99,20 @@ export interface NewTicket {
   title: string;
   body?: string;
   accept?: string;
+  /** The owner allows it to change CI, and why (Phase 4 task 17). */
+  ci?: string;
 }
 
 export function addTicket(db: Db, t: NewTicket, at: Date = new Date()): Ticket {
   const now = at.toISOString();
   return db.transaction(() => {
     const row = db
-      .query<Ticket, [string, string, string, string | null, string, string]>(
-        `INSERT INTO tickets (project, title, body, accept, state, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'queued', ?, ?) RETURNING *`,
+      .query<Ticket, [string, string, string, string | null, string | null, string, string]>(
+        `INSERT INTO tickets (project, title, body, accept, ci, state, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?) RETURNING *`,
       )
-      .get(t.project, t.title, t.body ?? "", t.accept ?? null, now, now) as Ticket;
-    recordEvent(db, { kind: "ticket.added", ticketId: row.id, data: { project: t.project, title: t.title } }, at);
+      .get(t.project, t.title, t.body ?? "", t.accept ?? null, t.ci ?? null, now, now) as Ticket;
+    recordEvent(db, { kind: "ticket.added", ticketId: row.id, data: { project: t.project, title: t.title, ...(t.ci !== undefined && { ci: t.ci }) } }, at);
     return row;
   })();
 }

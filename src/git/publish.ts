@@ -2,7 +2,7 @@
  * The last step of a run: push each changed repo's `agent/<ticket-id>` branch
  * and open its PR. Only ever called after every check passed.
  */
-import { checkLine, needsReview, type ChecksOutcome } from "../checks/index";
+import { checkLine, ciRepos, needsReview, type ChecksOutcome } from "../checks/index";
 import type { Db } from "../core/db";
 import { recordEvent } from "../core/events";
 import { recordPr } from "../core/prs";
@@ -23,6 +23,8 @@ export interface PublishInput {
   /** Spend for this run in USD, or null when it isn't known. */
   spendUsd: number | null;
   credentials?: Credentials | undefined;
+  /** For a repo whose commits change CI with the owner's leave; nothing else uses it (credentials.ts). */
+  ciCredentials?: Credentials | undefined;
   github: GitHubClient;
 }
 
@@ -37,10 +39,13 @@ export async function publish(input: PublishInput): Promise<Published[]> {
   const changed = ws.repos.filter((r) => (input.commits.get(r.dir) ?? []).length > 0);
   if (changed.length === 0) throw new Error("refusing to publish: no commits");
 
+  const ci = ciRepos(input.checks);
+  if (ci.length > 0 && input.ciCredentials === undefined) throw new Error("this ticket changes CI, which needs the CI credential (secrets/ci-token), and Forge has none");
   const out: Published[] = [];
   for (const repo of changed) {
-    await pushBranch(repo, ws.branch, await tokenForUrl(input.credentials, repo.url));
-    recordEvent(db, { kind: "push", ticketId: ticket.id, runId: ws.runId, data: { repo: repo.name, branch: ws.branch } });
+    const changesCi = ci.includes(repo.dir);
+    await pushBranch(repo, ws.branch, await tokenForUrl(changesCi ? input.ciCredentials : input.credentials, repo.url));
+    recordEvent(db, { kind: "push", ticketId: ticket.id, runId: ws.runId, data: { repo: repo.name, branch: ws.branch, ...(changesCi && { ci: true }) } });
 
     const pr = await input.github.createPullRequest({
       repo: repo.name,

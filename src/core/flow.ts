@@ -57,6 +57,8 @@ export interface FlowDeps {
   github: GitHubClient;
   /** GitHub tokens for cloning private repos and the push. Never enter a sandbox. */
   credentials?: Credentials;
+  /** For pushing a change to CI the owner allowed (Phase 4 task 17); nothing else uses it. */
+  ciCredentials?: Credentials;
   gitleaks?: string;
   /**
    * Aborted to stop the run: its sandbox is stopped. With reason OWNER_STOP
@@ -255,7 +257,9 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     // Hosts the owner granted this ticket with its plan (task 16), in its agent and check sandboxes alone.
     const granted = hostsOf(ticket).map((h) => h.host);
     if (granted.length > 0) recordEvent(db, { kind: "network.granted", ticketId, runId: run.id, data: { hosts: granted } });
-    const plan = planFor(deps, ws, manifest, "implement", granted);
+    // A ticket the owner allowed to change CI (task 17): its guard hook lets it, and its checks flag the change.
+    const allowCi = ticket.ci !== null;
+    const plan = { ...planFor(deps, ws, manifest, "implement", granted), allowCi };
     // A job's ticket keeps to the job's own per-run budget, if that's lower.
     const jobUsd = jobBudget(deps.home, ticket);
     const agent = await runAgent(deps, run, { ...plan, agent: chosen.agent, spendUsd: Math.min(plan.spendUsd, jobUsd ?? Infinity) });
@@ -301,6 +305,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       ws,
       commits,
       egress: checkEgress(manifest, granted),
+      ciAllowed: allowCi,
       paths: { never_touch: manifest.never_touch, always_needs_you: manifest.always_needs_you },
       accept: ticket.accept,
       ...SANDBOX_CAPS,
@@ -371,7 +376,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       }
     }
 
-    const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.spendUsd, credentials: deps.credentials, github: deps.github });
+    const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.spendUsd, credentials: deps.credentials, ciCredentials: deps.ciCredentials, github: deps.github });
     // The PRs exist now: a review that won't post, or a folder that won't delete, is logged, not a failed ticket.
     if (review !== null || reviewTrouble !== null) {
       for (const p of prs) {
@@ -406,6 +411,8 @@ export interface AgentPlan {
   spendUsd: number;
   /** The spend caps that apply, read again after each model call. */
   caps: () => Headroom[];
+  /** The owner approved this ticket to change CI. */
+  allowCi?: boolean;
 }
 
 /** A stage's plan from its project's manifest, with any hosts the owner granted the ticket. */
@@ -471,6 +478,7 @@ async function runAgentIn(deps: FlowDeps, run: Run, plan: AgentPlan, mcp: { port
       promptFile: PROMPT_PATH,
       model,
       ...(mcp !== null && { mcp: { url: `http://${runner.hostAlias ?? "127.0.0.1"}:${mcp.port}/mcp`, token: mcp.token } }),
+      ...(plan.allowCi === true && { allowCi: true }),
     });
     for await (const e of agent.events) {
       if (e.kind === "usage") {

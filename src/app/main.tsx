@@ -580,6 +580,8 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
   const [project, setProject] = useState(p.initial !== null && p.projects.includes(p.initial) ? p.initial : (p.projects.find((x) => x !== "example") ?? p.projects[0] ?? ""));
   const [text, setText] = useState("");
   const [accept, setAccept] = useState("");
+  // Empty: the ticket may not change CI. Text: it may, and this is why (Phase 4 task 17).
+  const [ci, setCi] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const box = useFocus<HTMLTextAreaElement>();
@@ -590,12 +592,13 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
   const [later, setLater] = useState(false);
   const submit = () => {
     if (title.trim() === "" || busy) return;
+    if (ci !== null && ci.trim() === "") return setError("Say why it may change CI, or untick it.");
     setBusy(true);
     (later
       ? api.addToBacklog(project, text)
       : idea
         ? api.addIdea(text)
-        : api.addTicket({ project, title: title.trim(), body: rest.join("\n").trim(), accept: accept.trim() })
+        : api.addTicket({ project, title: title.trim(), body: rest.join("\n").trim(), accept: accept.trim(), ...(ci !== null && { ci: ci.trim() }) })
     ).then(
       (r) => p.added(r.ticket.id, project),
       (e: unknown) => {
@@ -645,6 +648,15 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
           onKeyDown={keys}
         />
       )}
+      {!idea && !later && ci !== null && (
+        <input
+          aria-label="Why it may change CI"
+          placeholder="Why it may change .github/workflows/ (its PR always waits for you)"
+          value={ci}
+          onInput={(e) => setCi((e.target as HTMLInputElement).value)}
+          onKeyDown={keys}
+        />
+      )}
       {error !== null && <span class="field-problem">{error}</span>}
       <div class="entry-foot">
         <select aria-label="Project" value={project} onChange={(e) => setProject((e.target as HTMLSelectElement).value)}>
@@ -656,6 +668,11 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
         <label class="hint">
           <input type="checkbox" checked={later} onChange={(e) => setLater((e.target as HTMLInputElement).checked)} /> Park in the backlog
         </label>
+        {!idea && !later && (
+          <label class="hint" title="Let this ticket change .github/workflows/; its PR always waits for you">
+            <input type="checkbox" checked={ci !== null} onChange={(e) => setCi((e.target as HTMLInputElement).checked ? "" : null)} /> May change CI
+          </label>
+        )}
         <span class="hint">⌘↩ to add, Esc to cancel</span>
         <button type="submit" class="btn primary" disabled={title.trim() === "" || busy}>
           {later ? "Add to backlog" : idea ? "Add idea" : "Add ticket"}
@@ -869,6 +886,7 @@ function Plan({ item }: { item: Item }) {
             <p class="sub">{c.accept === null ? "No acceptance command" : <>Done when <code>{c.accept}</code> passes</>}</p>
             {c.depends_on.length > 0 && <p class="sub">After {c.depends_on.map((k) => plan.find((x) => x.key === k)?.title ?? k).join(", ")}</p>}
             {(c.owner_step ?? null) !== null && <p class="sub">Needs you partway: {c.owner_step}</p>}
+            {(c.ci ?? null) !== null && <p class="sub">May change CI: {c.ci}</p>}
             {(c.hosts ?? []).length > 0 && (
               <p class="sub">
                 Also reaches {(c.hosts ?? []).map((h) => <><code>{h.host}</code> ({h.why})</>).reduce<ComponentChildren[]>((a, x, i) => (i === 0 ? [x] : [...a, ", ", x]), [])}
