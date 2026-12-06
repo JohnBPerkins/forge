@@ -173,6 +173,32 @@ interface Rows {
 
 const inPick = (p: Picked, k: Key | null) => p !== null && k !== null && p.side === k.side && k.line >= p.start && k.line <= p.end;
 
+/**
+ * A line number you can comment from, by mouse or keyboard: one Tab stop per
+ * file (its first line), arrow keys move between lines, Enter picks one and
+ * Shift-Enter (or shift-click) extends it into a range.
+ */
+function LineButton({ k, n, rows, first }: { k: Key; n: number | null; rows: Rows; first: boolean }) {
+  return (
+    <button
+      type="button"
+      class="ln-btn"
+      tabIndex={first ? 0 : -1}
+      aria-label={`Comment on ${k.side === "LEFT" ? "old " : ""}line ${k.line}`}
+      onClick={(e) => rows.pick(k, e.shiftKey)}
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        const table = e.currentTarget.closest("table");
+        const all = table === null ? [] : Array.from(table.querySelectorAll<HTMLButtonElement>(".ln-btn"));
+        all[all.indexOf(e.currentTarget) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+        e.preventDefault();
+      }}
+    >
+      {num(n)}
+    </button>
+  );
+}
+
 function Composer({ at, add, cancel }: { at: string; add: (body: string) => void; cancel: () => void }) {
   const [text, setText] = useState("");
   const submit = () => text.trim() !== "" && add(text.trim());
@@ -211,25 +237,21 @@ function Unified({ f, rows }: { f: File; rows: Rows }) {
         <col class="ln-col" />
         <col />
       </colgroup>
-      {f.hunks.map((h) => {
+      {f.hunks.map((h, hi) => {
         const p = pairs(h.lines);
         return (
           <tbody>
             <tr class="hunk">
               <td colSpan={3}>{h.header}</td>
             </tr>
-            {h.lines.map((l) => {
+            {h.lines.map((l, li) => {
               const k = keyOf(l);
-              const pick = (e: MouseEvent) => rows.pick(k, e.shiftKey);
+              const first = hi === 0 && li === 0;
               return (
                 <>
                   <tr class={`${l.kind === "+" ? "add" : l.kind === "-" ? "del" : ""}${inPick(rows.picked, k) ? " picked" : ""}`}>
-                    <td class="ln pick" title="Comment on this line; shift-click for a range" onClick={pick}>
-                      {num(l.old)}
-                    </td>
-                    <td class="ln pick" title="Comment on this line; shift-click for a range" onClick={pick}>
-                      {num(l.new)}
-                    </td>
+                    <td class="ln">{k.side === "LEFT" ? <LineButton k={k} n={l.old} rows={rows} first={first} /> : num(l.old)}</td>
+                    <td class="ln">{k.side === "RIGHT" ? <LineButton k={k} n={l.new} rows={rows} first={first} /> : num(l.new)}</td>
                     <td class="code">
                       <span class="sign">{l.kind}</span>
                       <Code line={l} other={p.get(l)} lang={lang} />
@@ -256,7 +278,7 @@ function Split({ f, rows: cm }: { f: File; rows: Rows }) {
         <col class="ln-col" />
         <col />
       </colgroup>
-      {f.hunks.map((h) => {
+      {f.hunks.map((h, hi) => {
         const p = pairs(h.lines);
         // Rows: context on both sides; a run of removed and added lines side by side.
         const rows: [Line | null, Line | null][] = [];
@@ -273,22 +295,30 @@ function Split({ f, rows: cm }: { f: File; rows: Rows }) {
           while (h.lines[i]?.kind === "+") add.push(h.lines[i++]!);
           for (let k = 0; k < Math.max(del.length, add.length); k++) rows.push([del[k] ?? null, add[k] ?? null]);
         }
-        const side = (l: Line | null, n: number | null) =>
-          l === null ? (
+        // The file's one Tab stop: the first line number drawn.
+        let firstDone = hi > 0;
+        const side = (l: Line | null, n: number | null) => {
+          if (l === null) {
+            return (
+              <>
+                <td class="ln" />
+                <td class="code empty" />
+              </>
+            );
+          }
+          const first = !firstDone;
+          firstDone = true;
+          return (
             <>
-              <td class="ln" />
-              <td class="code empty" />
-            </>
-          ) : (
-            <>
-              <td class="ln pick" title="Comment on this line; shift-click for a range" onClick={(e) => cm.pick(keyOf(l), e.shiftKey)}>
-                {num(n)}
+              <td class="ln">
+                <LineButton k={keyOf(l)} n={n} rows={cm} first={first} />
               </td>
               <td class={`code ${l.kind === "+" ? "add" : l.kind === "-" ? "del" : ""}${inPick(cm.picked, keyOf(l)) ? " picked" : ""}`}>
                 <Code line={l} other={p.get(l)} lang={lang} />
               </td>
             </>
           );
+        };
         return (
           <tbody>
             <tr class="hunk">

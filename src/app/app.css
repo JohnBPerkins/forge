@@ -10,7 +10,8 @@
   --text-body: #e0e0e0;
   --text-soft: #d6d6d6;
   --text-2: #9a9a9a;
-  --text-3: #888888;
+  /* #949494 and #8a8a8a, up from #888888 and #6f6f6f: the lowest that pass WCAG AA (4.5:1) on the panels they sit on (Phase 4 task 13). */
+  --text-3: #949494;
   --accent: #1a62d6;
   --accent-icon: #4c9aff;
   --button: #5a5a5a;
@@ -18,7 +19,7 @@
   --stop: #ff8e84;
   --pass: #5fc27e;
   --log-bg: #151515;
-  --log-time: #6f6f6f;
+  --log-time: #8a8a8a;
   --group: #262626;
   --group-ring: #343434;
   --entry: #2a2a2a;
@@ -68,7 +69,8 @@ a:hover { color: #7db5ff; }
   overflow-y: auto;
 }
 .nav-group { display: flex; flex-direction: column; gap: 2px; }
-.nav-heading { padding: 0 8px 3px; font-size: 11px; font-weight: 600; color: var(--text-3); }
+/* --text-2, not --text-3: #888 on the sidebar is 4.2:1, under WCAG AA's 4.5:1 (axe, Phase 4 task 13). */
+.nav-heading { padding: 0 8px 3px; font-size: 11px; font-weight: 600; color: var(--text-2); }
 .nav {
   display: flex;
   align-items: center;
@@ -152,7 +154,7 @@ a:hover { color: #7db5ff; }
 .row-top { display: flex; gap: 8px; align-items: baseline; }
 .row-title { flex: 1 1 auto; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-dim { color: var(--text-2); font-size: 12px; }
-.row.on .row-dim { color: rgba(255, 255, 255, 0.78); }
+.row.on .row-dim { color: rgba(255, 255, 255, 0.9); }
 .row-time { flex: 0 0 auto; }
 .row-preview { line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .row-bar { display: block; height: 3px; margin-top: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
@@ -199,6 +201,8 @@ a:hover { color: #7db5ff; }
 .entry-foot { display: flex; align-items: center; gap: 8px; }
 .entry select { height: 24px; border: 0; border-radius: 5px; background: var(--button); color: var(--button-text); padding: 0 6px; }
 .hint { font-size: 11px; color: var(--text-3); }
+/* A control inside dim text keeps the normal text colour: dim on its face falls under WCAG AA. */
+.hint input, .hint select, .group-foot select { color: var(--text); }
 .entry-foot .btn { margin-left: auto; }
 .field-problem { font-size: 11px; color: var(--stop); }
 
@@ -218,7 +222,8 @@ a:hover { color: #7db5ff; }
 }
 .btn:hover { color: var(--button-text); filter: brightness(1.08); }
 .btn.primary { background: var(--accent); color: #ffffff; font-weight: 500; box-shadow: 0 0.5px 0 rgba(255, 255, 255, 0.25) inset, 0 1px 1px rgba(0, 0, 0, 0.4); }
-.btn.stop { color: var(--stop); }
+/* A darker face than other buttons: the stop colour on --button is 3.1:1, under WCAG AA. */
+.btn.stop { color: var(--stop); background: #3d3d3d; }
 .btn:disabled { opacity: 0.5; filter: none; }
 
 /* Detail */
@@ -417,7 +422,7 @@ input.narrow { width: 4em; }
 .settings-head h1 { margin: 0; font-size: 13px; }
 .settings-tabs { display: flex; gap: 4px; }
 .settings-tabs button { min-width: 72px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); }
-.settings-tabs button.on { background: var(--nav-on); color: var(--accent-icon); }
+.settings-tabs button.on { background: var(--nav-on); color: #79b3ff; }
 .settings-body { padding: 22px 28px 32px; display: flex; flex-direction: column; gap: 20px; max-width: 680px; width: 100%; box-sizing: border-box; align-self: center; }
 .stepper { display: inline-flex; align-items: center; border-radius: 6px; background: var(--button); overflow: hidden; }
 .stepper button { width: 28px; height: 24px; border: 0; background: transparent; color: var(--text); }
@@ -509,7 +514,8 @@ input.narrow { width: 4em; }
 .diff-view { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
 .diff-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .diff-modes { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
-.btn.on { background: var(--nav-on); color: var(--accent-icon); }
+/* Lighter than --accent-icon, which is 4.2:1 on this face. */
+.btn.on { background: var(--nav-on); color: #79b3ff; }
 .diff-pager { display: flex; gap: 6px; align-items: center; }
 .diff-pager select { flex: 1; min-width: 0; }
 .diff-file { border-radius: 8px; background: var(--log-bg); box-shadow: 0 0 0 1px var(--group-ring); overflow: hidden; }
@@ -530,8 +536,12 @@ input.narrow { width: 4em; }
 .diff tr.hunk td { padding: 2px 8px; color: var(--text-3); background: rgba(255, 255, 255, 0.03); }
 .diff mark.wd-add { background: rgba(95, 194, 126, 0.3); color: inherit; border-radius: 2px; }
 .diff mark.wd-del { background: rgba(255, 142, 132, 0.3); color: inherit; border-radius: 2px; }
-.diff td.ln.pick { cursor: pointer; }
-.diff td.ln.pick:hover { color: var(--accent-icon); }
+/* Asking first before an action that can't be undone (Phase 4 task 13). */
+.confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.confirm span { font-weight: 500; overflow-wrap: anywhere; }
+.diff .ln-btn { all: unset; display: block; width: 100%; text-align: right; cursor: pointer; border-radius: 3px; }
+.diff .ln-btn:hover { color: var(--accent-icon); }
+.diff .ln-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .diff tr.picked td, .diff td.code.picked { box-shadow: inset 2px 0 0 var(--accent); }
 .diff tr.comment-row td { padding: 6px 10px; background: var(--group); font-family: var(--font); white-space: normal; }
 .comment { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; }
@@ -543,5 +553,7 @@ input.narrow { width: 4em; }
 .mono { font-family: var(--mono); letter-spacing: 0.05em; }
 .hl-kw { color: #c792ea; }
 .hl-str { color: #c3e88d; }
-.hl-com { color: #6f6f6f; font-style: italic; }
+.hl-com { color: #8c8c8c; font-style: italic; }
+/* A changed word's highlight is the contrast that matters there: its text keeps the line's colour. */
+.diff mark, .diff mark span { color: var(--text); }
 .hl-num { color: #f78c6c; }
