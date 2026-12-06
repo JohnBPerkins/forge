@@ -356,4 +356,12 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE tickets ADD COLUMN split TEXT;
     `,
   },
+  {
+    id: 16,
+    name: "ticket hosts",
+    sql: `
+      -- Hosts the owner granted this ticket beyond its manifest's egress, with plan approval (Phase 4 task 16), as JSON.
+      ALTER TABLE tickets ADD COLUMN hosts TEXT NOT NULL DEFAULT '[]';
+    `,
+  },
 ];

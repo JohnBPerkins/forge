@@ -18,7 +18,7 @@
 import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { runStage, SHUTDOWN_REASON, type FlowDeps, type FlowOutcome } from "./flow";
-import { loadManifest, type Manifest } from "./manifest";
+import { hostProblem, loadManifest, type Manifest } from "./manifest";
 import type { PlannedEpic, PlannedTicket } from "./result";
 import { renderPlan, renderSplit, returnOrWait } from "./reviews";
 import { requeueOrFail } from "./resume";
@@ -33,13 +33,17 @@ export class EpicError extends Error {
   override name = "EpicError";
 }
 
-/** Problems with a plan against its project: paths outside its repos. */
+/** Problems with a plan against its project: paths outside its repos, hosts no sandbox may have. */
 export function planProblems(plan: PlannedTicket[], manifest: Manifest): string[] {
   const dirs = manifest.repos.map((r) => r.dir);
   const problems: string[] = [];
   for (const c of plan) {
     const outside = c.paths.filter((p) => !dirs.some((d) => p === d || p.startsWith(`${d}/`)));
     if (outside.length > 0) problems.push(`"${c.key}" declares paths outside the project's repos (${dirs.join(", ")}): ${outside.join(", ")}`);
+    for (const h of c.hosts ?? []) {
+      const problem = hostProblem(h.host, false);
+      if (problem !== null) problems.push(`"${c.key}" asks for host "${h.host}", which ${problem}`);
+    }
   }
   return problems;
 }
@@ -136,12 +140,13 @@ export function approveEpic(db: Db, home: string, epicId: number, by = "owner", 
     for (const [i, c] of dependencyOrder(plan).entries()) {
       const now = at.toISOString();
       const row = db
-        .query<Ticket, [string, string, string, string | null, number, string, string, string, string, string]>(
+        .query<Ticket, [string, string, string, string | null, number, string, string, string, string, string, string]>(
           // Approved by the owner just now: unblocked, so they go first.
-          `INSERT INTO tickets (type, project, title, body, accept, parent_id, depends_on, paths, depth, state, unblocked_at, created_at, updated_at)
-           VALUES ('ticket', ?, ?, ?, ?, ?, ?, ?, 1, 'queued', ?, ?, ?) RETURNING *`,
+          `INSERT INTO tickets (type, project, title, body, accept, parent_id, depends_on, paths, hosts, depth, state, unblocked_at, created_at, updated_at)
+           VALUES ('ticket', ?, ?, ?, ?, ?, ?, ?, ?, 1, 'queued', ?, ?, ?) RETURNING *`,
         )
-        .get(epic.project, c.title, c.body, c.accept, epicId, JSON.stringify(c.depends_on.map((k) => ids.get(k))), JSON.stringify(c.paths), now, now, now) as Ticket;
+        // Plans made before task 16 have no hosts.
+        .get(epic.project, c.title, c.body, c.accept, epicId, JSON.stringify(c.depends_on.map((k) => ids.get(k))), JSON.stringify(c.paths), JSON.stringify(c.hosts ?? []), now, now, now) as Ticket;
       ids.set(c.key, row.id);
       recordEvent(db, { kind: "ticket.added", ticketId: row.id, data: { project: epic.project, title: c.title, epic: epicId } }, at);
       children.push(i < limit ? row : transition(db, row.id, "needs_you", `over epic #${epicId}'s limit of ${limit} tickets; queue it if you want it`, at));
