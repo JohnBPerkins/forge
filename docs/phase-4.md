@@ -74,6 +74,10 @@ Out:
   - **Reject** closes the PR and the ticket.
   - **Keys:** j and k move between files, v marks one viewed, and ⇧A, ⇧S and ⇧R approve, send back and reject.
   - **Checked:** the send-back half by a test through the real flow. The approval counting toward the ruleset is checked on validator once released.
+  - **Added after merging (owner's ask, 2026-12-06):**
+    - Draft comments are kept in `state.db` (migration 23), so they survive a reload and show on every device. A decision sends them and clears what it sent.
+    - The viewer shows what's been said on the PR on GitHub. Line comments appear on their lines, with replies as a thread. Reviews, the conversation, and comments on lines not shown (outdated, or outside "since your last review") appear under "On GitHub".
+    - It's read-only: replying from Forge isn't built.
 
 - [x] **7. Typed artifacts: quiz and report**
   Agents publish artifacts through a `publish_artifact` tool on Forge's MCP endpoint (Phase 3 task 5): content and a type, stored with a version and linked to the run, ticket and project. Republishing adds a version; old ones stay viewable. Only typed artifacts in this phase: the agent produces data and Forge's own templates draw it. A quiz has questions, options and explanations; Forge shuffles them, hides the key, grades and stores results. A report has sections of text, tables and charts. Artifacts open in the app on the Mac and phone, and can be linked from a brief, a PR, a decision, a problem or a backlog item. Contents are scanned for secrets before they're stored.

@@ -204,6 +204,17 @@ egress: [api.anthropic.com, github.com, registry.npmjs.org]
 
   const github = new FakeGitHubClient();
   github.responses.set("/repos/you/site/pulls/31", { head: { ref: `agent/${shipped}` }, base: { ref: "main" } });
+  // What's been said on the PR on GitHub: a thread on a line, an outdated comment, a review and the conversation.
+  const by = (login: string) => ({ login });
+  github.responses.set("/repos/you/site/pulls/31/comments?per_page=100&page=1", [
+    { id: 501, user: by("a-reviewer"), body: "Should the feed be capped at 20?", created_at: ago(55).toISOString(), html_url: "https://github.com/you/site/pull/31#discussion_r501", path: "src/feed.ts", line: 7, side: "RIGHT" },
+    { id: 502, user: by("you"), body: "Yes, readers only fetch the latest.", created_at: ago(50).toISOString(), html_url: "https://github.com/you/site/pull/31#discussion_r502", path: "src/feed.ts", line: 7, side: "RIGHT", in_reply_to_id: 501 },
+    { id: 503, user: by("a-reviewer"), body: "Typo in the comment.", created_at: ago(58).toISOString(), html_url: "https://github.com/you/site/pull/31#discussion_r503", path: "src/posts.ts", line: null, side: "RIGHT" },
+  ]);
+  github.responses.set("/repos/you/site/pulls/31/reviews?per_page=100&page=1", [
+    { user: by("a-reviewer"), body: "Looks close; one question on the cap.", state: "COMMENTED", submitted_at: ago(55).toISOString(), html_url: "https://github.com/you/site/pull/31#pullrequestreview-1" },
+  ]);
+  github.responses.set("/repos/you/site/issues/31/comments?per_page=100&page=1", [{ user: by("you"), body: "Checking this tonight.", created_at: ago(40).toISOString(), html_url: "https://github.com/you/site/pull/31#issuecomment-1" }]);
   // A stand-in github.com for signing in: the code is accepted on the first poll.
   const fakeSignIn: Record<string, unknown> = {
     "/login/device/code": { device_code: "demo", user_code: "DEMO-CODE", verification_uri: "https://github.com/login/device", expires_in: 900, interval: 1 },

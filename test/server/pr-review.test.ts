@@ -101,4 +101,27 @@ describe("POST /api/tickets/:id/review", () => {
     expect(r.status).toBe(200);
     expect(r.body.ticket).toMatchObject({ state: "queued", note: "Louder.\n\nComments on the pull request:\n- site/hello.txt, line 1: Shout it." });
   });
+
+  test("draft comments are kept on the server between requests, and Send back sends them", async () => {
+    const f = await forge();
+    const added = await f.call("POST", `/api/tickets/${f.ticketId}/drafts`, { repo: "you/site", path: "hello.txt", line: 1, side: "RIGHT", body: "Shout it." });
+    expect(added.status).toBe(201);
+    const other = await f.call("POST", `/api/tickets/${f.ticketId}/drafts`, { repo: "you/site", path: "hello.txt", line: 1, side: "RIGHT", body: "Never mind." });
+    await f.call("DELETE", `/api/tickets/${f.ticketId}/drafts/${(other.body.draft as { id: number }).id}`);
+    // As a reload would: read them back.
+    expect(((await f.call("GET", `/api/tickets/${f.ticketId}/drafts`)).body.drafts as { body: string }[]).map((d) => d.body)).toEqual(["Shout it."]);
+    expect((await f.call("POST", `/api/tickets/${f.ticketId}/drafts`, { repo: "you/site", path: "hello.txt", line: 0, side: "RIGHT", body: "x" })).status).toBe(400);
+    const r = await f.call("POST", `/api/tickets/${f.ticketId}/review`, { action: "send_back", note: "Louder." });
+    expect(r.body.ticket).toMatchObject({ state: "queued", note: "Louder.\n\nComments on the pull request:\n- site/hello.txt, line 1: Shout it." });
+    expect((await f.call("GET", `/api/tickets/${f.ticketId}/drafts`)).body.drafts).toEqual([]);
+  });
+
+  test("a draft holding a secret stops the send-back, and stays to be fixed", async () => {
+    const f = await forge();
+    await f.call("POST", `/api/tickets/${f.ticketId}/drafts`, { repo: "you/site", path: "hello.txt", line: 1, side: "RIGHT", body: `use ${plantedAwsKey()}` });
+    const r = await f.call("POST", `/api/tickets/${f.ticketId}/review`, { action: "send_back", note: "" });
+    expect(r.status).toBe(400);
+    expect(f.github.ownerReviews).toEqual([]);
+    expect((await f.call("GET", `/api/tickets/${f.ticketId}/drafts`)).body.drafts).toHaveLength(1);
+  });
 });

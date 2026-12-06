@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { FakeAgent } from "../../src/agents/fake";
 import { ticketEvents } from "../../src/core/events";
 import { runTicket } from "../../src/core/flow";
-import { decidePr, reviewNote, type PrDecision } from "../../src/core/pr-review";
+import { addDraft, decidePr, listDrafts, removeDraft, reviewNote, type PrDecision } from "../../src/core/pr-review";
 import { ticketPrs } from "../../src/core/prs";
 import { ticketDiff } from "../../src/core/review";
 import { getTicket, transition } from "../../src/core/tickets";
@@ -41,6 +41,30 @@ describe("reviewNote", () => {
     expect(note).toBe(
       "Close, but the feed needs a date.\n\nComments on the pull request:\n- site/src/feed.ts, line 7: Add pubDate here.\n- site/src/feed.ts, lines 3-9: Escape the titles.\n- site/src/old.ts, line 2 of the old version: Keep this check.",
     );
+  });
+});
+
+describe("draft comments", () => {
+  test("are kept until a decision sends them, then cleared; only the fields GitHub takes are sent", async () => {
+    const r = await shipped();
+    const a = addDraft(r.db, r.ticketId, { repo: "you/site", path: "hello.txt", line: 1, side: "RIGHT", body: "  Use HELLO.  " }, new Date("2026-12-06T10:00:00Z"));
+    const b = addDraft(r.db, r.ticketId, { repo: "you/site", path: "hello.txt", line: 3, start_line: 1, side: "RIGHT", body: "And here." });
+    expect(listDrafts(r.db, r.ticketId)).toEqual([
+      { id: a.id, repo: "you/site", path: "hello.txt", line: 1, side: "RIGHT", body: "Use HELLO.", at: "2026-12-06T10:00:00.000Z" },
+      { id: b.id, repo: "you/site", path: "hello.txt", line: 3, start_line: 1, side: "RIGHT", body: "And here.", at: b.at },
+    ]);
+    removeDraft(r.db, r.ticketId, b.id);
+    await r.decide({ action: "send_back", note: "Louder.", comments: listDrafts(r.db, r.ticketId) });
+    expect(r.github.ownerReviews[0]!.review.comments).toEqual([{ path: "hello.txt", line: 1, side: "RIGHT", body: "Use HELLO." }]);
+    expect(listDrafts(r.db, r.ticketId)).toEqual([]);
+    expect(getTicket(r.db, r.ticketId)!.note).toContain("- site/hello.txt, line 1: Use HELLO.");
+  });
+
+  test("must be on a line of one of the ticket's open PRs", async () => {
+    const r = await shipped();
+    expect(() => addDraft(r.db, r.ticketId, { repo: "you/other", path: "a", line: 1, side: "RIGHT", body: "x" })).toThrow("no open pull request here");
+    expect(() => addDraft(r.db, r.ticketId, { repo: "you/site", path: "a", line: 1, side: "RIGHT", body: " " })).toThrow("some text");
+    expect(listDrafts(r.db, r.ticketId)).toEqual([]);
   });
 });
 

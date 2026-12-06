@@ -1485,18 +1485,26 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
   const [error, busy, act] = useAction(reload);
   const [note, setNote] = useState("");
   // The review of a PR (Phase 4 task 6): line comments, the heads shown, and whether you can approve as yourself.
-  const [comments, setComments] = useState<api.LineComment[]>([]);
+  // Your comments not sent yet live on the server, so a reload or another device finds them.
+  const [comments, setComments] = useState<api.Draft[]>([]);
   const [heads, setHeads] = useState<Record<string, string>>({});
   const [gh, setGh] = useState<{ available: boolean; login: string | null } | null>(null);
+  const loadDrafts = () => void api.drafts(item.id).then(setComments, () => {});
   useEffect(() => {
     setComments([]);
     setNote("");
-  }, [item.id]);
+    if (item.kind === "pr") loadDrafts();
+  }, [item.id, item.kind]);
   useEffect(() => {
     if (item.kind === "pr") api.githubUser().then((u) => setGh({ available: u.available, login: u.user?.login ?? null }), () => setGh(null));
   }, [item.kind]);
-  const cm = { comments, add: (c: api.LineComment) => setComments([...comments, c]), remove: (c: api.LineComment) => setComments(comments.filter((x) => x !== c)) };
-  const decide = (action: "approve" | "send_back" | "reject") => act(() => api.review(item.id, action, note, comments, heads));
+  const cm = {
+    comments,
+    add: (c: api.LineComment) => act(() => api.addDraft(item.id, c).then((d) => setComments((cs) => [...cs, d]))),
+    remove: (c: api.Draft) => act(() => api.removeDraft(item.id, c.id).then(() => setComments((cs) => cs.filter((x) => x.id !== c.id)))),
+  };
+  // The server sends the saved comments with the decision and clears what it sent; read back what's left either way.
+  const decide = (action: "approve" | "send_back" | "reject") => act(() => api.review(item.id, action, note, heads).finally(loadDrafts));
   const canApprove = gh?.login != null;
   const rejectPr = () => ask(`Reject #${item.id}? This closes its pull request and the ticket.`, () => decide("reject"));
   const rejectTicket = () => ask(`Reject #${item.id}? It's closed and won't be done.`, () => act(() => api.reject(item.id)));

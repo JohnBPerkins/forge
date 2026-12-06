@@ -16,6 +16,7 @@
  */
 import type { GitHubUserAuth } from "../git/github-user";
 import type { LineComment } from "../git/github";
+import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { loadManifest } from "./manifest";
 import { markReviewed, ReviewError, type ReviewDeps } from "./review";
@@ -58,15 +59,61 @@ export function reviewNote(note: string, comments: OwnerComment[], dirOf: (repo:
   return parts.join("\n\n");
 }
 
+function checkComment(c: OwnerComment, prs: PrRow[]): void {
+  if (!prs.some((p) => p.repo === c.repo)) throw new ReviewError(`a comment is on ${c.repo}, which has no open pull request here`);
+  if (typeof c.path !== "string" || c.path === "" || !Number.isInteger(c.line) || c.line < 1 || (c.side !== "LEFT" && c.side !== "RIGHT") || typeof c.body !== "string" || c.body.trim() === "") {
+    throw new ReviewError("each comment needs a path, a line, a side and some text");
+  }
+  if (c.start_line !== undefined && (!Number.isInteger(c.start_line) || c.start_line < 1 || c.start_line > c.line)) throw new ReviewError("a comment's range must start before it ends");
+}
+
 function validate(d: PrDecision, prs: PrRow[]): void {
   if (!["approve", "send_back", "reject"].includes(d.action)) throw new ReviewError(`unknown action "${d.action}"`);
-  for (const c of d.comments) {
-    if (!prs.some((p) => p.repo === c.repo)) throw new ReviewError(`a comment is on ${c.repo}, which has no open pull request here`);
-    if (typeof c.path !== "string" || c.path === "" || !Number.isInteger(c.line) || c.line < 1 || (c.side !== "LEFT" && c.side !== "RIGHT") || typeof c.body !== "string" || c.body.trim() === "") {
-      throw new ReviewError("each comment needs a path, a line, a side and some text");
-    }
-    if (c.start_line !== undefined && (!Number.isInteger(c.start_line) || c.start_line < 1 || c.start_line > c.line)) throw new ReviewError("a comment's range must start before it ends");
-  }
+  for (const c of d.comments) checkComment(c, prs);
+}
+
+// --- Draft comments --------------------------------------------------------
+// Kept in state.db until a decision sends them, so they survive a reload and
+// show on every device the owner opens the PR on.
+
+export interface Draft extends OwnerComment {
+  id: number;
+  at: string;
+}
+
+interface DraftRow {
+  id: number;
+  repo: string;
+  path: string;
+  line: number;
+  start_line: number | null;
+  side: "LEFT" | "RIGHT";
+  body: string;
+  at: string;
+}
+
+const fromRow = (r: DraftRow): Draft => ({ id: r.id, repo: r.repo, path: r.path, line: r.line, ...(r.start_line !== null && { start_line: r.start_line }), side: r.side, body: r.body, at: r.at });
+
+/** A ticket's unsent comments, oldest first. */
+export function listDrafts(db: Db, ticketId: number): Draft[] {
+  return db.query<DraftRow, [number]>("SELECT id, repo, path, line, start_line, side, body, at FROM review_drafts WHERE ticket_id = ? ORDER BY id").all(ticketId).map(fromRow);
+}
+
+/** Keep a comment until the review is sent. It must be on a line of one of the ticket's open PRs. */
+export function addDraft(db: Db, ticketId: number, c: OwnerComment, at: Date = new Date()): Draft {
+  checkComment(c, ticketPrs(db, ticketId).filter((p) => p.state === "open"));
+  const start = c.start_line !== undefined && c.start_line < c.line ? c.start_line : null;
+  const row = db
+    .query<DraftRow, [number, string, string, number, number | null, string, string, string]>(
+      "INSERT INTO review_drafts (ticket_id, repo, path, line, start_line, side, body, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, repo, path, line, start_line, side, body, at",
+    )
+    .get(ticketId, c.repo, c.path, c.line, start, c.side, c.body.trim(), at.toISOString())!;
+  return fromRow(row);
+}
+
+/** Drop one unsent comment. */
+export function removeDraft(db: Db, ticketId: number, id: number): void {
+  db.run("DELETE FROM review_drafts WHERE ticket_id = ? AND id = ?", [ticketId, id]);
 }
 
 /** Carry out the owner's decision on a ticket's open PRs. */
@@ -87,10 +134,14 @@ export async function decidePr(deps: PrReviewDeps, ticketId: number, d: PrDecisi
   const body = d.note.trim() !== "" ? d.note.trim() : d.action === "approve" ? "Approved in Forge." : d.action === "send_back" ? "Sent back to the agent from Forge." : "Rejected in Forge.";
 
   for (const pr of prs) {
-    const comments = d.comments.filter((c) => c.repo === pr.repo).map(({ repo: _r, ...c }) => c);
+    const comments: LineComment[] = d.comments
+      .filter((c) => c.repo === pr.repo)
+      .map((c) => ({ path: c.path, line: c.line, ...(c.start_line !== undefined && { start_line: c.start_line }), side: c.side, body: c.body }));
     const commit = d.heads?.[pr.repo];
     await deps.github.ownerReview(pr.repo, pr.number, { event, body, comments, ...(commit !== undefined && { commit_id: commit }) }, token);
   }
+  // Posted, so no longer drafts: cleared now, so a step below that fails can't send them twice.
+  for (const c of d.comments as Partial<Draft>[]) if (typeof c.id === "number") removeDraft(db, ticketId, c.id);
   await markReviewed(deps, ticketId).catch(() => {});
   recordEvent(db, { kind: "pr.reviewed", ticketId, data: { action: d.action, by: login, as: token === null ? "app" : "owner", comments: d.comments.length, prs: prs.map((p) => `${p.repo}#${p.number}`) } });
 

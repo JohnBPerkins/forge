@@ -45,6 +45,33 @@ export interface ReviewFile extends DiffFile {
   viewed: boolean;
 }
 
+/** A comment on a line of the PR on GitHub, by anyone. */
+export interface GitHubLineComment {
+  id: number;
+  author: string;
+  body: string;
+  at: string;
+  url: string;
+  path: string;
+  /** Its line in the PR's latest diff, or null once the code under it changed (outdated). */
+  line: number | null;
+  start_line: number | null;
+  side: "LEFT" | "RIGHT";
+  /** The comment it answers, for a reply in a thread. */
+  reply_to: number | null;
+}
+
+/** A review's summary or a comment on the PR's conversation, on GitHub. */
+export interface GitHubNote {
+  kind: "review" | "comment";
+  author: string;
+  body: string;
+  at: string;
+  url: string;
+  /** A review's verdict: APPROVED, CHANGES_REQUESTED, COMMENTED or DISMISSED; null for a comment. */
+  state: string | null;
+}
+
 export interface RepoDiff {
   repo: string;
   /** The repo's folder name in run folders, which brief citations use. */
@@ -55,6 +82,8 @@ export interface RepoDiff {
   from: string;
   head: string;
   files: ReviewFile[];
+  /** What's been said on the PR on GitHub, oldest first. */
+  github: { comments: GitHubLineComment[]; notes: GitHubNote[] };
 }
 
 export interface TicketDiff {
@@ -113,6 +142,50 @@ async function fetchPr(deps: ReviewDeps, ticketId: number, pr: PrRow, manifest: 
   return { dir, head, base };
 }
 
+/** Every page of a GitHub list, up to 500 items. A 404 is an empty list. */
+async function allPages(github: GitHubClient, path: string): Promise<Record<string, unknown>[]> {
+  const out: Record<string, unknown>[] = [];
+  for (let page = 1; page <= 5; page++) {
+    const r = await github.getJson(`${path}?per_page=100&page=${page}`);
+    if (r.status === 404) break;
+    if (r.status !== 200 || !Array.isArray(r.json)) throw new ReviewError(`GitHub answered ${path} with HTTP ${r.status}`);
+    out.push(...(r.json as Record<string, unknown>[]));
+    if (r.json.length < 100) break;
+  }
+  return out;
+}
+
+const login = (u: unknown) => String((u as { login?: unknown } | null)?.login ?? "someone");
+const int = (n: unknown) => (typeof n === "number" ? n : null);
+
+/** What's been said on a PR on GitHub: comments on its lines, review summaries, and its conversation. */
+async function discussion(github: GitHubClient, pr: PrRow): Promise<RepoDiff["github"]> {
+  const base = `/repos/${pr.repo}`;
+  const [lines, reviews, issue] = await Promise.all([allPages(github, `${base}/pulls/${pr.number}/comments`), allPages(github, `${base}/pulls/${pr.number}/reviews`), allPages(github, `${base}/issues/${pr.number}/comments`)]);
+  const comments = lines.map(
+    (c): GitHubLineComment => ({
+      id: Number(c.id),
+      author: login(c.user),
+      body: String(c.body ?? ""),
+      at: String(c.created_at ?? ""),
+      url: String(c.html_url ?? ""),
+      path: String(c.path ?? ""),
+      line: int(c.line),
+      start_line: int(c.start_line),
+      side: c.side === "LEFT" ? "LEFT" : "RIGHT",
+      reply_to: int(c.in_reply_to_id),
+    }),
+  );
+  const notes: GitHubNote[] = [
+    // A review with no summary is just its line comments, shown on their lines; its verdict still counts.
+    ...reviews
+      .filter((r) => String(r.body ?? "").trim() !== "" || (r.state !== "COMMENTED" && r.state !== "PENDING"))
+      .map((r): GitHubNote => ({ kind: "review", author: login(r.user), body: String(r.body ?? ""), at: String(r.submitted_at ?? ""), url: String(r.html_url ?? ""), state: String(r.state ?? "") })),
+    ...issue.map((c): GitHubNote => ({ kind: "comment", author: login(c.user), body: String(c.body ?? ""), at: String(c.created_at ?? ""), url: String(c.html_url ?? ""), state: null })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  return { comments, notes };
+}
+
 /** Paths the latest brief cites, as written there (`site/src/feed.ts:12` gives `site/src/feed.ts`). */
 function briefPaths(db: Db, ticketId: number): string[] {
   const b = ticketEvents(db, ticketId).filter((e) => e.kind === "brief").at(-1)?.data;
@@ -154,7 +227,14 @@ export async function ticketDiff(deps: ReviewDeps, ticketId: number, mode: "all"
         return { ...d, important: always ? "always" : inBrief ? "brief" : null, collapsed: isCollapsed(d.path), viewed: d.blob !== null && viewed.get(`${pr.repo} ${d.path}`) === d.blob };
       });
       files.sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path));
-      repos.push({ repo: pr.repo, dir, number: pr.number, url: pr.url, from, head: f.head, files });
+      // GitHub's side of the review; the diff still shows if it can't be read.
+      let github: RepoDiff["github"] = { comments: [], notes: [] };
+      try {
+        github = await discussion(deps.github, pr);
+      } catch (e) {
+        problems.push(`${pr.repo} #${pr.number}: couldn't read its comments on GitHub: ${(e as Error).message}`);
+      }
+      repos.push({ repo: pr.repo, dir, number: pr.number, url: pr.url, from, head: f.head, files, github });
     } catch (e) {
       problems.push(`${pr.repo} #${pr.number}: ${(e as Error).message}`);
     }
