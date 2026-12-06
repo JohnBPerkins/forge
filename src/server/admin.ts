@@ -37,7 +37,7 @@ import { checkProject } from "../checks/repo-check";
 import type { GitHubClient } from "../git/github";
 import type { Credentials } from "../git/credentials";
 import { ReviewError, setViewed, ticketDiff } from "../core/review";
-import { decidePr, type OwnerComment } from "../core/pr-review";
+import { addDraft, decidePr, listDrafts, removeDraft, type OwnerComment } from "../core/pr-review";
 import { GitHubUserError, type DeviceCode, type GitHubUserAuth } from "../git/github-user";
 import { GitHubError } from "../git/github";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
@@ -544,7 +544,8 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         const action = str(b, "action", true)!;
         const note = typeof b.note === "string" ? b.note : "";
         if (!Array.isArray(b.comments ?? [])) throw new HttpError(400, `"comments" must be a list`);
-        const comments = (b.comments ?? []) as OwnerComment[];
+        // The saved drafts, and any comments sent with the decision itself.
+        const comments = [...listDrafts(db, t.id), ...((b.comments ?? []) as OwnerComment[])];
         // On a send-back it all goes into the agent's prompt, inside its sandbox: never a secret.
         const found = await scanText([note, ...comments.map((c) => String(c.body))].join("\n"), deps.gitleaks);
         if (found !== null) throw new HttpError(400, `that looks like it holds a secret (${found.join("; ")}); remove it and send the rest`);
@@ -552,6 +553,33 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         const ticket = await decidePr({ db, home: deps.home, github: deps.github, credentials: deps.credentials, user: deps.user ?? null, now }, t.id, { action: action as "approve", note, comments, ...(heads !== undefined && { heads }) }, login);
         deps.control?.poke();
         return json({ ticket });
+      },
+    ],
+    // Line comments not sent yet: kept on the server, so they survive a reload and show on every device.
+    ["GET", /^\/api\/tickets\/(\d+)\/drafts$/, (_r, _u, _l, m) => json({ drafts: listDrafts(db, ticketOr404(m[1]!).id) })],
+    [
+      "POST",
+      /^\/api\/tickets\/(\d+)\/drafts$/,
+      async (req, _u, _l, m) => {
+        const b = await body(req);
+        const t = ticketOr404(m[1]!);
+        const c: OwnerComment = {
+          repo: str(b, "repo", true)!,
+          path: str(b, "path", true)!,
+          line: Number(b.line),
+          ...(b.start_line !== undefined && b.start_line !== null && { start_line: Number(b.start_line) }),
+          side: b.side as "LEFT" | "RIGHT",
+          body: str(b, "body", true)!,
+        };
+        return json({ draft: addDraft(db, t.id, c, now()) }, 201);
+      },
+    ],
+    [
+      "DELETE",
+      /^\/api\/tickets\/(\d+)\/drafts\/(\d+)$/,
+      (_r, _u, _l, m) => {
+        removeDraft(db, ticketOr404(m[1]!).id, Number(m[2]));
+        return json({ removed: true });
       },
     ],
     // The owner's own GitHub sign-in, for approving in Forge (Phase 4 task 6), through GitHub's device flow.

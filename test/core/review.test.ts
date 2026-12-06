@@ -147,6 +147,42 @@ describe("ticketDiff", () => {
     expect(() => setViewed(db, ticketId, "you/site", "a.ts", "not a blob")).toThrow("blob id");
   });
 
+  test("what's been said on the PR on GitHub comes with it: line comments with their threads, reviews and the conversation", async () => {
+    const { origin, branch, deps, ticketId, github } = await withPr();
+    await commitTo(origin, branch, { "a.ts": "one\ntwo\n" });
+    const user = (login: string) => ({ login });
+    github.responses.set("/repos/you/site/pulls/3/comments?per_page=100&page=1", [
+      { id: 10, user: user("reviewer"), body: "Why two?", created_at: "2026-12-06T10:00:00Z", html_url: "https://github.com/you/site/pull/3#discussion_r10", path: "a.ts", line: 2, start_line: null, side: "RIGHT" },
+      { id: 11, user: user("forge-bot"), body: "It's the second.", created_at: "2026-12-06T10:05:00Z", html_url: "u11", path: "a.ts", line: 2, side: "RIGHT", in_reply_to_id: 10 },
+      { id: 12, user: user("reviewer"), body: "Gone now.", created_at: "2026-12-06T09:00:00Z", html_url: "u12", path: "a.ts", line: null, side: "RIGHT" },
+    ]);
+    github.responses.set("/repos/you/site/pulls/3/reviews?per_page=100&page=1", [
+      { user: user("reviewer"), body: "", state: "COMMENTED", submitted_at: "2026-12-06T10:00:00Z", html_url: "r1" },
+      { user: user("reviewer"), body: "Fix the count.", state: "CHANGES_REQUESTED", submitted_at: "2026-12-06T10:10:00Z", html_url: "r2" },
+    ]);
+    github.responses.set("/repos/you/site/issues/3/comments?per_page=100&page=1", [{ user: user("owner"), body: "Thanks!", created_at: "2026-12-06T09:30:00Z", html_url: "c1" }]);
+    const r = (await ticketDiff(deps, ticketId)).repos[0]!;
+    expect(r.github.comments.map((c) => [c.id, c.author, c.line, c.reply_to])).toEqual([
+      [10, "reviewer", 2, null],
+      [11, "forge-bot", 2, 10],
+      [12, "reviewer", null, null],
+    ]);
+    // A review with no summary and no verdict is only its line comments; the rest, with the conversation, in time order.
+    expect(r.github.notes.map((n) => [n.kind, n.author, n.body, n.state])).toEqual([
+      ["comment", "owner", "Thanks!", null],
+      ["review", "reviewer", "Fix the count.", "CHANGES_REQUESTED"],
+    ]);
+  });
+
+  test("comments GitHub won't give are reported, and the diff still shows", async () => {
+    const { origin, branch, deps, ticketId, github } = await withPr();
+    await commitTo(origin, branch, { "a.ts": "one\n" });
+    github.responses.set("/repos/you/site/pulls/3/comments?per_page=100&page=1", { message: "rate limited" });
+    const d = await ticketDiff(deps, ticketId);
+    expect(d.repos[0]!.files.map((f) => f.path)).toEqual(["a.ts"]);
+    expect(d.problems[0]).toContain("couldn't read its comments on GitHub");
+  });
+
   test("a PR GitHub can't describe is reported, not thrown", async () => {
     const { deps, ticketId, github } = await withPr();
     github.responses.delete("/repos/you/site/pulls/3");

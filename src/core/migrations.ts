@@ -466,4 +466,23 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    id: 23,
+    name: "review_drafts",
+    sql: `
+      -- Line comments the owner has written but not sent yet: kept here so they survive a reload and show on any device; sent and cleared by Approve, Send back or Reject.
+      CREATE TABLE review_drafts (
+        id         INTEGER PRIMARY KEY,
+        ticket_id  INTEGER NOT NULL REFERENCES tickets(id),
+        repo       TEXT NOT NULL,
+        path       TEXT NOT NULL,
+        line       INTEGER NOT NULL,
+        start_line INTEGER,
+        side       TEXT NOT NULL CHECK (side IN ('LEFT', 'RIGHT')),
+        body       TEXT NOT NULL,
+        at         TEXT NOT NULL
+      );
+      CREATE INDEX review_drafts_ticket ON review_drafts (ticket_id, id);
+    `,
+  },
 ];
