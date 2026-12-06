@@ -7,9 +7,10 @@ import { render, type ComponentChildren } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { checkLine, type CheckResult } from "../checks/types";
 import * as api from "./api";
+import { Usage } from "./usage";
 import type { Board, DiffLine, Item, LogLine, Occurrence, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
 
-type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | `p:${string}`;
+type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | "usage" | `p:${string}`;
 /** A ticket id, or "rules" for a project's rules. */
 type Pick = number | "rules" | null;
 
@@ -19,6 +20,7 @@ const ICONS = {
   queued: "M8 2.4a5.6 5.6 0 1 1 0 11.2A5.6 5.6 0 0 1 8 2.4zM8 5v3.2l2.1 1.3",
   backlog: "M2 3.2h12v3H2zM3 6.2v6.6h10V6.2M6.4 8.8h3.2",
   problems: "M8 2.2l6.2 11H1.8zM8 6.4v3.4M8 11.6v.4",
+  usage: "M2.5 13.5h11M4 11V8M7 11V4.5M10 11V6.5M13 11V3",
   folder: "M1.8 4.2c0-.6.4-1 1-1h3.3l1.4 1.5h5.7c.6 0 1 .4 1 1v6.6c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1z",
   plus: "M8 4v8M4 8h8",
   compose: "M9.5 2.5h-6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-6M12.2 1.8l2 2L8 10H6V8z",
@@ -157,6 +159,11 @@ function App() {
     setPick(v.startsWith("p:") ? "rules" : null);
     setNewProject(false);
   };
+  const openTicket = (project: string, id: number) => {
+    setView(`p:${project}`);
+    setPick(id);
+    setNewProject(false);
+  };
   const projectName = isProject ? view.slice(2) : null;
   const title = projectName ?? BOARD_VIEWS.find((v) => v.id === view)?.label ?? "";
   const n = list.length;
@@ -192,6 +199,12 @@ function App() {
       <div class="panes">
         {view === "problems" ? (
           <Problems projects={b?.projects.map((p) => p.name) ?? []} reload={load} />
+        ) : view === "usage" ? (
+          <Usage
+            projects={b?.projects.map((p) => p.name) ?? []}
+            isOpen={(project, id) => b?.items.some((i) => i.id === id && i.project === project) ?? false}
+            openTicket={openTicket}
+          />
         ) : (
           <>
         <section class="list" aria-label={title}>
@@ -446,6 +459,11 @@ function Sidebar(p: {
           <Icon d={ICONS.problems} color="#B0B0B0" />
           <span class="label">Problems</span>
           <span class="count">{(b?.problems_open ?? 0) > 0 ? b!.problems_open : ""}</span>
+        </button>
+        <button type="button" class="nav" aria-current={p.view === "usage" ? "page" : undefined} onClick={() => p.choose("usage")}>
+          <Icon d={ICONS.usage} color="#B0B0B0" />
+          <span class="label">Usage</span>
+          <span class="count" />
         </button>
       </div>
       <div class="nav-group">
