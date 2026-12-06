@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { FakeAgent } from "../../src/agents/fake";
 import { init } from "../../src/commands/init";
 import { parseConfig } from "../../src/core/config";
-import { ControlError, controlUrl, syncControl } from "../../src/core/control";
+import { ControlError, controlToken, controlUrl, syncControl } from "../../src/core/control";
 import { openState } from "../../src/core/db";
 import { runTicket } from "../../src/core/flow";
 import { loadConfig } from "../../src/core/config";
@@ -132,5 +132,16 @@ describe("control repo on GitHub", () => {
     mkdirSync(paths(s.home).control);
     await git(paths(s.home).control, ["init", "-q"]);
     await expect(s.sync()).rejects.toThrow(ControlError);
+  });
+});
+
+describe("the control pull's token (Phase 4 task 9)", () => {
+  test("is control-token or nothing: never the personal token, which can write", () => {
+    const home = tempDir();
+    mkdirSync(paths(home).secrets, { recursive: true });
+    writeFileSync(join(paths(home).secrets, "github-token"), "github_pat_write\n", { mode: 0o600 });
+    expect(controlToken(home)).toBeUndefined();
+    writeFileSync(join(paths(home).secrets, "control-token"), "github_pat_readonly\n", { mode: 0o600 });
+    expect(controlToken(home)).toBe("github_pat_readonly");
   });
 });

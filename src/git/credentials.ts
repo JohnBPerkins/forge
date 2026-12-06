@@ -115,25 +115,65 @@ export class AppCredentials implements Credentials {
     return { status: res.status, json: (await res.json().catch(() => null)) as Record<string, unknown> | null };
   }
 
+  /**
+   * A token for `repo` alone, with the installation's permissions except
+   * Administration, which is read at most: making repos (Phase 4 task 9)
+   * needs the App to hold Administration write, but nothing Forge does with
+   * a repo's own token does.
+   */
   async token(repo: string): Promise<string> {
+    return this.mint(repo, "rw", (granted) => {
+      if (granted.administration !== "write") return null;
+      return { ...granted, administration: "read" };
+    });
+  }
+
+  /**
+   * A token that can only read `repo`'s contents, for pulling the control
+   * repo (Phase 4 task 9). GitHub says what it granted; anything beyond
+   * Contents read (and the Metadata read every token has) is refused.
+   */
+  async readToken(repo: string): Promise<string> {
+    return this.mint(
+      repo,
+      "ro",
+      () => ({ contents: "read" }),
+      (got) => {
+        const extra = Object.entries(got).filter(([k, v]) => !((k === "contents" || k === "metadata") && v === "read"));
+        if (extra.length > 0 || got.contents !== "read") throw new TokenError(`GitHub granted more than Contents: read on ${repo} (${JSON.stringify(got)}); refusing to use it`);
+      },
+    );
+  }
+
+  /** Mint (or reuse) a token for one repo. `want` gives the permissions to ask for, or null for all the installation has. */
+  private async mint(repo: string, kind: "rw" | "ro", want: (granted: Record<string, string>) => Record<string, string> | null, check?: (got: Record<string, string>) => void): Promise<string> {
     this.currentKey();
-    const cached = this.cache.get(repo);
+    const key = `${kind} ${repo}`;
+    const cached = this.cache.get(key);
     if (cached !== undefined && cached.expires - REFRESH_MS > this.now()) return cached.token;
     const [, name] = repo.split("/");
     const inst = await this.call("GET", `/repos/${repo}/installation`);
     if (inst.status !== 200 || typeof inst.json?.id !== "number") {
       throw new TokenError(`the GitHub App isn't installed on ${repo} (HTTP ${inst.status}); install it on that repo in the App's settings`);
     }
+    const permissions = want((inst.json.permissions ?? {}) as Record<string, string>);
     // Scoped to this one repo, whatever else the installation covers.
-    const minted = await this.call("POST", `/app/installations/${inst.json.id}/access_tokens`, { repositories: [name] });
+    const minted = await this.call("POST", `/app/installations/${inst.json.id}/access_tokens`, { repositories: [name], ...(permissions !== null && { permissions }) });
     const token = minted.json?.token;
     const expires = Date.parse(String(minted.json?.expires_at));
     if (minted.status !== 201 || typeof token !== "string" || Number.isNaN(expires)) {
       throw new TokenError(`minting a token for ${repo} failed: HTTP ${minted.status}${typeof minted.json?.message === "string" ? ` ${minted.json.message}` : ""}`);
     }
-    this.cache.set(repo, { token, expires });
+    check?.((minted.json?.permissions ?? {}) as Record<string, string>);
+    this.cache.set(key, { token, expires });
     return token;
   }
+}
+
+/** A read-only token for `url`'s repo when the credentials can mint one (the App's), else undefined. */
+export async function readOnlyToken(credentials: Credentials | undefined, url: string): Promise<string | undefined> {
+  const repo = githubRepoOf(url);
+  return repo !== null && credentials instanceof AppCredentials ? credentials.readToken(repo) : undefined;
 }
 
 /** The credentials config.yaml asks for. Throws TokenError when a secret file is missing or unsafe. */

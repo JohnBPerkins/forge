@@ -21,7 +21,7 @@ interface Real {
 type Cmd = fc.AsyncCommand<Model, Real>;
 
 const VIEWS = ["Needs you", "Running", "Queued", "Backlog", "Problems", "Usage", "Schedules", "Settings", "forge", "site"] as const;
-const ACTIONS = ["Approve", "Send back", "Park", "Reject", "Promote", "Drop", "Run next", "Remove", "Stop", "Can't do", "Done"] as const;
+const ACTIONS = ["Approve", "Send back", "Park", "Reject", "Promote", "Drop", "Run next", "Remove", "Stop", "Can't do", "Done", "Create project…"] as const;
 
 /** Every ticket's state, to see what an action changed. */
 const states = (r: Real) => new Map(r.app.forge.db.query<{ id: number; state: string }, []>("SELECT id, state FROM tickets").all().map((t) => [t.id, t.state]));

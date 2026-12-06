@@ -15,7 +15,7 @@ import { VERSION } from "../core/version";
 import { CONTROL_POLL_MS, controlToken, controlUrl, syncControl } from "../core/control";
 import { PR_POLL_MS, refreshPrs } from "../core/prs";
 import { FetchGitHubClient } from "../git/github";
-import { ciCredentials, loadCredentials, TokenError, tokenForUrl } from "../git/credentials";
+import { ciCredentials, loadCredentials, readOnlyToken, TokenError } from "../git/credentials";
 import { SbxError, SbxRunner } from "../runner/sbx";
 import { sandboxName } from "../runner/runner";
 import { mkdirSync } from "node:fs";
@@ -133,7 +133,8 @@ export async function up(
   const pull = async () => {
     if (url === null) return;
     try {
-      const r = await syncControl(s.db, s.deps.home, url, controlToken(s.deps.home) ?? (await tokenForUrl(s.deps.credentials, url)));
+      // Read-only: control-token, or the App's Contents-read token; never one that can write (task 9).
+      const r = await syncControl(s.db, s.deps.home, url, controlToken(s.deps.home) ?? (await readOnlyToken(s.deps.credentials, url)));
       if (r.state === "updated") io.out(`forge up: control repo now at ${r.commit.slice(0, 12)}`);
       if (r.state === "rejected") io.err(`forge up: control repo commit ${r.commit.slice(0, 12)} is invalid, keeping the last good copy: ${r.problems.join("; ")}`);
     } catch (e) {
@@ -164,6 +165,8 @@ export async function up(
         health,
         ...(s.deps.credentials !== undefined && { credentials: s.deps.credentials }),
         ...(config.github_client_id !== null && { user: new GitHubUserAuth(s.deps.home, config.github_client_id) }),
+        github_app_id: config.github_app_id,
+        new_repos: config.new_repos,
       },
       config.admin_port,
     );

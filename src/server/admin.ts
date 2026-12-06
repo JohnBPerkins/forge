@@ -40,6 +40,9 @@ import { ReviewError, setViewed, ticketDiff } from "../core/review";
 import { addDraft, decidePr, listDrafts, removeDraft, type OwnerComment } from "../core/pr-review";
 import { GitHubUserError, type DeviceCode, type GitHubUserAuth } from "../git/github-user";
 import { GitHubError } from "../git/github";
+import { createProjectFromIdea, type NewProjectDeps } from "./new-project";
+import { NewRepoError } from "../git/new-repo";
+import type { NewRepos } from "../core/config";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
 import { savePlanPrice, UsageRequestError, usageResponse } from "./usage";
 import { board, ticketDetail } from "./views";
@@ -78,6 +81,11 @@ export interface AdminDeps {
   github?: GitHubClient;
   /** For fetching PR branches into the diff viewer's copy (Phase 4 task 6). */
   credentials?: Credentials;
+  /** config.yaml's github_app_id and new_repos, for making a project's repo from an idea (Phase 4 task 9). */
+  github_app_id?: number | null;
+  new_repos?: NewRepos | null;
+  /** For tests: makes the repo instead of GitHub. */
+  createRepo?: NewProjectDeps["create"];
   /** The owner's own GitHub sign-in, for approving in Forge (Phase 4 task 6); absent without github_client_id. */
   user?: GitHubUserAuth;
   /** How often the event stream looks for new events. */
@@ -582,6 +590,32 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         return json({ removed: true });
       },
     ],
+    [
+      // A project for an idea that needs one (Phase 4 task 9): its repo from the template, its manifest, then planning.
+      "POST",
+      /^\/api\/tickets\/(\d+)\/create-project$/,
+      async (req, _u, login, m) => {
+        const b = await body(req);
+        const t = ticketOr404(m[1]!);
+        needsSignIn(login, "Making a new repo");
+        const ticket = await createProjectFromIdea(
+          {
+            db,
+            home: deps.home,
+            appId: deps.github_app_id ?? null,
+            newRepos: deps.new_repos ?? null,
+            user: deps.user ?? null,
+            controlSource: deps.control_source ?? "local",
+            ...(deps.createRepo !== undefined && { create: deps.createRepo }),
+          },
+          t.id,
+          str(b, "name", true)!,
+          login,
+        );
+        deps.control?.poke();
+        return json({ ticket }, 201);
+      },
+    ],
     // The owner's own GitHub sign-in, for approving in Forge (Phase 4 task 6), through GitHub's device flow.
     ["GET", /^\/api\/github\/user$/, () => json({ available: deps.user !== undefined, user: deps.user?.status() ?? null })],
     [
@@ -766,7 +800,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       if (e instanceof ScheduleError) return refuse(e.status, e.message);
       if (e instanceof ReviewError) return refuse(400, e.message);
       // GitHub refused or failed: say what it said, as a gateway error.
-      if (e instanceof GitHubError || e instanceof GitHubUserError) return refuse(502, e.message);
+      if (e instanceof GitHubError || e instanceof GitHubUserError || e instanceof NewRepoError) return refuse(502, e.message);
       if (e instanceof DeferError) return refuse(e.message.includes("deferred") ? 409 : 400, e.message);
       if (e instanceof ProjectEditError) return refuse(e.status, e.message, e.problems);
       if (e instanceof TransitionError || e instanceof EpicError) return refuse(409, e.message);

@@ -30,6 +30,7 @@ With a personal token, Forge's pull requests come from you, and GitHub never let
    - Name: anything, e.g. `forge-<you>`. Homepage URL: your repo's URL.
    - Webhook: untick **Active**.
    - Repository permissions: **Contents: Read and write**, **Pull requests: Read and write**. Metadata stays read-only. Leave **Workflows** at No access: GitHub then refuses any push that changes `.github/workflows/`, on top of Forge's own check.
+   - Only if Forge is to make repos for new projects (below): **Administration: Read and write**. Forge's per-repo tokens still ask for Administration read at most; only your own sign-in uses write, to make a repo and its ruleset.
    - Where can it be installed: **Only on this account**.
 2. On the App's page, note the **App ID**, then **Generate a private key** (a `.pem` file downloads).
 3. **Install App** → your account → **Only select repositories**: each repo Forge works on, and the control repo if you have one.
@@ -48,7 +49,22 @@ With a personal token, Forge's pull requests come from you, and GitHub never let
    ```
 
 5. Optional, for tickets you allow to change CI (Phase 4 task 17): make a fine-grained token on the repos Forge works on with **Contents: Read and write** and **Workflows: Read and write**, and put it in `~/.forge/secrets/ci-token` (mode 600), as in step 4. Forge uses it only to push a ticket's change to `.github/workflows/` when you allowed that ticket to make one. Everything else keeps using the App, which still can't change workflows. Without the file, such a ticket stops in Needs you before anything is pushed.
-6. Restart Forge (`sudo systemctl restart forge`). Each clone, push, PR and repo check now uses a token for that one repo, minted when needed and good for an hour. Then delete the `.pem` from your Mac, remove `~/.forge/secrets/github-token`, and revoke that token on GitHub. A control repo with its own `control-token` keeps using it; without one, Forge pulls the control repo with the App.
+6. Restart Forge (`sudo systemctl restart forge`). Each clone, push, PR and repo check now uses a token for that one repo, minted when needed and good for an hour. Then delete the `.pem` from your Mac, remove `~/.forge/secrets/github-token`, and revoke that token on GitHub. A control repo with its own `control-token` keeps using it; without one, Forge pulls the control repo with a token the App mints with Contents: read only, and refuses one GitHub grants more. The personal token is never used for the pull.
+7. Optional, to approve PRs in Forge (Phase 4 task 6) and to make repos for new projects (task 9): in the App's settings, turn on **Enable Device Flow** and copy the **Client ID** (it starts `Iv`), set `github_client_id: <it>` in config.yaml, restart Forge, and connect your account in the app's Settings → Access.
+
+### Repos for new projects
+
+When intake proposes a new project for an idea, **Create project…** on the idea makes its repo as you, from a template, and sends the idea to planning. It needs step 7, the App's Administration permission (step 1), and in config.yaml:
+
+```yaml
+new_repos:
+  template: you/forge-template   # a template repo (Settings → Template repository) with your CI in it
+  check: bun test                # the check command the new project's manifest gets
+  status_checks: [test]          # the template's CI job names, which the ruleset requires
+  private: true                  # private repos need a paid plan for rulesets
+```
+
+Forge adds the repo to the App if the App is installed on selected repos only, and gives it the ruleset below (without Code Owners), so the repo check passes. Its manifest is the example's, pointed at the new repo: edit its limits on the project's page.
 
 ### The ruleset
 

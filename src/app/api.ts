@@ -127,6 +127,8 @@ export const githubUser = () => get<{ available: boolean; user: { login: string;
 export const githubStart = () => post<{ user_code: string; verification_uri: string; interval: number; expires_at: string }>("/api/github/user/start");
 export const githubPoll = () => post<{ status: "pending" | "done" | "denied" | "expired"; interval?: number; login?: string; message?: string }>("/api/github/user/poll");
 export const githubSignOut = () => call("DELETE", "/api/github/user");
+/** A project for an idea that needs one (Phase 4 task 9): its repo from the template, then planning. */
+export const createProject = (id: number, name: string) => post<{ ticket: Ticket }>(`/api/tickets/${id}/create-project`, { name });
 export const replaceKey = (name: string, value: string) => put(`/api/keys/${encodeURIComponent(name)}`, { value });
 export const signIn = (passphrase: string) => post<{ signed_in_until: string }>("/api/access/sign-in", { passphrase });
 export const setPassphrase = (next: string, current?: string) => put("/api/access/passphrase", { next, ...(current !== undefined && { current }) });

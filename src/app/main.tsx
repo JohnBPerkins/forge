@@ -1473,7 +1473,12 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
   // An action that can't be undone waits here for Confirm.
   const [confirming, setConfirming] = useState<{ what: string; run: () => void } | null>(null);
   const ask = (what: string, run: () => void) => setConfirming({ what, run });
-  useEffect(() => setConfirming(null), [item.id]);
+  // The name for a new project's repo, while you're choosing it.
+  const [naming, setNaming] = useState<string | null>(null);
+  useEffect(() => {
+    setConfirming(null);
+    setNaming(null);
+  }, [item.id]);
   useEffect(() => {
     api.ticket(item.id).then(setDetail, () => {});
   }, [item.id, item.updated_at, item.state, tick]);
@@ -1540,8 +1545,15 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
   } else if (item.kind === "needs_you") {
     // An epic whose plan is waiting: approving it queues its tickets, or a split's epics.
     const approvable = item.type === "epic" && (item.plan !== null || item.split !== null);
+    // An idea whose intake proposed a new project: Forge can make its repo (Phase 4 task 9).
+    const proposed = item.type === "idea" && item.spec !== null ? (JSON.parse(item.spec) as Spec).new_project : null;
     actions = (
       <>
+        {proposed !== null && (
+          <button type="button" class="btn primary" disabled={busy} title="Make its repo from your template, with Forge's ruleset, and send the idea to planning" onClick={() => setNaming(proposed.name)}>
+            Create project…
+          </button>
+        )}
         {approvable && (
           <button
             type="button"
@@ -1553,7 +1565,7 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
             Approve
           </button>
         )}
-        <button type="button" class={approvable ? "btn" : "btn primary"} disabled={busy} title="Queue it again for a new agent, with your note" onClick={() => act(() => api.sendBack(item.id, note))}>
+        <button type="button" class={approvable || proposed !== null ? "btn" : "btn primary"} disabled={busy} title="Queue it again for a new agent, with your note" onClick={() => act(() => api.sendBack(item.id, note))}>
           Send back
         </button>
         <button type="button" class="btn" disabled={busy} title="Keep it for later, with your note as why it matters" onClick={() => act(() => api.park(item.id, note))}>
@@ -1628,6 +1640,31 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
           Remove
         </button>
       </>
+    );
+  }
+  if (naming !== null) {
+    actions = (
+      <form
+        class="confirm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const name = naming;
+          setNaming(null);
+          act(() => api.createProject(item.id, name));
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") setNaming(null);
+        }}
+      >
+        <label for="project-name">New repo and project</label>
+        <input id="project-name" class="project-name" ref={(el) => el?.focus()} value={naming} onInput={(e) => setNaming((e.target as HTMLInputElement).value)} />
+        <button type="submit" class="btn primary" disabled={!/^[a-z0-9][a-z0-9-]*$/.test(naming)}>
+          Create
+        </button>
+        <button type="button" class="btn" onClick={() => setNaming(null)}>
+          Cancel
+        </button>
+      </form>
     );
   }
   if (confirming !== null) {
