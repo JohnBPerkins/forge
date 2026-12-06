@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { AgentAdapter } from "../../src/agents/adapter";
 import { FakeAgent, type FakeAgentScript } from "../../src/agents/fake";
 import { runTicket } from "../../src/core/flow";
-import { staticCredentials } from "../../src/git/credentials";
+import { staticCredentials, type Credentials } from "../../src/git/credentials";
 import { git } from "../../src/git/git";
 import { FakeGitHubClient } from "../../src/git/github";
 import { FakeRunner, type FakeExec } from "../../src/runner/fake";
@@ -69,13 +69,24 @@ export class RecordingRunner implements Runner {
  * `fake: true` keeps a test on the fake runner even with FORGE_INTEGRATION=1,
  * for a test of what Forge asks of a runner that uses host files a real sandbox can't see.
  */
-export async function runWith(script: FakeAgentScript, opts: ToyOptions & { agent?: AgentAdapter; fake?: boolean } = {}) {
+export async function runWith(script: FakeAgentScript, opts: ToyOptions & { agent?: AgentAdapter; fake?: boolean; ci?: string; ciCredentials?: Credentials } = {}) {
   const forge = await makeToyForge(opts);
+  // A ticket the owner allowed to change CI (Phase 4 task 17).
+  if (opts.ci !== undefined) forge.db.run("UPDATE tickets SET ci = ? WHERE id = ?", [opts.ci, forge.ticketId]);
   const mainBefore = (await git(forge.origin, ["rev-parse", "refs/heads/main"])).trim();
   const runner = new RecordingRunner(INTEGRATION && opts.fake !== true ? new SbxRunner([forge.home]) : new FakeRunner([forge.home]));
   const github = new FakeGitHubClient();
   const outcome = await runTicket(
-    { db: forge.db, home: forge.home, config: forge.config, runner, agent: opts.agent ?? new FakeAgent(script), github, credentials: staticCredentials(TOKEN) },
+    {
+      db: forge.db,
+      home: forge.home,
+      config: forge.config,
+      runner,
+      agent: opts.agent ?? new FakeAgent(script),
+      github,
+      credentials: staticCredentials(TOKEN),
+      ...(opts.ciCredentials !== undefined && { ciCredentials: opts.ciCredentials }),
+    },
     forge.ticketId,
   );
   // On real sandboxes, say how each run ended, so a CI failure shows why.
