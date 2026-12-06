@@ -7,7 +7,13 @@
  * 3. Back up state.db.
  * 4. Install the new binary beside the old one, which is kept as
  *    `<binary>.<old version>` so it can be put back by hand.
- * 5. Start the service again.
+ * 5. Start the service again, and wait for its health check (Phase 4 task 11):
+ *    the app up, a sandbox starting, GitHub and the model reachable. If it
+ *    fails, or doesn't pass in time, put the old binary and state.db back and
+ *    start that instead.
+ *
+ * Only full releases are installed: a pre-release is for trying out first,
+ * and becomes installable once it's marked a full release on GitHub.
  */
 import { chownSync, copyFileSync, existsSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { Database } from "bun:sqlite";
@@ -15,6 +21,8 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import type { Io } from "../cli";
+import { loadConfig } from "../core/config";
+import type { Health } from "../core/health";
 import pkg from "../../package.json" with { type: "json" };
 import { forgeCommand, lookupAccount, UNIT_NAME, type Account } from "./service";
 
@@ -24,6 +32,8 @@ export const RELEASE_REPO = String((pkg as { repository?: string }).repository ?
 export interface Release {
   binary: Uint8Array;
   sums: string;
+  /** Marked a pre-release on GitHub: not for this machine until it's a full release. */
+  prerelease: boolean;
 }
 
 export interface UpdateDeps {
@@ -37,6 +47,11 @@ export interface UpdateDeps {
   download: (tag: string, asset: string, token: string | undefined) => Promise<Release>;
   /** Runs `<file> version`. */
   versionOf: (file: string) => string | null;
+  /** The running Forge's /healthz on this machine, or null when it doesn't answer. */
+  health: (port: number) => Promise<Health | null>;
+  sleep: (ms: number) => Promise<void>;
+  /** How long to wait for a passing health check after starting (startup loads images, so minutes). */
+  healthWaitMs: number;
 }
 
 const arch = process.arch === "x64" ? "x64" : process.arch === "arm64" ? "arm64" : process.arch;
@@ -46,7 +61,8 @@ export async function downloadRelease(tag: string, asset: string, token: string 
   const headers: Record<string, string> = { "User-Agent": "forge", "X-GitHub-Api-Version": "2022-11-28", ...(token !== undefined && { Authorization: `Bearer ${token}` }) };
   const r = await fetch(`https://api.github.com/repos/${RELEASE_REPO}/releases/tags/${encodeURIComponent(tag)}`, { headers: { ...headers, Accept: "application/vnd.github+json" } });
   if (r.status !== 200) throw new Error(`no published release ${tag} on ${RELEASE_REPO} (HTTP ${r.status}); a draft must be published first`);
-  const assets = ((await r.json()) as { assets?: { name: string; url: string }[] }).assets ?? [];
+  const meta = (await r.json()) as { assets?: { name: string; url: string }[]; prerelease?: boolean };
+  const assets = meta.assets ?? [];
   const get = async (name: string) => {
     const a = assets.find((x) => x.name === name);
     if (a === undefined) throw new Error(`release ${tag} has no ${name}`);
@@ -54,7 +70,7 @@ export async function downloadRelease(tag: string, asset: string, token: string 
     if (!res.ok) throw new Error(`downloading ${name} failed: HTTP ${res.status}`);
     return new Uint8Array(await res.arrayBuffer());
   };
-  return { binary: await get(asset), sums: new TextDecoder().decode(await get("SHA256SUMS")) };
+  return { binary: await get(asset), sums: new TextDecoder().decode(await get("SHA256SUMS")), prerelease: meta.prerelease === true };
 }
 
 /**
@@ -109,7 +125,29 @@ export const realUpdateDeps = (): UpdateDeps => ({
     const p = Bun.spawnSync([file, "version"], { stdout: "pipe", stderr: "ignore" });
     return p.exitCode === 0 ? p.stdout.toString().trim() : null;
   },
+  health: async (port) => {
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(5000) });
+      return r.ok ? ((await r.json()) as Health) : null;
+    } catch {
+      return null;
+    }
+  },
+  sleep: (ms) => Bun.sleep(ms),
+  healthWaitMs: 6 * 60_000,
 });
+
+const HEALTH_POLL_MS = 5000;
+
+/** Poll the health check until it's ready or time runs out. Null: it never became ready. */
+async function waitForHealth(deps: UpdateDeps, port: number): Promise<Health | null> {
+  for (let waited = 0; ; waited += HEALTH_POLL_MS) {
+    const h = await deps.health(port);
+    if (h !== null && h.ready) return h;
+    if (waited >= deps.healthWaitMs) return h;
+    await deps.sleep(HEALTH_POLL_MS);
+  }
+}
 
 const USAGE = "Usage: sudo forge update <tag> [--user forge]   e.g. forge update v0.1.0";
 
@@ -156,6 +194,10 @@ export async function update(args: string[], io: Io, deps: UpdateDeps = realUpda
     io.err(`forge update: ${(e as Error).message}`);
     return 1;
   }
+  if (release.prerelease) {
+    io.err(`forge update: ${tag} is a pre-release, for trying out first; mark it a full release on GitHub to install it here. Nothing was changed.`);
+    return 1;
+  }
   const want = release.sums
     .split("\n")
     .map((l) => l.trim().split(/\s+/))
@@ -188,8 +230,8 @@ export async function update(args: string[], io: Io, deps: UpdateDeps = realUpda
 
   // 3. Back up state.db, owned by Forge's user like the original.
   const state = join(home, "state.db");
+  const backup = `${state}.before-${tag}`;
   if (existsSync(state)) {
-    const backup = `${state}.before-${tag}`;
     const db = new Database(state);
     try {
       db.run("VACUUM INTO ?", [backup]);
@@ -207,16 +249,46 @@ export async function update(args: string[], io: Io, deps: UpdateDeps = realUpda
   renameSync(staged, binary);
   io.out(`installed forge ${newVersion} at ${binary}; forge ${oldVersion} is kept at ${kept}`);
 
-  // 5. Start again.
+  // 5. Start again, and keep the release only if its health check passes.
   if (installed) {
     const start = deps.systemctl(["start", UNIT_NAME]);
-    if (start.code !== 0) {
-      io.err(`forge update: systemctl start failed: ${start.out}`);
-      io.err(`to put the old one back: sudo mv ${kept} ${binary} && sudo systemctl start ${UNIT_NAME}`);
-      return 1;
+    if (start.code !== 0) return rollBack(io, deps, { binary, kept, state, backup, oldVersion }, `systemctl start failed: ${start.out}`);
+    io.out(`started ${UNIT_NAME}; waiting for its health check`);
+    let port: number;
+    try {
+      port = loadConfig(home).admin_port;
+    } catch (e) {
+      return rollBack(io, deps, { binary, kept, state, backup, oldVersion }, `can't read config.yaml for the admin port: ${(e as Error).message}`);
     }
-    io.out(`started ${UNIT_NAME}`);
+    const h = await waitForHealth(deps, port);
+    if (h === null || !h.ready) return rollBack(io, deps, { binary, kept, state, backup, oldVersion }, `no passing health check within ${Math.round(deps.healthWaitMs / 60_000)} minutes${h === null ? " (it didn't answer)" : ""}`);
+    if (!h.ok) {
+      const failed = h.checks.filter((c) => !c.ok).map((c) => `${c.name}: ${c.detail}`);
+      return rollBack(io, deps, { binary, kept, state, backup, oldVersion }, `its health check failed: ${failed.join("; ")}`);
+    }
+    io.out(`health check passed: ${h.checks.map((c) => c.name).join(", ")}`);
   }
   io.out(`to put the old one back: sudo mv ${kept} ${binary} && sudo systemctl restart ${UNIT_NAME}`);
   return 0;
+}
+
+/** Put the old binary and the state.db backup back, and start that. Returns the exit code for a failed update. */
+function rollBack(io: Io, deps: UpdateDeps, f: { binary: string; kept: string; state: string; backup: string; oldVersion: string }, why: string): number {
+  io.err(`forge update: ${why}; rolling back to forge ${f.oldVersion}`);
+  deps.systemctl(["stop", UNIT_NAME]);
+  copyFileSync(f.kept, f.binary);
+  // The new release may have migrated state.db; the old one gets the copy made before it started.
+  if (existsSync(f.backup)) {
+    const st = statSync(f.state);
+    copyFileSync(f.backup, f.state);
+    for (const extra of ["-wal", "-shm"]) rmSync(`${f.state}${extra}`, { force: true });
+    chownSync(f.state, st.uid, st.gid);
+  }
+  const start = deps.systemctl(["start", UNIT_NAME]);
+  if (start.code !== 0) {
+    io.err(`forge update: rolled back, but systemctl start failed: ${start.out}`);
+    return 1;
+  }
+  io.err(`forge update: forge ${f.oldVersion} is back and running, with state.db as it was before the update`);
+  return 1;
 }
