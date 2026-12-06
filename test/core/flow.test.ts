@@ -31,6 +31,34 @@ async function run(script: FakeAgentScript, opts: ToyOptions = {}) {
   return { ...s, runner, github, agent, outcome, kinds, pushed };
 }
 
+describe("the model key (Phase 4 task 12)", () => {
+  test("a project on an API key gives its agent sandbox the key through sbx, never in env; check sandboxes get none", async () => {
+    const s = await makeToyForge({ manifestExtra: "model_key: api\n" });
+    const key = ["sk-ant-api03", "FLOWTEST", "1111"].join("-");
+    writeFileSync(join(paths(s.home).secrets, "anthropic-api-key"), `${key}\n`, { mode: 0o600 });
+    const runner = new FakeRunner([s.home]);
+    const out = await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent: new FakeAgent({ script: COMMIT_HELLO, result: SUCCESS }), github: new FakeGitHubClient() }, s.ticketId);
+    expect(out.state).toBe("done");
+    const [agentBox, checkBox] = runner.started;
+    expect(agentBox!.modelKey).toBe(key);
+    expect(checkBox!.modelKey).toBeUndefined();
+    for (const spec of runner.started) expect(JSON.stringify(spec.env)).not.toContain(key);
+    expect(ticketEvents(s.db, s.ticketId).find((e) => e.kind === "sandbox.start")?.data).toMatchObject({ model_key: "api" });
+    expect(JSON.stringify(ticketEvents(s.db, s.ticketId))).not.toContain(key);
+  });
+
+  test("a project on the subscription gets no key, and one on an API key without the key file stops before an agent runs", async () => {
+    const sub = await run({ script: COMMIT_HELLO, result: SUCCESS });
+    expect(sub.runner.started.every((x) => x.modelKey === undefined)).toBe(true);
+    const s = await makeToyForge({ manifestExtra: "model_key: api\n" });
+    const runner = new FakeRunner([s.home]);
+    const out = await runTicket({ db: s.db, home: s.home, config: s.config, runner, agent: new FakeAgent({ script: COMMIT_HELLO, result: SUCCESS }), github: new FakeGitHubClient() }, s.ticketId);
+    expect(out.state).not.toBe("done");
+    expect(out.reason).toContain("anthropic-api-key");
+    expect(runner.started).toEqual([]);
+  });
+});
+
 describe("a passing run", () => {
   test("ends done with the branch pushed and a PR opened", async () => {
     const r = await run({ script: COMMIT_HELLO, result: SUCCESS, costUsd: 0.42 });

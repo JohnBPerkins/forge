@@ -9,7 +9,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFi
 import { join } from "node:path";
 import type { AgentAdapter } from "../agents/adapter";
 import { needsReview, runChecks } from "../checks/index";
-import { tokenForUrl, type Credentials } from "../git/credentials";
+import { readSecret, tokenForUrl, type Credentials } from "../git/credentials";
 import type { GitHubClient } from "../git/github";
 import { publish, type Published } from "../git/publish";
 import { collectCommits, prepareWorkspace, type Workspace } from "../git/workspace";
@@ -431,11 +431,17 @@ export interface AgentPlan {
   caps: () => Headroom[];
   /** The owner approved this ticket to change CI. */
   allowCi?: boolean;
+  /** For a project with model_key: api, the Anthropic API key, which sbx gives the sandbox through its proxy (task 12). */
+  modelKey?: string;
 }
+
+/** The file in secrets/ holding the Anthropic API key, for projects with model_key: api. */
+export const MODEL_KEY_FILE = "anthropic-api-key";
 
 /** A stage's plan from its project's manifest, with any hosts the owner granted the ticket. */
 function planFor(deps: FlowDeps, ws: Workspace, manifest: Manifest, stage: StageName, granted: readonly string[] = []): AgentPlan {
   return {
+    ...(manifest.model_key === "api" && { modelKey: readSecret(deps.home, MODEL_KEY_FILE, "an Anthropic API key, for projects with model_key: api") }),
     root: ws.root,
     ticketId: ws.ticketId,
     project: manifest.project,
@@ -469,8 +475,9 @@ async function runAgentIn(deps: FlowDeps, run: Run, plan: AgentPlan, mcp: { port
     ...sandboxCaps(deps.config),
     env: {},
     kind: deps.agent.sandboxKind,
+    ...(plan.modelKey !== undefined && { modelKey: plan.modelKey }),
   });
-  recordEvent(db, { kind: "sandbox.start", ticketId: plan.ticketId, runId: run.id, data: { name } });
+  recordEvent(db, { kind: "sandbox.start", ticketId: plan.ticketId, runId: run.id, data: { name, ...(plan.modelKey !== undefined && { model_key: "api" }) } });
 
   const out: AgentOutcome = { code: -1, stopped: null, cap: null, spendUsd: null, tail: [] };
   const spend = new SpendRecorder(db, { project: plan.project, ticketId: plan.ticketId, runId: run.id, stage: run.stage });

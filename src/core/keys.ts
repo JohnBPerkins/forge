@@ -37,6 +37,10 @@ export function knownKeys(home: string, config: Pick<Config, "token_source" | "c
       : [{ name: "github-token", label: "GitHub token", use: "Clones, pushes agent branches and opens pull requests" }];
   keys.push({ name: "ci-token", label: "CI token", use: "Pushes a change to .github/workflows/, only for tickets you allowed to make one" });
   if (config.control !== "local") keys.push({ name: "control-token", label: "Control repo token", use: `Reads the rules from ${config.control.slice("github:".length)}` });
+  const onApi = manifests(home).filter(([, m]) => m.model_key === "api").map(([p]) => p);
+  if (onApi.length > 0) {
+    keys.push({ name: "anthropic-api-key", label: "Anthropic API key", use: `The model for ${onApi.join(", ")}; sbx adds it to the agent's requests, so the agent never sees it` });
+  }
   for (const [project, manifest] of manifests(home)) {
     for (const [server, s] of Object.entries(manifest.mcp)) {
       if (s.secret !== null && !keys.some((k) => k.name === s.secret)) keys.push({ name: s.secret, label: `${server} (MCP)`, use: `The ${server} MCP server's token, for ${project}` });

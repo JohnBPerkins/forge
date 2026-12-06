@@ -53,6 +53,12 @@ export interface Manifest {
   /** What a failing GitHub repo check does: refuse to run (default) or only warn. */
   github_check: "enforce" | "warn";
   /**
+   * How agents reach the model (Phase 4 task 12): the owner's Claude
+   * subscription (default), or an API key from `secrets/anthropic-api-key`,
+   * which sbx adds through its proxy so the agent never sees it.
+   */
+  model_key: "subscription" | "api";
+  /**
    * CI secrets the owner accepts an agent's code could read, because a workflow
    * that runs on agent branches uses them. Only for secrets that are harmless if
    * they leak, such as a read-only token for public images.
@@ -157,7 +163,7 @@ class Checker {
   }
 }
 
-const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress", "docs", "never_touch", "always_needs_you", "github_check", "agent_readable_ci_secrets", "mcp", "reviews"] as const;
+const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress", "docs", "never_touch", "always_needs_you", "github_check", "model_key", "agent_readable_ci_secrets", "mcp", "reviews"] as const;
 
 /** Validate a manifest's text. `file` names it in errors and must be `<project>.yaml`. */
 export function parseManifest(text: string, file: string): Manifest {
@@ -263,6 +269,8 @@ export function parseManifest(text: string, file: string): Manifest {
   const alwaysNeedsYou = pathList(c, top.always_needs_you, "always_needs_you");
   const githubCheck = top.github_check ?? "enforce";
   if (githubCheck !== "enforce" && githubCheck !== "warn") c.fail("github_check", `must be "enforce" or "warn"`);
+  const modelKey = top.model_key ?? "subscription";
+  if (modelKey !== "subscription" && modelKey !== "api") c.fail("model_key", `must be "subscription" (your Claude login) or "api" (secrets/anthropic-api-key)`);
   const ciSecrets: string[] = [];
   if (top.agent_readable_ci_secrets !== undefined) {
     if (!Array.isArray(top.agent_readable_ci_secrets)) c.fail("agent_readable_ci_secrets", "must be a list of secret names");
@@ -298,6 +306,7 @@ export function parseManifest(text: string, file: string): Manifest {
     never_touch: neverTouch,
     always_needs_you: alwaysNeedsYou,
     github_check: githubCheck as "enforce" | "warn",
+    model_key: modelKey as "subscription" | "api",
     agent_readable_ci_secrets: ciSecrets,
     mcp,
     reviews: reviews as ("plan" | "code" | "brief")[],
