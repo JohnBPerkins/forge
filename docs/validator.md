@@ -155,7 +155,7 @@ Then open `https://<validator's tailnet name>:8443/`. Everything happens there:
 
 Spend caps pause work by themselves: `limits.spend_per_day_usd` and `limits.spend_per_month_usd` in a manifest, and `spend_per_month_usd` in config.yaml for the whole machine. They count API-equivalent spend, in UTC days and months. A run that reaches a cap is stopped and comes back to Needs you, and the project (or the machine) stays paused until you resume it.
 
-`forge usage` still prints tokens and API-equivalent cost, until the Usage screen arrives in Phase 4.
+Tokens, API-equivalent cost and the limit gauges are on the app's **Usage** screen.
 
 To look at the app without validator, `bun run demo` serves it on `http://127.0.0.1:7499` with sample data.
 

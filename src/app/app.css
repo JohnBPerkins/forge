@@ -329,3 +329,74 @@ input.narrow { width: 4em; }
 /* Problems: each occurrence with its detail. */
 .occurrence { margin: 0 0 10px; }
 .occurrence pre.log { max-height: 160px; overflow: auto; }
+
+/* Usage: spend, limits and plan price (src/app/usage.tsx). */
+.usage { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; }
+.usage-head { flex-wrap: wrap; border-bottom: 1px solid var(--divider); }
+.usage h1 { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.2; }
+.usage .sub { font-size: 11px; color: var(--text-2); }
+.usage-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.segmented { display: inline-flex; padding: 2px; gap: 2px; border-radius: 6px; background: var(--entry); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06); }
+.segmented button { height: 22px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; color: var(--text-2); }
+.segmented button:hover { background: var(--hover); color: var(--text); }
+.segmented button[aria-pressed="true"] { background: var(--button); color: var(--button-text); }
+.usage-select { height: 26px; border: 0; border-radius: 5px; background: var(--button); color: var(--button-text); padding: 0 6px; }
+.usage-body { padding: 22px 36px 48px; max-width: 960px; }
+.usage-state { margin: 48px 0; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.usage-state .error { margin: 0; }
+.usage-sections { display: flex; flex-direction: column; }
+.usage-section { padding: 0 0 22px; margin: 0 0 22px; border-bottom: 1px solid var(--rule); }
+.usage-section:last-child { border-bottom: 0; }
+.usage-section > h3 { margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.usage-section .empty { margin: 24px 0; }
+.usage-section p { margin: 0 0 8px; }
+.usage-figure { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 8px; }
+.usage-figure .dim { font-size: 13px; font-weight: 400; letter-spacing: 0; }
+.usage-unpriced { font-size: 11px; font-weight: 400; color: var(--text-3); white-space: nowrap; }
+.strong { font-weight: 600; }
+
+.usage-table { width: 100%; border-collapse: collapse; }
+.usage-table caption { text-align: left; padding: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text); }
+.usage-table th, .usage-table td { padding: 5px 8px 5px 0; border-bottom: 1px solid var(--row-line); text-align: left; font-weight: 400; vertical-align: top; }
+.usage-table thead th { font-size: 11px; color: var(--text-3); font-weight: 600; }
+.usage-table tr.strong th, .usage-table tr.strong td { font-weight: 600; }
+.usage-table .num { text-align: right; white-space: nowrap; }
+.usage-table .row-bar { margin-top: 4px; max-width: 220px; }
+.usage-key { display: block; overflow-wrap: anywhere; }
+.usage-ticket { overflow-wrap: anywhere; }
+.usage-breakdowns { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px 24px; }
+
+.usage-chart { display: block; width: 100%; height: auto; max-width: 720px; }
+.usage-chart .bar-fill { fill: rgba(255, 255, 255, 0.55); }
+.usage-chart .bar-fill:hover { fill: rgba(255, 255, 255, 0.8); }
+.usage-chart .axis { stroke: var(--rule); stroke-width: 1; }
+.usage-chart .grid { stroke: var(--row-line); stroke-width: 1; }
+.usage-chart .tick { fill: var(--text-3); font-size: 10px; }
+.usage-chart .line { fill: none; stroke: rgba(255, 255, 255, 0.8); stroke-width: 1.6; stroke-linejoin: round; }
+.usage-chart .dot { fill: var(--text); }
+.usage-chart .break-even { stroke: var(--accent-icon); stroke-width: 1; stroke-dasharray: 4 3; }
+
+.usage-gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 24px; }
+.usage-gauge { display: flex; flex-direction: column; gap: 6px; }
+.usage-gauge-top, .usage-gauge-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.usage-gauge-foot { font-size: 12px; }
+.usage-meter { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.usage-meter > div { height: 6px; background: rgba(255, 255, 255, 0.62); }
+.usage-meter.high > div { background: var(--stop); }
+.usage-gauge.stale .usage-meter > div { background: rgba(255, 255, 255, 0.25); }
+.usage-stale { margin: 0; font-size: 12px; color: var(--stop); }
+
+.usage-plan { display: flex; flex-wrap: wrap; gap: 14px 40px; align-items: flex-start; margin: 0 0 12px; }
+.usage-plan .usage-figure { margin: 0; }
+.usage-plan-input { display: flex; flex-direction: column; gap: 4px; }
+.usage-plan-input label { font-size: 12px; color: var(--text-2); }
+.usage-plan-input input {
+  width: 10em;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--entry);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.usage-readout { font-weight: 600; }

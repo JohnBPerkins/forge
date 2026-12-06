@@ -6,8 +6,12 @@ import type { Occurrence, Problem, ProblemStatus } from "../core/problems";
 import type { Pause, Spent } from "../core/caps";
 import type { DiffLine, ProjectDetail as ProjectFile } from "../server/projects";
 import type { Board, Item, TicketDetail } from "../server/views";
+import type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, TopTicket, UsageReport, UsageSums, UsageTotals } from "../core/usage-report";
+import type { Period } from "../core/usage-time";
+import type { PlanPriceResponse, UsageResponse } from "../server/usage";
 
 export type { Board, DiffLine, Item, LogLine, Occurrence, Pause, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
+export type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, Period, PlanPriceResponse, TopTicket, UsageReport, UsageResponse, UsageSums, UsageTotals };
 export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
 export class ApiError extends Error {
@@ -72,6 +76,10 @@ export const previewProject = (name: string, text: string) =>
   post<{ diff: DiffLine[]; problems: string[]; hash: string }>(`/api/projects/${encodeURIComponent(name)}/preview`, { text });
 export const saveProject = (name: string, text: string, base: string) =>
   call<{ hash: string }>("PUT", `/api/projects/${encodeURIComponent(name)}`, { text, base });
+
+export const usage = (period: Period, project?: string) =>
+  get<UsageResponse>(`/api/usage?period=${period}${project !== undefined && project !== "" ? `&project=${encodeURIComponent(project)}` : ""}`);
+export const setPlanPrice = (usd: number | null) => call<PlanPriceResponse>("PUT", "/api/settings/plan-price", { usd });
 
 /** Calls `onEvent` with each new audit event's ticket id. The browser reconnects by itself, resuming after the last one. */
 export function watchEvents(onEvent: (ticketId: number | null) => void): () => void {

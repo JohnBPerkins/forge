@@ -4,7 +4,6 @@ import { init } from "./commands/init";
 import { install, uninstall } from "./commands/service";
 import { up } from "./commands/up";
 import { update } from "./commands/update";
-import { usage } from "./commands/usage";
 import type { Env } from "./core/paths";
 
 export interface Io {
@@ -19,7 +18,6 @@ Usage: forge <command> [options]
 Commands:
   init                 set up ~/.forge (config, control repo)
   up                   run Forge and serve the app until stopped (SIGTERM drains)
-  usage                spend and tokens, overall, per project, per day
   install|uninstall    manage the systemd service (run with sudo)
   update <tag>         install a release: check, drain, back up, swap, restart (sudo)
   version              print the version
@@ -47,7 +45,6 @@ export async function main(argv: string[], io: Io = defaultIo, env: Env = proces
   }
 
   if (command === "init") return init(io, env);
-  if (command === "usage") return usage(rest, io, env);
   if (command === "up") return up(rest, io, env);
   if (command === "install") return install(rest, io);
   if (command === "uninstall") return uninstall(rest, io);

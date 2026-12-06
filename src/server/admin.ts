@@ -21,10 +21,12 @@ import { runLogAfter } from "../core/runlog";
 import { addToBacklog, BacklogError, checkFields, editItem, park, promote } from "../core/backlog";
 import { approveEpic, EpicError } from "../core/epics";
 import { listProblems, noteProblem, occurrences, ProblemError, setProblemStatus, type ProblemStatus } from "../core/problems";
+import { SettingsError } from "../core/settings";
 import { addIdea, addTicket, getTicket, listTickets, runNext, sendBack, transition, TransitionError } from "../core/tickets";
 import { checkProject } from "../checks/repo-check";
 import type { GitHubClient } from "../git/github";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
+import { savePlanPrice, UsageRequestError, usageResponse } from "./usage";
 import { board, ticketDetail } from "./views";
 
 /** The header `tailscale serve` sets to the caller's login. */
@@ -57,6 +59,8 @@ export interface AdminDeps {
   github?: GitHubClient;
   /** How often the event stream looks for new events. */
   pollMs?: number;
+  /** The clock, for the Usage screen; tests fix it. */
+  now?: () => Date;
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -118,6 +122,7 @@ type Handler = (req: Request, url: URL, login: string, m: RegExpExecArray, serve
 
 export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<undefined>) => Promise<Response> {
   const { db } = deps;
+  const now = deps.now ?? (() => new Date());
   const ticketOr404 = (id: string) => {
     const t = getTicket(db, Number(id));
     if (t === null) throw new HttpError(404, `no ticket ${id}`);
@@ -264,6 +269,8 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         return json({ ticket: getTicket(db, t.id), children });
       },
     ],
+    ["GET", /^\/api\/usage$/, (_r, url) => json(usageResponse(db, url, now()))],
+    ["PUT", /^\/api\/settings\/plan-price$/, async (req) => json(savePlanPrice(db, await body(req), now()))],
     ["GET", /^\/api\/problems$/, () => json({ problems: listProblems(db) })],
     [
       "GET",
@@ -388,6 +395,8 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       return await route[2](req, url, login, route[1]!, server);
     } catch (e) {
       if (e instanceof HttpError) return refuse(e.status, e.message, e.problems);
+      if (e instanceof UsageRequestError) return refuse(e.status, e.message);
+      if (e instanceof SettingsError) return refuse(400, e.message);
       if (e instanceof ProjectEditError) return refuse(e.status, e.message, e.problems);
       if (e instanceof TransitionError || e instanceof EpicError) return refuse(409, e.message);
       if (e instanceof BacklogError) return refuse(e.message.includes("isn't in the backlog") ? 409 : 400, e.message);

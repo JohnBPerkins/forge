@@ -332,4 +332,12 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX problem_occurrences_problem ON problem_occurrences (problem_id, id);
     `,
   },
+  {
+    id: 13,
+    name: "settings",
+    sql: `
+      -- Values the owner sets in the app, kept on this machine (config.yaml is owner-edited; the app never writes it).
+      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+    `,
+  },
 ];

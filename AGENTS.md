@@ -2,7 +2,7 @@
 
 Forge turns tickets into sandboxed coding-agent runs and opens a pull request when the work passes its checks. This repo is the Forge app itself: one Bun binary that will serve an embedded web app (from Phase 2) and has a minimal CLI.
 
-**The app is the interface; the CLI only installs and runs Forge** (`init`, `install`, `uninstall`, `up`, `update`). Don't add CLI commands for features. Build them in the app and its API. Phase 1's stopgap commands `ticket`, `run-once`, `log` and `status` were removed in Phase 2 once the app covered them; `usage` stays, not extended, until the app's Usage screen (Phase 4).
+**The app is the interface; the CLI only installs and runs Forge** (`init`, `install`, `uninstall`, `up`, `update`). Don't add CLI commands for features. Build them in the app and its API. All of Phase 1's stopgap commands are now removed: `ticket`, `run-once`, `log` and `status` in Phase 2, and `usage` in Phase 4. Spend and limits live in the app's Usage screen.
 
 The full design lives in `docs/plan.md`. The work for each phase is in `docs/phase-1.md` to `docs/phase-5.md`. Read the plan and the current phase file before starting a task.
 
