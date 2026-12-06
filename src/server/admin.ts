@@ -22,6 +22,7 @@ import { addToBacklog, BacklogError, checkFields, editItem, park, promote } from
 import { approveEpic, EpicError } from "../core/epics";
 import { listProblems, noteProblem, occurrences, ProblemError, setProblemStatus, type ProblemStatus } from "../core/problems";
 import { SettingsError } from "../core/settings";
+import type { HealthMonitor } from "../core/health";
 import { addIdea, addTicket, getTicket, listTickets, runNext, sendBack, transition, TransitionError } from "../core/tickets";
 import { checkProject } from "../checks/repo-check";
 import type { GitHubClient } from "../git/github";
@@ -61,6 +62,8 @@ export interface AdminDeps {
   pollMs?: number;
   /** The clock, for the Usage screen; tests fix it. */
   now?: () => Date;
+  /** The startup health check, served at GET /healthz to this machine only (Phase 4 task 11). */
+  health?: HealthMonitor;
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -379,6 +382,10 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
   ];
 
   return async (req, server) => {
+    // For `forge update` on this machine: tailscale serve adds an identity to everything from the tailnet, so a request without one came from here.
+    if (req.method === "GET" && new URL(req.url).pathname === "/healthz" && req.headers.get(OWNER_HEADER) === null && deps.health !== undefined) {
+      return json(deps.health.status());
+    }
     const login = ownerOf(req, deps.owners);
     if (login === null) {
       const who = req.headers.get(OWNER_HEADER);
