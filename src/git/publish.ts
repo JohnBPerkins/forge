@@ -10,6 +10,7 @@ import type { ImplementResult } from "../core/result";
 import type { Ticket } from "../core/tickets";
 import { tokenForUrl, type Credentials } from "./credentials";
 import type { GitHubClient, PullRequest } from "./github";
+import { git } from "./git";
 import { pushBranch } from "./push";
 import type { Commit, Workspace } from "./workspace";
 
@@ -58,13 +59,26 @@ export async function publish(input: PublishInput): Promise<Published[]> {
         others: changed.filter((r) => r !== repo).map((r) => r.name),
       }),
     });
+    // Its size, for the focus queue's review-time estimate (Phase 4 task 4).
+    const lines = await diffSize(repo.trusted, repo.baseSha, ws.branch);
     db.transaction(() => {
       recordPr(db, { ticketId: ticket.id, runId: ws.runId, repo: repo.name, number: pr.number, url: pr.url });
-      recordEvent(db, { kind: "pr", ticketId: ticket.id, runId: ws.runId, data: { repo: repo.name, number: pr.number, url: pr.url } });
+      recordEvent(db, { kind: "pr", ticketId: ticket.id, runId: ws.runId, data: { repo: repo.name, number: pr.number, url: pr.url, ...(lines !== null && { lines }) } });
     })();
     out.push({ repo: repo.name, pr });
   }
   return out;
+}
+
+/** Lines added plus removed between the base and the branch, or null if git can't say. */
+export async function diffSize(trusted: string, base: string, branch: string): Promise<number | null> {
+  try {
+    const stat = await git(trusted, ["diff", "--shortstat", `${base}..refs/heads/${branch}`]);
+    const n = (re: RegExp) => Number(re.exec(stat)?.[1] ?? 0);
+    return n(/(\d+) insertion/) + n(/(\d+) deletion/);
+  } catch {
+    return null;
+  }
 }
 
 export interface PrBodyInput {
