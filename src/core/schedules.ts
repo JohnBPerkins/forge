@@ -55,6 +55,8 @@ const BUILT_IN_ABOUT: Record<BuiltIn, string> = {
   "daily-backup": "Copies state.db to backups/, keeping 14",
   "cache-check": "Says when the Docker Hub cache is down",
   triggers: "Looks for merges, CI failures and repeating problems for jobs that run on them",
+  "morning-brief": "Writes the morning brief, if anything changed overnight",
+  "evening-summary": "Writes the evening summary, if anything changed since the morning",
 };
 
 /** Every job, Forge's own last, as the Schedules screen shows them. */

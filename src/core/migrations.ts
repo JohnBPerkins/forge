@@ -430,4 +430,18 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    id: 21,
+    name: "summaries",
+    sql: `
+      -- The morning brief and evening summary (Phase 4 task 5), written only when something changed; seen_at once the owner has read one.
+      CREATE TABLE summaries (
+        id      INTEGER PRIMARY KEY,
+        kind    TEXT NOT NULL CHECK (kind IN ('morning', 'evening')),
+        at      TEXT NOT NULL,
+        content TEXT NOT NULL,
+        seen_at TEXT
+      );
+    `,
+  },
 ];

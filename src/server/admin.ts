@@ -21,7 +21,8 @@ import { runLogAfter } from "../core/runlog";
 import { addToBacklog, BacklogError, checkFields, editItem, park, promote } from "../core/backlog";
 import { approveEpic, EpicError } from "../core/epics";
 import { listProblems, noteProblem, occurrences, ProblemError, setProblemStatus, type ProblemStatus } from "../core/problems";
-import { checkPassphrase, hasPassphrase, MAX_SANDBOXES, sandboxesAtOnce, setPassphrase, setSandboxesAtOnce, SettingsError } from "../core/settings";
+import { checkPassphrase, hasPassphrase, MAX_SANDBOXES, reviewBudget, sandboxesAtOnce, setPassphrase, setReviewBudget, setSandboxesAtOnce, SettingsError } from "../core/settings";
+import { markSeen, unseenSummary } from "../core/summaries";
 import { KeyError, listKeys, replaceKey } from "../core/keys";
 import { ArtifactError, getArtifact, gradeQuiz, quizResults, quizView, versionsOf, type Quiz, type Report } from "../core/artifacts";
 import { addJob, decideSuggestion, scheduleView, ScheduleError, STARTERS, waitingSuggestions } from "../core/schedules";
@@ -321,7 +322,31 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
           machine: { name: hostname(), sandboxes: sandboxesAtOnce(db, deps.sandboxes), max_sandboxes: MAX_SANDBOXES },
           keys: listKeys(deps.home, keyConfig()),
           access: { passphrase_set: hasPassphrase(db), signed_in_until: until === null ? null : new Date(until).toISOString() },
+          review: reviewBudget(db),
         });
+      },
+    ],
+    [
+      // The daily review budget behind back-pressure (Phase 4 task 5); minutes null turns it off.
+      "PUT",
+      /^\/api\/settings\/review-budget$/,
+      async (req) => {
+        const b = await body(req);
+        if ((b.minutes !== null && typeof b.minutes !== "number") || typeof b.days !== "number") throw new HttpError(400, `"minutes" (a number or null) and "days" are required`);
+        setReviewBudget(db, b.minutes as number | null, b.days, now());
+        deps.control?.poke();
+        return json({ review: reviewBudget(db) });
+      },
+    ],
+    // The morning brief and evening summary (Phase 4 task 5): the newest unseen one, and marking it read.
+    ["GET", /^\/api\/summary$/, () => json({ summary: unseenSummary(db) })],
+    [
+      "POST",
+      /^\/api\/summaries\/(\d+)\/seen$/,
+      async (req, _u, _l, m) => {
+        await body(req);
+        markSeen(db, Number(m[1]), now());
+        return json({ seen: true });
       },
     ],
     [

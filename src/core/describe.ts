@@ -41,6 +41,10 @@ export function describe(e: ForgeEvent): string[] {
       return (d.repos as string[]).length === 0 ? ["an empty run folder, no repos"] : [`cloned ${(d.repos as string[]).join(", ")} on ${s(d.branch)}`];
     case "problem":
       return [`problem #${s(d.problem)}: ${s(d.title)}${typeof d.count === "number" && d.count > 1 ? ` (seen ${d.count} times)` : ""}`];
+    case "brief":
+      return [`brief written${d.by === "code_review" ? " by the code review" : d.by === "epic" ? " from its tickets' briefs" : ""}: ${s(d.changed)}`];
+    case "brief.failed":
+      return [`no brief: ${s(d.reason)}`];
     case "job.fired":
       return [`queued by the ${s(d.job)} job${d.why !== undefined ? `, for ${s(d.why)}` : ""}`];
     case "job.suggested":
