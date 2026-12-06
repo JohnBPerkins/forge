@@ -984,7 +984,7 @@ function ProblemDetail({ id, changed }: { id: number; changed: () => void }) {
   const p = d.problem;
   const status = (s: ProblemStatus) => act(() => api.problemStatus(id, s, s === "wont_fix" ? why : null));
   return (
-    <div class="stack">
+    <>
       <div class="toolbar">
         {p.status !== "resolved" && (
           <button type="button" class="btn primary" disabled={busy} title="Fixed; it reopens if it happens again" onClick={() => status("resolved")}>
@@ -1007,6 +1007,8 @@ function ProblemDetail({ id, changed }: { id: number; changed: () => void }) {
           </button>
         )}
       </div>
+      {/* Padded like a ticket's page: without it a log's bleed (margin -12px) ran past the window's edge. */}
+      <div class="detail-body">
       <h2>{p.title}</h2>
       <p class="sub">
         {PROBLEM_STATUS[p.status]}. Seen {p.count} {p.count === 1 ? "time" : "times"}, first {ago(p.first_seen)} ago, last {ago(p.last_seen)} ago.
@@ -1032,7 +1034,8 @@ function ProblemDetail({ id, changed }: { id: number; changed: () => void }) {
           <textarea id="why" rows={2} value={why} onInput={(e) => setWhy((e.target as HTMLTextAreaElement).value)} />
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }
 
