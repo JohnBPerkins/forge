@@ -81,7 +81,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         "--no-session-persistence",
       ],
       // FORGE_RUN_DIR: the guard hook's run folder, wherever the agent has cd'd since.
-      { env: { ...MANAGED_SETTINGS.env, FORGE_RUN_DIR: input.sandbox.workdir } },
+      // FORGE_ALLOW_CI: only for a ticket the owner approved to change CI.
+      { env: { ...MANAGED_SETTINGS.env, FORGE_RUN_DIR: input.sandbox.workdir, ...(input.allowCi === true && { FORGE_ALLOW_CI: "1" }) } },
     );
     return { events: streamEvents(h.lines), exited: h.exited, kill: () => h.kill() };
   }

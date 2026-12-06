@@ -47,7 +47,8 @@ With a personal token, Forge's pull requests come from you, and GitHub never let
    github_app_id: 123456                      # the App ID from step 2
    ```
 
-5. Restart Forge (`sudo systemctl restart forge`). Each clone, push, PR and repo check now uses a token for that one repo, minted when needed and good for an hour. Then delete the `.pem` from your Mac, remove `~/.forge/secrets/github-token`, and revoke that token on GitHub. A control repo with its own `control-token` keeps using it; without one, Forge pulls the control repo with the App.
+5. Optional, for tickets you allow to change CI (Phase 4 task 17): make a fine-grained token on the repos Forge works on with **Contents: Read and write** and **Workflows: Read and write**, and put it in `~/.forge/secrets/ci-token` (mode 600), as in step 4. Forge uses it only to push a ticket's change to `.github/workflows/` when you allowed that ticket to make one. Everything else keeps using the App, which still can't change workflows. Without the file, such a ticket stops in Needs you before anything is pushed.
+6. Restart Forge (`sudo systemctl restart forge`). Each clone, push, PR and repo check now uses a token for that one repo, minted when needed and good for an hour. Then delete the `.pem` from your Mac, remove `~/.forge/secrets/github-token`, and revoke that token on GitHub. A control repo with its own `control-token` keeps using it; without one, Forge pulls the control repo with the App.
 
 ### The ruleset
 
@@ -117,7 +118,7 @@ A local caching copy of Docker Hub, as CI runs: sbx asks it instead of Docker Hu
 
 5. After the next ticket starts, `curl -s https://127.0.0.1:5000/v2/_catalog` lists `sbx/claude` and `sbx/shell`: sbx went through the cache.
 
-With the mirror set, sbx can't start sandboxes while the cache is down: runs then fail with sbx's connection error. To go back to Docker Hub directly: `sudo -iu forge sbx settings unset platform.images.registryMirror`, then restart sbx's daemon as in step 4.
+With the mirror set, sbx can't start sandboxes while the cache is down: runs then fail with sbx's connection error. Add `registry_mirror: 127.0.0.1:5000` to `~/.forge/config.yaml` and Forge checks the cache every five minutes. If it's down, a problem in the app says so. To go back to Docker Hub directly: `sudo -iu forge sbx settings unset platform.images.registryMirror`, then restart sbx's daemon as in step 4.
 
 A manifest's `egress` lists only the project's own hosts: Forge adds the model API (`api.anthropic.com`) for agent sandboxes itself, and check sandboxes never get it, even if a manifest lists it.
 
@@ -197,6 +198,12 @@ It downloads the Linux binary and `SHA256SUMS` (with `secrets/github-token` if t
 It then waits up to 6 minutes for the new Forge's health check: the app answers, a sandbox starts, and GitHub and the model API can be reached. `curl -s 127.0.0.1:7420/healthz` on validator shows the same thing. If the check fails or never passes, `forge update` rolls back by itself: it puts the old binary back, restores `state.db` from the backup (the new release may have changed it), starts the old Forge and says why.
 
 Only full releases are installed. A release that changes sandbox, credential or policy code is drafted as a **pre-release** (its title ends "(try it first)"), and `forge update` refuses it until you've tried it and edited the release on GitHub to untick "Set as a pre-release". Nothing promotes it for you.
+
+**Backups.** Every day at 03:30 (or when Forge starts, if it missed one) Forge copies `state.db` to `~/.forge/backups/state-<day>.db` and keeps the newest 14. To restore one: `sudo systemctl stop forge`, then as `forge` copy it over `~/.forge/state.db` and delete `state.db-wal` and `state.db-shm`, then `sudo systemctl start forge`.
+
+**Room for validator's other services.** Each sandbox gets `sandbox_cpus` (default 2) and `sandbox_memory_gb` (default 4) from config.yaml. When sandboxes at once times that leaves less than 4 GB of memory, or uses more CPUs than the machine has, `forge up` says so and a problem appears in the app.
+
+**systemd's sandboxing.** The unit adds `ProtectSystem=full`, `ProtectKernelModules`, `ProtectKernelLogs`, `ProtectClock`, `ProtectHostname`, `RestrictSUIDSGID`, `RestrictRealtime`, `LockPersonality`, `SystemCallArchitectures=native` and `UMask=0077`. These were chosen to leave sbx's KVM, daemon and network alone. If sandboxes stop starting after `forge install`, check `journalctl -u forge` and remove options one at a time from `/etc/systemd/system/forge.service`, then tell me which one it was.
 
 A ticket still running when the drain's 30 minutes run out, or when Forge crashes, isn't failed: it goes back to the queue with its run folder kept, and its next run starts from the agent's last commit. After three such interruptions it fails instead.
 

@@ -3,7 +3,9 @@
 # wired in by managed-settings.json). Exit 2 blocks the tool call, and Claude
 # sees the message. It blocks:
 # - git push: Forge pushes the branch itself, after its own checks;
-# - edits under .github/workflows/: agents can't change CI (AGENTS.md rule 5);
+# - edits under .github/workflows/: agents can't change CI (AGENTS.md rule 5),
+#   unless Forge set FORGE_ALLOW_CI=1 for a ticket the owner approved to (Phase 4
+#   task 17; Forge's CI guard and push credential decide either way);
 # - reads of credential files;
 # - file edits outside the run folder: $FORGE_RUN_DIR, which Forge sets when it
 #   starts Claude Code (the agent can't change it: its shell commands run as
@@ -38,12 +40,12 @@ case "$tool" in
     cmd=$(jq -r '.tool_input.command // ""' <<< "$in")
     grep -qE '(^|[^[:alnum:]_.-])git([[:space:]][^|;&]*)?[[:space:]]push([[:space:]]|$)' <<< "$cmd" && block "git push. Commit your work; Forge pushes the branch after its checks."
     grep -qE "$SECRETS" <<< "$cmd" && block "reading credential files."
-    grep -qE '\.github/workflows' <<< "$cmd" && grep -qE '(>|\btee\b|\bcp\b|\bmv\b|\brm\b|\bsed[[:space:]]+-i|\btouch\b|\bmkdir\b|\binstall\b|\bln\b|\bgit[[:space:]]+(add|rm|mv|checkout|restore))' <<< "$cmd" && block "changing CI workflows (.github/workflows/)."
+    [ "${FORGE_ALLOW_CI:-}" != 1 ] && grep -qE '\.github/workflows' <<< "$cmd" && grep -qE '(>|\btee\b|\bcp\b|\bmv\b|\brm\b|\bsed[[:space:]]+-i|\btouch\b|\bmkdir\b|\binstall\b|\bln\b|\bgit[[:space:]]+(add|rm|mv|checkout|restore))' <<< "$cmd" && block "changing CI workflows (.github/workflows/)."
     ;;
   Edit|Write|MultiEdit|NotebookEdit)
     f=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // ""' <<< "$in")
     abs=$(norm "$f")
-    case "$abs" in */.github/workflows/*) block "changing CI workflows (.github/workflows/)." ;; esac
+    [ "${FORGE_ALLOW_CI:-}" != 1 ] && case "$abs" in */.github/workflows/*) block "changing CI workflows (.github/workflows/)." ;; esac
     case "$abs" in "${root%/}"/*) ;; *) block "writing outside the run folder (${root:-unknown})." ;; esac
     ;;
   Read|Grep|Glob)

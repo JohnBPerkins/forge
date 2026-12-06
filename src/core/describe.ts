@@ -19,6 +19,18 @@ export function describe(e: ForgeEvent): string[] {
       return ["claimed"];
     case "ticket.sent_back":
       return [d.note !== null && d.note !== undefined ? `sent back with a note: ${s(d.note)}` : "sent back"];
+    case "ticket.owner_step_answered":
+      return [d.done === true ? "you did the step it asked for; it's back in the queue" : "you couldn't do the step it asked for; it's back in the queue"];
+    case "network.granted":
+      return [`its sandboxes may also reach ${(d.hosts as string[]).join(", ")}, granted with its plan`];
+    case "artifact":
+      return [`published the ${s(d.type)} "${s(d.title)}" (${s(d.name)}, version ${String(d.version)})`];
+    case "quiz.graded":
+      return [`quiz answered: ${String(d.score)} of ${String(d.total)} right`];
+    case "ticket.deferred":
+      return [`deferred until ${s(d.until)}: ${s(d.reason)}`];
+    case "focus.reviewed":
+      return [`you took ${Math.max(1, Math.round(Number(d.ms) / 60_000))} min over it in focus mode`];
     case "ticket.run_next":
       return ["moved to the front of the queue"];
     case "ticket.stop":
@@ -29,8 +41,17 @@ export function describe(e: ForgeEvent): string[] {
       return (d.repos as string[]).length === 0 ? ["an empty run folder, no repos"] : [`cloned ${(d.repos as string[]).join(", ")} on ${s(d.branch)}`];
     case "problem":
       return [`problem #${s(d.problem)}: ${s(d.title)}${typeof d.count === "number" && d.count > 1 ? ` (seen ${d.count} times)` : ""}`];
+    case "brief":
+      return [`brief written${d.by === "code_review" ? " by the code review" : d.by === "epic" ? " from its tickets' briefs" : ""}: ${s(d.changed)}`];
+    case "brief.failed":
+      return [`no brief: ${s(d.reason)}`];
     case "job.fired":
-      return [`queued by the ${s(d.job)} job`];
+      return [`queued by the ${s(d.job)} job${d.why !== undefined ? `, for ${s(d.why)}` : ""}`];
+    case "job.suggested":
+      return [`suggested the job "${s(d.name)}": ${s(d.why)}; it waits for your approval in Schedules`];
+    case "job.suggestion_approved":
+    case "job.suggestion_rejected":
+      return [`the job "${s(d.name)}" it suggested was ${e.kind.endsWith("approved") ? "approved" : "rejected"} by ${s(d.by)}`];
     case "job.output":
       return [`${s(d.job)} found: ${s(d.summary)}${d.to === "backlog" ? " (added to the backlog)" : ""}`, ...indent(d.notes)];
     case "sweep.stuck":

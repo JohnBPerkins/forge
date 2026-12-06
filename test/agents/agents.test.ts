@@ -87,6 +87,10 @@ describe("ClaudeCodeAdapter", () => {
     expect(runner.execs[1]?.env).toMatchObject(MANAGED_SETTINGS.env);
     // The guard hook's run folder, so an agent that has cd'd into a repo can still write its result.
     expect(runner.execs[1]?.env?.FORGE_RUN_DIR).toBe(box.workdir);
+    // Only a ticket the owner allowed to change CI gets FORGE_ALLOW_CI.
+    expect(runner.execs[1]?.env?.FORGE_ALLOW_CI).toBeUndefined();
+    await drain(await adapter.run({ sandbox: box, promptFile: ".forge/prompt.md", model: "sonnet", allowCi: true }));
+    expect(runner.execs.at(-1)?.env?.FORGE_ALLOW_CI).toBe("1");
 
     const args = readFileSync(join(root, "args.txt"), "utf8").trimEnd().split("\n");
     expect(args.slice(0, 3)).toEqual(["-p", "Do the ticket.", "Line two."]);

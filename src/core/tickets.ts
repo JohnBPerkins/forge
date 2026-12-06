@@ -1,7 +1,7 @@
 /** Tickets and their states. The only way a ticket changes state is `transition`. */
 import type { Db } from "./db";
 import { recordEvent } from "./events";
-import type { PlannedTicket, Spec } from "./result";
+import type { OwnerStep, PlannedEpic, PlannedTicket, Spec, TicketHost } from "./result";
 import { reportProblem } from "./problems";
 
 // parked: in the backlog, accepted but not scheduled (src/core/backlog.ts).
@@ -36,8 +36,19 @@ export interface Ticket {
   depends_on: string;
   /** The paths a child ticket declares it will change, as JSON. */
   paths: string;
+  /** Hosts granted to this ticket's sandboxes beyond the manifest's egress, as JSON TicketHost[]. */
+  hosts: string;
+  /** Why the owner allowed this ticket to change CI; null, the default, means it may not. */
+  ci: string | null;
+  /** YYYY-MM-DD (local) a deferred decision comes back on; null when it isn't deferred. */
+  deferred_until: string | null;
+  defer_reason: string | null;
+  /** How often this decision was deferred; a third time is refused. */
+  defer_count: number;
   /** An epic's plan, as JSON; null until the planner writes one. */
   plan: string | null;
+  /** The epics the planner split a too-big epic into, as JSON PlannedEpic[]; null unless it did. */
+  split: string | null;
   /** A backlog item's details (src/core/backlog.ts). */
   why: string | null;
   size: "S" | "M" | "L" | null;
@@ -53,6 +64,8 @@ export interface Ticket {
   unblocked_at: string | null;
   /** The job a ticket was made for (jobs/<name>.yaml); a read-only job's run has type `job`. */
   job: string | null;
+  /** The step it waits on the owner for, as JSON OwnerStep; null unless it's in Needs you for one. */
+  owner_step: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -91,18 +104,20 @@ export interface NewTicket {
   title: string;
   body?: string;
   accept?: string;
+  /** The owner allows it to change CI, and why (Phase 4 task 17). */
+  ci?: string;
 }
 
 export function addTicket(db: Db, t: NewTicket, at: Date = new Date()): Ticket {
   const now = at.toISOString();
   return db.transaction(() => {
     const row = db
-      .query<Ticket, [string, string, string, string | null, string, string]>(
-        `INSERT INTO tickets (project, title, body, accept, state, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'queued', ?, ?) RETURNING *`,
+      .query<Ticket, [string, string, string, string | null, string | null, string, string]>(
+        `INSERT INTO tickets (project, title, body, accept, ci, state, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?) RETURNING *`,
       )
-      .get(t.project, t.title, t.body ?? "", t.accept ?? null, now, now) as Ticket;
-    recordEvent(db, { kind: "ticket.added", ticketId: row.id, data: { project: t.project, title: t.title } }, at);
+      .get(t.project, t.title, t.body ?? "", t.accept ?? null, t.ci ?? null, now, now) as Ticket;
+    recordEvent(db, { kind: "ticket.added", ticketId: row.id, data: { project: t.project, title: t.title, ...(t.ci !== undefined && { ci: t.ci }) } }, at);
     return row;
   })();
 }
@@ -142,6 +157,8 @@ export function setSpec(db: Db, id: number, spec: Spec, at: Date = new Date()): 
 
 /** A ticket's dependencies, as ticket ids. */
 export const dependsOn = (t: Ticket): number[] => JSON.parse(t.depends_on) as number[];
+/** The hosts granted to this ticket alone; [] for most. */
+export const hostsOf = (t: Ticket): TicketHost[] => JSON.parse(t.hosts ?? "[]") as TicketHost[];
 
 /** A child ticket's declared paths. */
 export const pathsOf = (t: Ticket): string[] => JSON.parse(t.paths) as string[];
@@ -151,9 +168,19 @@ export function planOf(t: Ticket): PlannedTicket[] | null {
   return t.plan === null ? null : (JSON.parse(t.plan) as PlannedTicket[]);
 }
 
+/** The epics a too-big epic was split into, parsed; null when it wasn't split. */
+export function splitOf(t: Ticket): PlannedEpic[] | null {
+  return t.split === null ? null : (JSON.parse(t.split) as PlannedEpic[]);
+}
+
 /** An idea's spec, parsed; null when it has none. */
 export function specOf(t: Ticket): Spec | null {
   return t.spec === null ? null : (JSON.parse(t.spec) as Spec);
+}
+
+/** The owner step a ticket waits on, parsed; null when it waits on none. */
+export function ownerStepOf(t: Ticket): OwnerStep | null {
+  return t.owner_step === null || t.state !== "needs_you" ? null : (JSON.parse(t.owner_step) as OwnerStep);
 }
 
 export function getTicket(db: Db, id: number): Ticket | null {
@@ -172,11 +199,18 @@ export function transition(db: Db, id: number, to: TicketState, reason?: string,
     const t = getTicket(db, id);
     if (t === null) throw new Error(`ticket ${id} not found`);
     if (!ALLOWED[t.state].includes(to)) throw new TransitionError(id, t.state, to);
+    // An owner step lasts only while the ticket waits for it; so does a deferral, which belongs to one decision.
+    const waiting = to === "needs_you" || to === "failed";
     const row = db
-      .query<Ticket, [string, string | null, string, number]>(
-        "UPDATE tickets SET state = ?, reason = ?, updated_at = ? WHERE id = ? RETURNING *",
+      .query<Ticket, [string, string | null, string, string, number, number]>(
+        `UPDATE tickets SET state = ?1, reason = ?2, updated_at = ?3,
+           owner_step = CASE WHEN ?4 = 'needs_you' THEN owner_step ELSE NULL END,
+           deferred_until = CASE WHEN ?6 THEN deferred_until ELSE NULL END,
+           defer_reason = CASE WHEN ?6 THEN defer_reason ELSE NULL END,
+           defer_count = CASE WHEN ?6 THEN defer_count ELSE 0 END
+         WHERE id = ?5 RETURNING *`,
       )
-      .get(to, reason ?? null, at.toISOString(), id) as Ticket;
+      .get(to, reason ?? null, at.toISOString(), to, id, waiting ? 1 : 0) as Ticket;
     recordEvent(db, { kind: "ticket.state", ticketId: id, data: { from: t.state, to, reason: reason ?? null } }, at);
     return row;
   })();
@@ -194,6 +228,40 @@ export function sendBack(db: Db, id: number, note: string, at: Date = new Date()
     if (text !== null && t !== null) reportProblem(db, { kind: "sent_back", project: t.project, title: `Sent back in ${t.project}: ${text.split("\n")[0]!.slice(0, 120)}`, key: text, ticketId: id }, at);
     recordEvent(db, { kind: "ticket.sent_back", ticketId: id, data: { note: text } }, at);
     return db.query<Ticket, [string | null, string, number]>("UPDATE tickets SET note = ?, unblocked_at = ? WHERE id = ? RETURNING *").get(text, at.toISOString(), id) as Ticket;
+  })();
+}
+
+/** Record the owner step a running ticket's agent stopped on; the stage then moves it to Needs you. */
+export function setOwnerStep(db: Db, id: number, step: OwnerStep): void {
+  db.run("UPDATE tickets SET owner_step = ? WHERE id = ?", [JSON.stringify(step), id]);
+}
+
+/** The owner's answer to a step: done, with what they pasted back, or not, with why. */
+export type OwnerStepAnswer = { done: true; text: string } | { done: false; text: string };
+
+/** The note the next run reads after the owner answers its step. */
+export function ownerStepNote(step: OwnerStep, answer: OwnerStepAnswer): string {
+  if (!answer.done) {
+    return `The owner couldn't do the step you asked for (${step.where}): ${answer.text.trim()}\n\nFind another way, or stop with a different step.\n\nThe step was:\n\n${step.do}`;
+  }
+  return `The owner did the step you asked for (${step.where}).\n\nThe step was:\n\n${step.do}\n\nWhat they pasted back (${step.paste_back}):\n\n${answer.text.trim()}`;
+}
+
+/**
+ * Answer the step a ticket waits on: it goes back to the queue with the answer
+ * as its note, and the next run carries on (an implement run from the same
+ * commits). Unlike Send back, this isn't a problem: the agent asked for it.
+ */
+export function answerOwnerStep(db: Db, id: number, answer: OwnerStepAnswer, at: Date = new Date()): Ticket {
+  return db.transaction(() => {
+    const t = getTicket(db, id);
+    if (t === null) throw new Error(`ticket ${id} not found`);
+    const step = ownerStepOf(t);
+    if (step === null) throw new TransitionError(id, t.state, "queued");
+    const note = ownerStepNote(step, answer);
+    transition(db, id, "queued", undefined, at);
+    recordEvent(db, { kind: "ticket.owner_step_answered", ticketId: id, data: { done: answer.done, note } }, at);
+    return db.query<Ticket, [string, string, number]>("UPDATE tickets SET note = ?, unblocked_at = ? WHERE id = ? RETURNING *").get(note, at.toISOString(), id) as Ticket;
   })();
 }
 

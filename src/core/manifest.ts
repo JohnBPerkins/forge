@@ -44,6 +44,8 @@ export interface Manifest {
   concurrency: { max_agents: number };
   permissions: { push: "agent/*" };
   egress: string[];
+  /** Hosts the read-only stages may read with fetch_url; [] for none. */
+  docs: string[];
   /** Paths agents may never change: commits touching them fail the checks. */
   never_touch: string[];
   /** Paths whose changes always wait for the owner's review. */
@@ -59,7 +61,8 @@ export interface Manifest {
   /** External MCP servers Forge forwards to, by name (Phase 3 task 5). */
   mcp: Record<string, McpServer>;
   /** Which review stages run (task 6), each a run on the reviewer's model. Default: both. */
-  reviews: ("plan" | "code")[];
+  /** Review runs: plan, code (which also writes the owner's brief), and brief (its own run, for when code review is off). */
+  reviews: ("plan" | "code" | "brief")[];
 }
 
 /**
@@ -96,6 +99,17 @@ const HOST = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
  * API lives. IP addresses and bare names like `localhost` already fail HOST.
  */
 const PRIVATE_SUFFIXES = [".internal", ".localhost", ".local", ".home.arpa", ".ts.net"];
+
+/**
+ * Why `h` can't be a host a sandbox or Forge's fetch tool is allowed, or null
+ * if it can: a public name, `*.domain` only where `wildcard` allows it.
+ */
+export function hostProblem(h: unknown, wildcard = true): string | null {
+  if (typeof h !== "string" || !HOST.test(h)) return "must be a host name such as github.com";
+  if (!wildcard && h.startsWith("*.")) return `must be one host, not a wildcard ("${h}")`;
+  if (PRIVATE_SUFFIXES.some((s) => h.endsWith(s))) return `must be a public host: "${h}" could reach this machine or its tailnet`;
+  return null;
+}
 /** The starting limits decided on 2026-12-05; Phase 5 tunes them from real costs. */
 export const DEFAULT_SPEND_PER_EPIC = 40;
 export const DEFAULT_CHILDREN_PER_EPIC = 5;
@@ -143,7 +157,7 @@ class Checker {
   }
 }
 
-const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress", "never_touch", "always_needs_you", "github_check", "agent_readable_ci_secrets", "mcp", "reviews"] as const;
+const TOP_KEYS = ["project", "repos", "agents", "limits", "concurrency", "permissions", "egress", "docs", "never_touch", "always_needs_you", "github_check", "agent_readable_ci_secrets", "mcp", "reviews"] as const;
 
 /** Validate a manifest's text. `file` names it in errors and must be `<project>.yaml`. */
 export function parseManifest(text: string, file: string): Manifest {
@@ -228,10 +242,21 @@ export function parseManifest(text: string, file: string): Manifest {
   else if (!Array.isArray(top.egress)) c.fail("egress", "must be a list of host names");
   else {
     top.egress.forEach((h, i) => {
-      if (typeof h !== "string" || !HOST.test(h)) c.fail(`egress[${i}]`, `must be a host name such as github.com`);
-      else if (PRIVATE_SUFFIXES.some((s) => h.endsWith(s))) c.fail(`egress[${i}]`, `must be a public host: "${h}" could reach this machine or its tailnet`);
-      else egress.push(h);
+      const problem = hostProblem(h);
+      if (problem !== null) c.fail(`egress[${i}]`, problem);
+      else egress.push(h as string);
     });
+  }
+  // Sites the read-only stages may read through Forge's fetch_url tool (Phase 4 task 16); Forge fetches them, not the sandbox.
+  const docs: string[] = [];
+  if (top.docs !== undefined) {
+    if (!Array.isArray(top.docs)) c.fail("docs", "must be a list of host names");
+    else
+      top.docs.forEach((h, i) => {
+        const problem = hostProblem(h);
+        if (problem !== null) c.fail(`docs[${i}]`, problem);
+        else docs.push(h as string);
+      });
   }
 
   const neverTouch = pathList(c, top.never_touch, "never_touch");
@@ -250,7 +275,7 @@ export function parseManifest(text: string, file: string): Manifest {
 
   const mcp = mcpServers(c, top.mcp);
   const reviews = top.reviews ?? ["plan", "code"];
-  if (!Array.isArray(reviews) || reviews.some((x) => x !== "plan" && x !== "code")) c.fail("reviews", "must list plan, code, both or neither");
+  if (!Array.isArray(reviews) || reviews.some((x) => x !== "plan" && x !== "code" && x !== "brief")) c.fail("reviews", "must list any of plan, code and brief, or none");
 
   if (c.problems.length > 0) throw new ManifestError(file, c.problems);
   return {
@@ -269,12 +294,13 @@ export function parseManifest(text: string, file: string): Manifest {
     concurrency: { max_agents: maxAgents as number },
     permissions: { push: "agent/*" },
     egress,
+    docs,
     never_touch: neverTouch,
     always_needs_you: alwaysNeedsYou,
     github_check: githubCheck as "enforce" | "warn",
     agent_readable_ci_secrets: ciSecrets,
     mcp,
-    reviews: reviews as ("plan" | "code")[],
+    reviews: reviews as ("plan" | "code" | "brief")[],
   };
 }
 

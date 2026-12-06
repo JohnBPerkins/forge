@@ -11,7 +11,7 @@
  */
 import type { Db } from "./db";
 import { recordEvent } from "./events";
-import type { PlannedTicket, ReviewResult } from "./result";
+import type { PlannedEpic, PlannedTicket, ReviewResult } from "./result";
 import { transition, type Ticket } from "./tickets";
 import { reportProblem } from "./problems";
 import { git } from "../git/git";
@@ -78,6 +78,21 @@ export function renderPlan(plan: PlannedTicket[]): string {
     lines.push(`   Paths: ${c.paths.map((p) => `\`${p}\``).join(", ")}`);
     lines.push(`   Acceptance: ${c.accept === null ? "none" : `\`${c.accept}\``}`);
     if (c.depends_on.length > 0) lines.push(`   After: ${c.depends_on.join(", ")}`);
+    // Plans made before owner steps have no field.
+    if ((c.owner_step ?? null) !== null) lines.push(`   Owner step: ${c.owner_step}`);
+    for (const h of c.hosts ?? []) lines.push(`   Network: ${h.host} (${h.why})`);
+    if ((c.ci ?? null) !== null) lines.push(`   Changes CI: ${c.ci}`);
+  });
+  return `${lines.join("\n")}\n`;
+}
+
+/** A split as the plan reviewer reads it: each epic's spec and what it waits for. */
+export function renderSplit(split: PlannedEpic[]): string {
+  const lines = ["## The plan: split into epics", "", "The spec is too big for one epic, so the planner split it into these. Each is planned on its own once the ones it comes after have merged.", ""];
+  split.forEach((e, i) => {
+    lines.push(`${i + 1}. **${e.title}** (\`${e.key}\`)`);
+    lines.push(...e.body.trim().split("\n").map((l) => `   ${l}`));
+    if (e.depends_on.length > 0) lines.push(`   After: ${e.depends_on.join(", ")}`);
   });
   return `${lines.join("\n")}\n`;
 }

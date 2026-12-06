@@ -4,6 +4,12 @@
  * claiming and waits for running tickets, then stops whatever is left. On
  * start it cleans up after a Forge that crashed.
  */
+import { backupState } from "./backup";
+import { checkCache } from "./cache-check";
+import { pollTriggers } from "./triggers";
+import { sandboxesAtOnce } from "./settings";
+import { backPressure } from "./focus";
+import { writeSummary, type SummaryKind } from "./summaries";
 import type { Runner } from "../runner/runner";
 import { headroom, MACHINE, pauseAtCap, pauseOf, projectScope, type Headroom } from "./caps";
 import type { Config } from "./config";
@@ -44,13 +50,21 @@ export function claimNext(
   return db.transaction(() => {
     if (pauseOf(db, MACHINE) !== null) return null;
     const running = db.query<Ticket, []>("SELECT * FROM tickets WHERE state = 'running'").all();
-    if (running.length >= config.sandboxes) return null;
+    // Settings' sandboxes at once, else config.yaml's (Phase 4 task 1).
+    if (running.length >= sandboxesAtOnce(db, config.sandboxes)) return null;
     const perProject = new Map<string, number>();
     for (const r of running) perProject.set(r.project, (perProject.get(r.project) ?? 0) + 1);
     const queued = queueOrder(db, db.query<Ticket, []>("SELECT * FROM tickets WHERE state = 'queued'").all());
+    // Back-pressure (Phase 4 task 5): worked out once, and only if an epic is waiting to be planned.
+    let pressure: string | null | undefined;
     for (const t of queued) {
       // Two writers on the same declared paths never run at once; readers aren't held.
       if (writerHold(t, running) !== null) continue;
+      // A new epic waits while the owner has more decisions than their review budget covers; running work carries on.
+      if (t.type === "epic" && t.plan === null && t.split === null) {
+        pressure ??= backPressure(db, new Date(), sandboxesAtOnce(db, config.sandboxes));
+        if (pressure !== null) continue;
+      }
       // An epic's child waits for its dependencies, and for the owner once the epic's money is spent.
       const hold = epicHold(db, t, perEpic(t.project));
       if (hold !== null) {
@@ -189,11 +203,41 @@ export class Loop {
           "backlog-revisit": () => {
             for (const t of revisitDue(db)) this.log(`ticket ${t.id}: back from the backlog`);
           },
+          // Phase 4 task 10: a copy of state.db a day, and the Docker Hub cache watched.
+          "daily-backup": () => {
+            const made = backupState(db, home);
+            if (made !== null) this.log(`backed up state.db to ${made}`);
+          },
+          "cache-check": () => {
+            void checkCache(db, config.registry_mirror).then((down) => {
+              if (down !== null) this.log(down);
+            });
+          },
+          // Phase 4 task 8: jobs that run on a merge, CI failing, or a problem coming back.
+          triggers: () => {
+            void pollTriggers(db, home, this.deps.github).then(
+              (fired) => {
+                for (const f of fired) this.log(`job ${f.job}: queued as ticket ${f.ticket}, for ${f.why}`);
+                if (fired.length > 0) this.poke();
+              },
+              (e: unknown) => this.log(`triggers: ${(e as Error).message}`),
+            );
+          },
+          // Phase 4 task 5: written only when something changed since the last one.
+          "morning-brief": () => this.summary("morning"),
+          "evening-summary": () => this.summary("evening"),
         },
       });
     } catch (e) {
       this.log(`jobs: ${(e as Error).message}`);
     }
+  }
+
+  /** Write the morning brief or evening summary, if anything changed since the last one. */
+  private summary(kind: SummaryKind): void {
+    const { db, config } = this.deps;
+    const s = writeSummary(db, kind, new Date(), sandboxesAtOnce(db, config.sandboxes));
+    this.log(s === null ? `${kind === "morning" ? "morning brief" : "evening summary"}: nothing changed, so none written` : `${kind === "morning" ? "morning brief" : "evening summary"} written`);
   }
 
   /** Stop a stuck run so its ticket goes back to the queue. False if this loop isn't running it. */

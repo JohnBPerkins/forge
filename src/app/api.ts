@@ -1,16 +1,23 @@
 /** The app's side of the admin API. */
 import type { LogLine } from "../core/runlog";
 import type { Ticket } from "../core/tickets";
-import type { PlannedTicket, Spec } from "../core/result";
+import type { OwnerStep, PlannedEpic, PlannedTicket, Spec } from "../core/result";
 import type { Occurrence, Problem, ProblemStatus } from "../core/problems";
 import type { Pause, Spent } from "../core/caps";
 import type { DiffLine, ProjectDetail as ProjectFile } from "../server/projects";
 import type { Board, Item, TicketDetail } from "../server/views";
+import type { Decision, DecisionKind, FocusQueue } from "../core/focus";
+import type { ArtifactRow, QuizResult, QuizView, Report } from "../core/artifacts";
+import type { JobView, Suggestion } from "../core/schedules";
+import type { Summary } from "../core/summaries";
 import type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, TopTicket, UsageReport, UsageSums, UsageTotals } from "../core/usage-report";
 import type { Period } from "../core/usage-time";
 import type { PlanPriceResponse, UsageResponse } from "../server/usage";
 
-export type { Board, DiffLine, Item, LogLine, Occurrence, Pause, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
+export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedEpic, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
+export type { Decision, DecisionKind, FocusQueue };
+export type { ArtifactRow, QuizResult, QuizView, Report };
+export type { JobView, Suggestion, Summary };
 export type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, Period, PlanPriceResponse, TopTicket, UsageReport, UsageResponse, UsageSums, UsageTotals };
 export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
@@ -24,7 +31,16 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+/**
+ * Asked when a change needs signing in again (428): shows the passphrase prompt
+ * and resolves true once signed in, false if the owner cancels. The app sets it.
+ */
+let askToSignIn: (why: string) => Promise<boolean> = async () => false;
+export const onSignInNeeded = (f: (why: string) => Promise<boolean>) => {
+  askToSignIn = f;
+};
+
+async function call<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
   const r = await fetch(path, {
     method,
     headers: {
@@ -34,7 +50,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     },
     ...(method !== "GET" && { body: JSON.stringify(body ?? {}) }),
   });
-  const json = (await r.json().catch(() => ({}))) as T & { error?: string; problems?: string[] };
+  const json = (await r.json().catch(() => ({}))) as T & { error?: string; problems?: string[]; sign_in_again?: boolean };
+  // Raising a limit or loosening a permission: sign in again, then try once more.
+  if (r.status === 428 && json.sign_in_again === true && !retried && (await askToSignIn(json.error ?? ""))) return call<T>(method, path, body, true);
   if (!r.ok) throw new ApiError(r.status, json.error ?? `${path} answered ${r.status}`, json.problems ?? []);
   return json;
 }
@@ -48,9 +66,58 @@ export const ticket = (id: number) => get<TicketDetail>(`/api/tickets/${id}`);
 export const runLog = async (runId: number, after: number) => (await get<{ lines: LogLine[] }>(`/api/runs/${runId}/log?after=${after}`)).lines;
 export const project = (name: string) => get<ProjectDetail>(`/api/projects/${encodeURIComponent(name)}`);
 
-export const addTicket = (t: { project: string; title: string; body?: string; accept?: string }) => post<{ ticket: Ticket }>("/api/tickets", t);
+export const addTicket = (t: { project: string; title: string; body?: string; accept?: string; ci?: string }) => post<{ ticket: Ticket }>("/api/tickets", t);
 export const addIdea = (text: string) => post<{ ticket: Ticket }>("/api/ideas", { text });
 export const sendBack = (id: number, note: string) => post(`/api/tickets/${id}/send-back`, { note });
+/** Typed artifacts (Phase 4 task 7): a quiz comes shuffled and without its key. */
+export interface ArtifactView {
+  artifact: Omit<ArtifactRow, "content">;
+  view: QuizView | Report;
+  versions: { id: number; version: number; created_at: string }[];
+  results: { score: number; total: number; by: string; created_at: string }[];
+}
+export const artifact = (id: number) => get<ArtifactView>(`/api/artifacts/${id}`);
+export const answerQuiz = (id: number, answers: Record<number, number>) => post<QuizResult>(`/api/artifacts/${id}/answers`, { answers });
+
+/** Schedules (Phase 4 task 8). */
+export interface SchedulesView {
+  jobs: JobView[];
+  problems: string[];
+  builtIn: { name: string; when: string; about: string; last_run: string | null }[];
+  starters: { name: string; title: string; about: string }[];
+  suggestions: Suggestion[];
+  control: string;
+}
+export const schedules = () => get<SchedulesView>("/api/schedules");
+export const jobAction = (name: string, action: "pause" | "resume" | "run") => post(`/api/jobs/${name}/${action}`);
+export const addStarter = (name: string, project: string) => post(`/api/schedules/starters/${name}`, { project });
+export const decideSuggestion = (id: number, approve: boolean) => post(`/api/schedules/suggestions/${id}/${approve ? "approve" : "reject"}`);
+
+/** Settings (Phase 4 task 1). */
+export interface SettingsView {
+  machine: { name: string; sandboxes: number; max_sandboxes: number };
+  keys: { name: string; label: string; use: string; set: boolean; tail: string | null }[];
+  access: { passphrase_set: boolean; signed_in_until: string | null };
+  /** The daily review budget behind back-pressure (Phase 4 task 5). */
+  review: { minutes: number | null; days: number };
+}
+export const settings = () => get<SettingsView>("/api/settings");
+const put = <T,>(path: string, body?: unknown) => call<T>("PUT", path, body);
+export const setSandboxes = (n: number) => put<{ sandboxes: number }>("/api/settings/sandboxes", { n });
+export const setReviewBudget = (minutes: number | null, days: number) => put("/api/settings/review-budget", { minutes, days });
+/** The morning brief or evening summary you haven't read yet (Phase 4 task 5). */
+export const summary = () => get<{ summary: Summary | null }>("/api/summary");
+export const summarySeen = (id: number) => post(`/api/summaries/${id}/seen`);
+export const replaceKey = (name: string, value: string) => put(`/api/keys/${encodeURIComponent(name)}`, { value });
+export const signIn = (passphrase: string) => post<{ signed_in_until: string }>("/api/access/sign-in", { passphrase });
+export const setPassphrase = (next: string, current?: string) => put("/api/access/passphrase", { next, ...(current !== undefined && { current }) });
+
+/** The focus queue (Phase 4 task 4). */
+export const focus = () => get<FocusQueue>("/api/focus");
+export const defer = (id: number, until: string, reason: string) => post(`/api/tickets/${id}/defer`, { until, reason });
+export const reviewed = (id: number, kind: DecisionKind, ms: number) => post("/api/focus/reviewed", { id, kind, ms });
+/** Answer the step a ticket's agent asked you for: done, with what you pasted back, or not, with why. */
+export const answerStep = (id: number, done: boolean, text: string) => post(`/api/tickets/${id}/owner-step`, { done, text });
 export const reject = (id: number) => post(`/api/tickets/${id}/reject`);
 export const approve = (id: number) => post(`/api/tickets/${id}/approve`);
 export const park = (id: number, why: string) => post(`/api/tickets/${id}/park`, why.trim() === "" ? {} : { why });

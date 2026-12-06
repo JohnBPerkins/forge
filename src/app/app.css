@@ -400,3 +400,107 @@ input.narrow { width: 4em; }
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 .usage-readout { font-weight: 600; }
+
+/* Focus mode (Phase 4 task 4): group headings in the queue, and the bar above a decision. */
+.group-head { padding: 12px 16px 4px; font-size: 11px; font-weight: 600; color: var(--text-2); text-transform: none; }
+.focus-bar { flex: 0 0 auto; padding: 10px 14px; border-bottom: 1px solid var(--divider); background: var(--group); display: flex; flex-direction: column; gap: 6px; }
+.focus-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.focus-actions { display: flex; gap: 6px; }
+.focus-why { margin: 0; font-size: 12px; }
+.focus-defer { display: flex; gap: 6px; flex-wrap: wrap; }
+.focus-defer input { padding: 4px 8px; border: 1px solid var(--group-ring); border-radius: 6px; background: var(--entry); color: var(--text); }
+.focus-defer input:not([type="date"]) { flex: 1 1 200px; }
+
+/* Settings (Phase 4 task 1), to docs/design/settings.dc.html. */
+.settings { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; overflow-y: auto; }
+.settings-head { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 16px 8px; border-bottom: 1px solid var(--divider); }
+.settings-head h1 { margin: 0; font-size: 13px; }
+.settings-tabs { display: flex; gap: 4px; }
+.settings-tabs button { min-width: 72px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); }
+.settings-tabs button.on { background: var(--nav-on); color: var(--accent-icon); }
+.settings-body { padding: 22px 28px 32px; display: flex; flex-direction: column; gap: 20px; max-width: 680px; width: 100%; box-sizing: border-box; align-self: center; }
+.stepper { display: inline-flex; align-items: center; border-radius: 6px; background: var(--button); overflow: hidden; }
+.stepper button { width: 28px; height: 24px; border: 0; background: transparent; color: var(--text); }
+.stepper > span { min-width: 24px; text-align: center; font-variant-numeric: tabular-nums; }
+.settings-stop { display: flex; align-items: center; gap: 16px; padding: 14px; }
+.settings-stop > div { flex: 1; }
+.settings-stop p { margin: 2px 0 0; }
+.key-row { padding: 0 12px; }
+.key-row + .key-row { border-top: 1px solid var(--rule); }
+.key-line { display: flex; align-items: center; gap: 12px; min-height: 52px; }
+.key-badge { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 7px; background: #3a3a3a; color: #c8c8c8; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.key-text { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.key-text .dim { font-size: 12px; }
+.key-tail { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.key-form { display: flex; gap: 8px; padding: 0 0 12px 40px; align-items: flex-start; }
+.key-form input, .key-form textarea, .passphrase input, .modal input[type="password"] { flex: 1; min-width: 0; padding: 5px 9px; border-radius: 6px; border: 1px solid var(--group-ring); background: var(--entry); color: var(--text); }
+.passphrase { display: flex; gap: 8px; padding: 10px 12px; flex-wrap: wrap; }
+.modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 16px; }
+.modal { width: min(420px, 100%); padding: 18px; border-radius: 10px; background: var(--sidebar); box-shadow: 0 0 0 1px var(--group-ring), 0 12px 40px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; gap: 10px; }
+.modal h2 { margin: 0; font-size: 14px; }
+.modal p { margin: 0; line-height: 1.45; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+.modal-foot .link-button { margin-right: auto; align-self: center; }
+
+.block.artifacts { margin-top: 16px; }
+
+/* Typed artifacts (Phase 4 task 7): Forge's own templates for a quiz and a report. */
+.modal.artifact { width: min(680px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; }
+.artifact-head { display: flex; align-items: center; gap: 8px; }
+.artifact-head h2 { flex: 1; }
+.quiz { display: flex; flex-direction: column; gap: 14px; }
+.quiz fieldset { margin: 0; padding: 10px 12px; border: 0; border-radius: 8px; background: var(--group); box-shadow: 0 0 0 1px var(--group-ring); display: flex; flex-direction: column; gap: 6px; }
+.quiz legend { padding: 0; font-weight: 600; float: left; width: 100%; margin-bottom: 4px; }
+.quiz label { display: flex; gap: 8px; align-items: baseline; }
+.quiz input[type="radio"] { flex: 0 0 auto; margin: 0; }
+.quiz label.right { color: var(--pass); }
+.quiz label.wrong { color: var(--stop); }
+.quiz .btn { align-self: flex-start; }
+.report { display: flex; flex-direction: column; gap: 16px; }
+.report h3 { margin: 0 0 6px; font-size: 13px; }
+.report table { border-collapse: collapse; width: 100%; font-size: 12px; }
+.report th, .report td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--rule); }
+.report td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.chart { margin: 0; }
+.chart svg { width: 100%; height: auto; }
+
+/* Schedules (Phase 4 task 8). */
+.job-row { padding: 8px 12px; }
+.job-row + .job-row { border-top: 1px solid var(--rule); }
+.job-line { display: flex; align-items: center; gap: 8px; }
+.job-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.job-text .dim { font-size: 12px; }
+.job-history { margin: 8px 0 0; padding-left: 18px; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
+.job-row pre.log { margin: 8px 0 0; }
+
+/* Briefs, back-pressure and daily summaries (Phase 4 task 5). */
+.block.brief { margin-bottom: 16px; display: flex; flex-direction: column; gap: 6px; }
+.summary-card { margin: 0 12px 10px; padding: 10px 12px; border-radius: 8px; background: var(--group); box-shadow: 0 0 0 1px var(--group-ring); display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.summary-head { display: flex; align-items: baseline; gap: 8px; }
+.summary-head strong { font-size: 13px; }
+.summary-head .link-button { margin-left: auto; }
+.summary-section ul { margin: 2px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }
+.held-note { margin: 0 12px 10px; padding: 8px 10px; border-radius: 8px; background: rgba(255, 142, 132, 0.08); color: var(--stop); font-size: 12px; line-height: 1.45; }
+.small-input { width: 72px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--group-ring); background: var(--entry); color: var(--text); text-align: right; }
+
+/* The phone view (Phase 4 task 3): the same site in one column, the list or one item at a time. */
+.window.phone { flex-direction: column; flex-wrap: nowrap; padding-bottom: 40px; }
+.window.phone .panes { flex: 1 1 auto; flex-direction: column; flex-wrap: nowrap; }
+.window.phone .list, .window.phone .detail { flex: 1 1 auto; width: 100%; border-right: 0; }
+.panes.list-open .detail, .panes.detail-open .list { display: none; }
+.phone-nav { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px; align-items: center; padding: 10px 16px; background: var(--sidebar); border-bottom: 1px solid var(--divider); }
+.phone-segs { flex: 1; display: flex; padding: 2px; border-radius: 9px; background: #1c1c1e; }
+.phone-segs button { flex: 1; height: 32px; border: 0; border-radius: 7px; background: transparent; color: var(--text); font-size: 14px; }
+.phone-segs button.on { background: #636366; font-weight: 600; }
+.phone-nav select { height: 32px; max-width: 34%; border-radius: 7px; border: 0; background: #1c1c1e; color: var(--text); padding: 0 8px; font-size: 14px; }
+.phone-foot { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); font-size: 13px; color: var(--text-2); background: rgba(18, 18, 20, 0.94); border-top: 1px solid #1f1f22; }
+.phone-back { align-self: flex-start; margin: 10px 16px 0; padding: 6px 0; border: 0; background: transparent; color: var(--accent-icon); font-size: 15px; }
+.window.phone .row { min-height: 60px; padding: 10px 16px; }
+.window.phone .row-title { font-size: 15px; }
+.window.phone .btn { min-height: 36px; padding: 0 14px; font-size: 15px; }
+.window.phone .toolbar { flex-wrap: wrap; padding: 8px 12px; gap: 8px; }
+.window.phone .detail-body { padding: 16px 16px 48px; max-width: none; }
+.window.phone .settings-body { padding: 16px; }
+.window.phone .job-line, .window.phone .key-line { flex-wrap: wrap; }
+.window.phone .focus-line { flex-direction: column; align-items: flex-start; }
+.window.phone textarea, .window.phone input, .window.phone select { font-size: 16px; }

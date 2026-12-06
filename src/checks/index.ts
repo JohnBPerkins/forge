@@ -21,6 +21,8 @@ export interface ChecksInput extends CommandCheckInput {
   paths?: PathPolicy;
   /** gitleaks binary; tests can point it elsewhere. */
   gitleaks?: string;
+  /** The owner approved this ticket to change CI (Phase 4 task 17). */
+  ciAllowed?: boolean;
 }
 
 export interface ChecksOutcome {
@@ -31,6 +33,11 @@ export interface ChecksOutcome {
 /** Every always_needs_you path the commits touch, as `<repo>/<path>`. */
 export function needsReview(o: ChecksOutcome): string[] {
   return o.results.flatMap((r) => (r.needsReview ?? []).map((p) => `${r.repo}/${p}`));
+}
+
+/** The repos whose commits change CI with the owner's leave: their push needs the CI credential. */
+export function ciRepos(o: ChecksOutcome): string[] {
+  return o.results.filter((r) => r.name === "ci-guard" && r.ci === true && r.repo !== undefined).map((r) => r.repo!);
 }
 
 export async function runChecks(input: ChecksInput): Promise<ChecksOutcome> {
@@ -48,7 +55,7 @@ export async function runChecks(input: ChecksInput): Promise<ChecksOutcome> {
     return { ...r, ms: Math.round(performance.now() - started) };
   };
   for (const repo of changed) {
-    const r = await timed(ciGuard(repo, input.ws.branch));
+    const r = await timed(ciGuard(repo, input.ws.branch, input.ciAllowed === true));
     record(r);
     if (!r.ok) return { ok: false, results };
   }
