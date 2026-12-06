@@ -22,6 +22,7 @@ import { addToBacklog, BacklogError, checkFields, editItem, park, promote } from
 import { approveEpic, EpicError } from "../core/epics";
 import { listProblems, noteProblem, occurrences, ProblemError, setProblemStatus, type ProblemStatus } from "../core/problems";
 import { SettingsError } from "../core/settings";
+import { DeferError, deferDecision, focusQueue, isDecisionKind, recordReview } from "../core/focus";
 import { addIdea, addTicket, answerOwnerStep, getTicket, listTickets, ownerStepOf, runNext, sendBack, transition, TransitionError } from "../core/tickets";
 import { scanText } from "../checks/secret-scan";
 import { checkProject } from "../checks/repo-check";
@@ -295,6 +296,27 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
     ],
     ["GET", /^\/api\/usage$/, (_r, url) => json(usageResponse(db, url, now()))],
     ["PUT", /^\/api\/settings\/plan-price$/, async (req) => json(savePlanPrice(db, await body(req), now()))],
+    // The focus queue (Phase 4 task 4): Needs you in order, with why, estimates and what's deferred.
+    ["GET", /^\/api\/focus$/, () => json(focusQueue(db, now(), deps.sandboxes))],
+    [
+      "POST",
+      /^\/api\/tickets\/(\d+)\/defer$/,
+      async (req, _u, _l, m) => {
+        const b = await body(req);
+        const t = deferDecision(db, ticketOr404(m[1]!).id, str(b, "until", true)!, str(b, "reason", true)!, now());
+        return json({ ticket: t });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/focus\/reviewed$/,
+      async (req) => {
+        const b = await body(req);
+        if (typeof b.id !== "number" || typeof b.ms !== "number" || !isDecisionKind(b.kind)) throw new HttpError(400, `needs "id", "kind" and "ms"`);
+        recordReview(db, b.id, b.kind, b.ms, now());
+        return json({ ok: true });
+      },
+    ],
     ["GET", /^\/api\/problems$/, () => json({ problems: listProblems(db) })],
     [
       "GET",
@@ -421,6 +443,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       if (e instanceof HttpError) return refuse(e.status, e.message, e.problems);
       if (e instanceof UsageRequestError) return refuse(e.status, e.message);
       if (e instanceof SettingsError) return refuse(400, e.message);
+      if (e instanceof DeferError) return refuse(e.message.includes("deferred") ? 409 : 400, e.message);
       if (e instanceof ProjectEditError) return refuse(e.status, e.message, e.problems);
       if (e instanceof TransitionError || e instanceof EpicError) return refuse(409, e.message);
       if (e instanceof BacklogError) return refuse(e.message.includes("isn't in the backlog") ? 409 : 400, e.message);
