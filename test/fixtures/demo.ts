@@ -4,7 +4,7 @@
  * header that `tailscale serve` would, so it must never listen beyond
  * 127.0.0.1 or run against a real Forge home.
  */
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { init } from "../../src/commands/init";
@@ -19,6 +19,7 @@ import { noteProblem, reportProblem } from "../../src/core/problems";
 import { addIdea, addTicket, runNext, setOwnerStep, setSpec, transition } from "../../src/core/tickets";
 import { ownerStepReason } from "../../src/core/resume";
 import { checkArtifact, storeArtifact } from "../../src/core/artifacts";
+import { suggestJob } from "../../src/core/schedules";
 import app from "../../src/app/index.html";
 import { adminHandler, OWNER_HEADER } from "../../src/server/admin";
 
@@ -138,6 +139,17 @@ for (const [i, when] of [ago(48 * 60), ago(26 * 60), ago(19)].entries()) {
   reportProblem(db, { kind: "check", project: "forge", title: "check in forge fails: the loop > drains", key: "check forge the loop > drains", ticketId: failing, detail: `(fail) the loop > drains [${5000 + i}ms]\n  ^ this test timed out after 5000ms.` }, when);
 }
 noteProblem(db, "site", "The preview deploy takes 20 minutes", "Noticed on the RSS ticket.", ago(300));
+
+// Phase 4 task 8: a job on a schedule, one on merges, and one an agent suggested.
+mkdirSync(join(paths(home).control, "jobs"), { recursive: true });
+for (const [name, yaml] of [
+  ["weekly-deps", 'schedule: "0 6 * * 1"\nproject: forge\nprompt: weekly-deps.md\naccess: read-write\n'],
+  ["doc-refresh", "on: merge\nmin_lines: 300\nproject: site\nprompt: doc-refresh.md\n"],
+] as const) {
+  writeFileSync(join(paths(home).control, "jobs", `${name}.yaml`), yaml);
+  writeFileSync(join(paths(home).prompts, `${name}.md`), `Do the ${name} job.\n`);
+}
+suggestJob(db, { name: "lint-sweep", yaml: 'schedule: "0 5 * * 2"\nproject: forge\nprompt: lint-sweep.md\n', prompt: "Run the linter on every repo and report new warnings." }, "Lint warnings kept slipping into PRs this week.", failing, ago(15));
 
 const handle = adminHandler({ db, home, owners: [OWNER], sandboxes: 3 });
 const server = Bun.serve({

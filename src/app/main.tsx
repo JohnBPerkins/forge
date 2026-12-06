@@ -10,7 +10,7 @@ import * as api from "./api";
 import { Usage } from "./usage";
 import type { Board, Decision, DecisionKind, DiffLine, FocusQueue, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
 
-type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | "usage" | "settings" | `p:${string}`;
+type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | "usage" | "schedules" | "settings" | `p:${string}`;
 /** A ticket id, or "rules" for a project's rules. */
 type Pick = number | "rules" | null;
 
@@ -21,6 +21,7 @@ const ICONS = {
   backlog: "M2 3.2h12v3H2zM3 6.2v6.6h10V6.2M6.4 8.8h3.2",
   problems: "M8 2.2l6.2 11H1.8zM8 6.4v3.4M8 11.6v.4",
   usage: "M2.5 13.5h11M4 11V8M7 11V4.5M10 11V6.5M13 11V3",
+  schedules: "M2.5 4h11v9.5h-11zM2.5 6.8h11M5.2 2.5V5M10.8 2.5V5M5 9.3h1.4M7.3 9.3h1.4M9.6 9.3h1.4M5 11.4h1.4M7.3 11.4h1.4",
   settings: "M8 5.9a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 0 0 0-4.2zM8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2",
   folder: "M1.8 4.2c0-.6.4-1 1-1h3.3l1.4 1.5h5.7c.6 0 1 .4 1 1v6.6c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1z",
   plus: "M8 4v8M4 8h8",
@@ -235,6 +236,8 @@ function App() {
           <Problems projects={b?.projects.map((p) => p.name) ?? []} reload={load} />
         ) : view === "settings" ? (
           <Settings reload={load} />
+        ) : view === "schedules" ? (
+          <Schedules projects={b?.projects.map((p) => p.name) ?? []} />
         ) : view === "usage" ? (
           <Usage
             projects={b?.projects.map((p) => p.name) ?? []}
@@ -443,6 +446,149 @@ function SignInAgain(p: { why: string; done: (ok: boolean) => void; openSettings
     </div>
   );
 }
+
+/** Schedules (Phase 4 task 8): the owner's jobs, Forge's own, starters to add, and jobs agents suggested. */
+function Schedules({ projects }: { projects: string[] }) {
+  const [s, setS] = useState<api.SchedulesView | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [project, setProject] = useState(projects.find((p) => p !== "example") ?? projects[0] ?? "");
+  const load = () => {
+    api.schedules().then(setS, () => {});
+  };
+  useEffect(load, []);
+  const [error, busy, act] = useAction(load);
+  if (s === null) return <section class="settings" aria-label="Schedules" />;
+  const local = s.control === "local";
+  const have = new Set(s.jobs.map((j) => j.name));
+  return (
+    <section class="settings" aria-label="Schedules">
+      <header class="settings-head">
+        <h1>Schedules</h1>
+      </header>
+      <div class="settings-body">
+        {error !== null && <p class="error">{error}</p>}
+        {s.suggestions.length > 0 && (
+          <div class="group">
+            <h3>Suggested by agents, waiting for you</h3>
+            <div class="group-box">
+              {s.suggestions.map((g) => (
+                <div class="job-row">
+                  <div class="job-line">
+                    <span class="job-text">
+                      <strong>{g.name}</strong>
+                      <span class="dim">{g.why}</span>
+                    </span>
+                    <button type="button" class="btn" onClick={() => setOpen(open === `s${g.id}` ? null : `s${g.id}`)}>
+                      Show
+                    </button>
+                    <button type="button" class="btn primary" disabled={busy || !local} title={local ? "Add it to the control repo; it runs from then on" : `Commit it to ${s.control} instead`} onClick={() => act(() => api.decideSuggestion(g.id, true))}>
+                      Approve
+                    </button>
+                    <button type="button" class="btn" disabled={busy} onClick={() => act(() => api.decideSuggestion(g.id, false))}>
+                      Reject
+                    </button>
+                  </div>
+                  {open === `s${g.id}` && (
+                    <pre class="log">
+                      {g.yaml}
+                      {"\n"}
+                      {g.prompt}
+                    </pre>
+                  )}
+                </div>
+              ))}
+            </div>
+            <span class="group-foot">A suggested job never runs until you approve it.{suggestedFoot(s.suggestions)}</span>
+          </div>
+        )}
+        <div class="group">
+          <h3>Jobs</h3>
+          <div class="group-box">
+            {s.jobs.length === 0 && (
+              <div class="group-row">
+                <span class="dim">No jobs yet. Add a starter job below, or write jobs/&lt;name&gt;.yaml in the control repo.</span>
+              </div>
+            )}
+            {s.jobs.map((j) => {
+              const last = j.history[0];
+              return (
+                <div class="job-row">
+                  <div class="job-line">
+                    <span class="job-text">
+                      <strong>{j.name}</strong>
+                      <span class="dim">
+                        {j.project} · {j.when}
+                        {j.paused ? " · paused" : j.next_run !== null ? ` · next ${dayAndTime(j.next_run)}` : ""}
+                      </span>
+                      <span class="dim">
+                        {last === undefined ? "Hasn't run yet" : `Last: #${last.ticket} ${last.state}${last.reason !== null ? `, ${last.reason}` : ""}`} · ${j.month_usd.toFixed(2)} of ${j.budget_month_usd ?? 0} this month
+                      </span>
+                    </span>
+                    <button type="button" class="btn" disabled={busy} onClick={() => act(() => api.jobAction(j.name, j.paused ? "resume" : "pause"))}>
+                      {j.paused ? "Resume" : "Pause"}
+                    </button>
+                    <button type="button" class="btn" disabled={busy} title="Queue a run now" onClick={() => act(() => api.jobAction(j.name, "run"))}>
+                      Run now
+                    </button>
+                    {j.history.length > 0 && (
+                      <button type="button" class="btn" aria-expanded={open === j.name} onClick={() => setOpen(open === j.name ? null : j.name)}>
+                        History
+                      </button>
+                    )}
+                  </div>
+                  {open === j.name && (
+                    <ul class="job-history">
+                      {j.history.map((h) => (
+                        <li>
+                          #{h.ticket} <span class="dim">{ago(h.at)}</span> {h.state}
+                          {h.reason !== null ? `: ${h.reason}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {s.problems.length > 0 && <pre class="log">{s.problems.join("\n")}</pre>}
+        </div>
+        <div class="group">
+          <h3>Starter jobs</h3>
+          <div class="group-box">
+            {s.starters.map((st) => (
+              <div class="job-row">
+                <div class="job-line">
+                  <span class="job-text">
+                    <strong>{st.title}</strong>
+                    <span class="dim">{st.about}</span>
+                  </span>
+                  <button type="button" class="btn" disabled={busy || have.has(st.name) || !local || project === ""} title={!local ? `Commit it to ${s.control} instead` : have.has(st.name) ? "Already added" : `Add it for ${project}`} onClick={() => act(() => api.addStarter(st.name, project))}>
+                    {have.has(st.name) ? "Added" : "Add"}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <span class="group-foot">
+            Added for{" "}
+            <select aria-label="Project for starter jobs" value={project} onChange={(e) => setProject((e.target as HTMLSelectElement).value)}>
+              {projects.map((p) => (
+                <option value={p}>{p}</option>
+              ))}
+            </select>
+            . Each is a job file and a prompt in the control repo; edit them there afterwards.
+          </span>
+        </div>
+        <Group name="Forge's own" rows={s.builtIn.map((b) => [b.name, `${b.about} (${b.when})`] as [string, string])} />
+      </div>
+    </section>
+  );
+}
+
+const suggestedFoot = (list: api.Suggestion[]) => (list.some((g) => /^access:\s*read-write\b/m.test(g.yaml)) ? " Approving one that changes code asks you to sign in again." : "");
+
+/** A coming time as "Mon 14 Dec, 06:00". */
+const dayAndTime = (iso: string) => new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
 
 type SettingsTab = "general" | "keys" | "access";
 
@@ -818,6 +964,11 @@ function Sidebar(p: {
         <button type="button" class="nav" aria-current={p.view === "usage" ? "page" : undefined} onClick={() => p.choose("usage")}>
           <Icon d={ICONS.usage} color="#B0B0B0" />
           <span class="label">Usage</span>
+          <span class="count" />
+        </button>
+        <button type="button" class="nav" aria-current={p.view === "schedules" ? "page" : undefined} onClick={() => p.choose("schedules")}>
+          <Icon d={ICONS.schedules} color="#B0B0B0" />
+          <span class="label">Schedules</span>
           <span class="count" />
         </button>
         <button type="button" class="nav" aria-current={p.view === "settings" ? "page" : undefined} onClick={() => p.choose("settings")}>

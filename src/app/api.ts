@@ -8,6 +8,7 @@ import type { DiffLine, ProjectDetail as ProjectFile } from "../server/projects"
 import type { Board, Item, TicketDetail } from "../server/views";
 import type { Decision, DecisionKind, FocusQueue } from "../core/focus";
 import type { ArtifactRow, QuizResult, QuizView, Report } from "../core/artifacts";
+import type { JobView, Suggestion } from "../core/schedules";
 import type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, TopTicket, UsageReport, UsageSums, UsageTotals } from "../core/usage-report";
 import type { Period } from "../core/usage-time";
 import type { PlanPriceResponse, UsageResponse } from "../server/usage";
@@ -15,6 +16,7 @@ import type { PlanPriceResponse, UsageResponse } from "../server/usage";
 export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedEpic, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
 export type { Decision, DecisionKind, FocusQueue };
 export type { ArtifactRow, QuizResult, QuizView, Report };
+export type { JobView, Suggestion };
 export type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, Period, PlanPriceResponse, TopTicket, UsageReport, UsageResponse, UsageSums, UsageTotals };
 export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
@@ -75,6 +77,20 @@ export interface ArtifactView {
 }
 export const artifact = (id: number) => get<ArtifactView>(`/api/artifacts/${id}`);
 export const answerQuiz = (id: number, answers: Record<number, number>) => post<QuizResult>(`/api/artifacts/${id}/answers`, { answers });
+
+/** Schedules (Phase 4 task 8). */
+export interface SchedulesView {
+  jobs: JobView[];
+  problems: string[];
+  builtIn: { name: string; when: string; about: string; last_run: string | null }[];
+  starters: { name: string; title: string; about: string }[];
+  suggestions: Suggestion[];
+  control: string;
+}
+export const schedules = () => get<SchedulesView>("/api/schedules");
+export const jobAction = (name: string, action: "pause" | "resume" | "run") => post(`/api/jobs/${name}/${action}`);
+export const addStarter = (name: string, project: string) => post(`/api/schedules/starters/${name}`, { project });
+export const decideSuggestion = (id: number, approve: boolean) => post(`/api/schedules/suggestions/${id}/${approve ? "approve" : "reject"}`);
 
 /** Settings (Phase 4 task 1). */
 export interface SettingsView {
