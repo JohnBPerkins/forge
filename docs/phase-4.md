@@ -65,9 +65,15 @@ Out:
   Run as a dedicated user with systemd's sandboxing options, back up `state.db` daily (keep the last 14), and give each sandbox CPU and memory caps that leave room for the other services on validator. A health check notices the Docker Hub cache being down and says so, since sandboxes can't start without it.
   *Done when:* backups appear daily and restore cleanly in a test, and a stopped cache shows as a problem in the app.
 
-- [ ] **11. Staging and updates**
+- [x] **11. Staging and updates**
   A staging instance on validator with its own port, data folder and test project. `forge update` installs only releases tagged `stable`: it drains running work (up to 30 minutes), backs up `state.db`, installs beside the old binary, health-checks (app up, a sandbox starts, GitHub and the model reachable), and rolls back on its own if the check fails. Releases that change policy, credential or sandbox code are never promoted automatically.
   *Done when:* an upgrade succeeds, and a release with a forced health-check failure rolls itself back.
+  *Changed:*
+  - "Tagged stable" means a full GitHub release rather than a pre-release. The release workflow drafts a pre-release whenever sandbox, credential or policy paths changed since the last tag, so those always go through staging. Nothing promotes a release automatically: the owner unticks pre-release by hand.
+  - The health check runs once in `forge up` and is served at `/healthz` to this machine only.
+  - Rollback restores both the old binary and `state.db` from the backup made just before.
+  - Staging is a second unit and binary (`forge-staging`) running as the same `forge` user, with `~/.forge-staging`, its own port and `instance: staging`. It shares the sbx and Docker logins. Its sandboxes are `forge-staging-…`, and each instance lists, recovers and stops only names that are exactly its own. That also means a sandbox made by hand is never touched.
+  - The forced failure is covered by unit tests. On validator, stopping the Docker Hub cache before a staging update fails the sandbox check for real.
 
 - [ ] **12. Model-key handling** (moved from Phase 2, task 5)
   Needed before the main project runs on an API key. First check whether Docker Sandboxes' own secret handling (`sbx secret set anthropic`) keeps the key out of the sandbox while Claude Code streams normally. If it does, use it. If not, build a relay on the host: the sandbox gets `ANTHROPIC_BASE_URL` pointing at it, and the relay adds the key, passes streaming responses through untouched, counts tokens, and refuses requests once the run's spend cap is reached. Projects on the owner's subscription keep the current arrangement, where the agent can read the subscription login (accepted 2026-12-03). Record the decision in `docs/sbx-notes.md`.
