@@ -26,7 +26,7 @@ describe("state store", () => {
   test("a new state.db gets every table and records its migrations", () => {
     const home = tempDir();
     const db = openState(home);
-    expect(tables(db)).toEqual(["artifacts", "events", "job_suggestions", "jobs", "limits", "migrations", "pauses", "problem_occurrences", "problems", "prs", "quiz_results", "run_log", "runs", "settings", "spend", "summaries", "tickets"]);
+    expect(tables(db)).toEqual(["artifacts", "diff_viewed", "events", "job_suggestions", "jobs", "limits", "migrations", "pauses", "problem_occurrences", "problems", "prs", "quiz_results", "review_marks", "run_log", "runs", "settings", "spend", "summaries", "tickets"]);
     expect(appliedIds(db)).toEqual(MIGRATIONS.map((m) => m.id));
     expect(db.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode).toBe("wal");
     db.close();

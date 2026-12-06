@@ -161,6 +161,7 @@ export async function up(
         token_source: config.token_source,
         time_zone: config.time_zone,
         health,
+        ...(s.deps.credentials !== undefined && { credentials: s.deps.credentials }),
       },
       config.admin_port,
     );
