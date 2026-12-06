@@ -22,7 +22,8 @@ import { addToBacklog, BacklogError, checkFields, editItem, park, promote } from
 import { approveEpic, EpicError } from "../core/epics";
 import { listProblems, noteProblem, occurrences, ProblemError, setProblemStatus, type ProblemStatus } from "../core/problems";
 import { SettingsError } from "../core/settings";
-import { addIdea, addTicket, getTicket, listTickets, runNext, sendBack, transition, TransitionError } from "../core/tickets";
+import { addIdea, addTicket, answerOwnerStep, getTicket, listTickets, ownerStepOf, runNext, sendBack, transition, TransitionError } from "../core/tickets";
+import { scanText } from "../checks/secret-scan";
 import { checkProject } from "../checks/repo-check";
 import type { GitHubClient } from "../git/github";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
@@ -61,6 +62,8 @@ export interface AdminDeps {
   pollMs?: number;
   /** The clock, for the Usage screen; tests fix it. */
   now?: () => Date;
+  /** The gitleaks binary, for scanning what the owner pastes back to an agent. */
+  gitleaks?: string;
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -256,6 +259,24 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         const sent = sendBack(db, t.id, note);
         deps.control?.poke();
         return json({ ticket: sent });
+      },
+    ],
+    [
+      // The owner's answer to a step the agent stopped for (Phase 4 task 15): done with what they pasted back, or not with why.
+      "POST",
+      /^\/api\/tickets\/(\d+)\/owner-step$/,
+      async (req, _u, _l, m) => {
+        const b = await body(req);
+        const t = ticketOr404(m[1]!);
+        if (ownerStepOf(t) === null) throw new HttpError(409, `ticket ${t.id} isn't waiting on a step from you`);
+        if (typeof b.done !== "boolean") throw new HttpError(400, `"done" must be true or false`);
+        const text = str(b, "text", true)!;
+        // It goes into the agent's prompt, inside its sandbox: never a secret.
+        const found = await scanText(text, deps.gitleaks);
+        if (found !== null) throw new HttpError(400, `that looks like it holds a secret (${found.join("; ")}); remove it and send the rest`);
+        const answered = answerOwnerStep(db, t.id, { done: b.done, text });
+        deps.control?.poke();
+        return json({ ticket: answered });
       },
     ],
     [
