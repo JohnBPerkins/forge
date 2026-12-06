@@ -410,3 +410,34 @@ input.narrow { width: 4em; }
 .focus-defer { display: flex; gap: 6px; flex-wrap: wrap; }
 .focus-defer input { padding: 4px 8px; border: 1px solid var(--group-ring); border-radius: 6px; background: var(--entry); color: var(--text); }
 .focus-defer input:not([type="date"]) { flex: 1 1 200px; }
+
+/* Settings (Phase 4 task 1), to docs/design/settings.dc.html. */
+.settings { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; overflow-y: auto; }
+.settings-head { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 16px 8px; border-bottom: 1px solid var(--divider); }
+.settings-head h1 { margin: 0; font-size: 13px; }
+.settings-tabs { display: flex; gap: 4px; }
+.settings-tabs button { min-width: 72px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); }
+.settings-tabs button.on { background: var(--nav-on); color: var(--accent-icon); }
+.settings-body { padding: 22px 28px 32px; display: flex; flex-direction: column; gap: 20px; max-width: 680px; width: 100%; box-sizing: border-box; align-self: center; }
+.stepper { display: inline-flex; align-items: center; border-radius: 6px; background: var(--button); overflow: hidden; }
+.stepper button { width: 28px; height: 24px; border: 0; background: transparent; color: var(--text); }
+.stepper > span { min-width: 24px; text-align: center; font-variant-numeric: tabular-nums; }
+.settings-stop { display: flex; align-items: center; gap: 16px; padding: 14px; }
+.settings-stop > div { flex: 1; }
+.settings-stop p { margin: 2px 0 0; }
+.key-row { padding: 0 12px; }
+.key-row + .key-row { border-top: 1px solid var(--rule); }
+.key-line { display: flex; align-items: center; gap: 12px; min-height: 52px; }
+.key-badge { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 7px; background: #3a3a3a; color: #c8c8c8; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.key-text { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.key-text .dim { font-size: 12px; }
+.key-tail { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.key-form { display: flex; gap: 8px; padding: 0 0 12px 40px; align-items: flex-start; }
+.key-form input, .key-form textarea, .passphrase input, .modal input { flex: 1; min-width: 0; padding: 5px 9px; border-radius: 6px; border: 1px solid var(--group-ring); background: var(--entry); color: var(--text); }
+.passphrase { display: flex; gap: 8px; padding: 10px 12px; flex-wrap: wrap; }
+.modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 16px; }
+.modal { width: min(420px, 100%); padding: 18px; border-radius: 10px; background: var(--sidebar); box-shadow: 0 0 0 1px var(--group-ring), 0 12px 40px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; gap: 10px; }
+.modal h2 { margin: 0; font-size: 14px; }
+.modal p { margin: 0; line-height: 1.45; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+.modal-foot .link-button { margin-right: auto; align-self: center; }

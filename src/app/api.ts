@@ -26,7 +26,16 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+/**
+ * Asked when a change needs signing in again (428): shows the passphrase prompt
+ * and resolves true once signed in, false if the owner cancels. The app sets it.
+ */
+let askToSignIn: (why: string) => Promise<boolean> = async () => false;
+export const onSignInNeeded = (f: (why: string) => Promise<boolean>) => {
+  askToSignIn = f;
+};
+
+async function call<T>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
   const r = await fetch(path, {
     method,
     headers: {
@@ -36,7 +45,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     },
     ...(method !== "GET" && { body: JSON.stringify(body ?? {}) }),
   });
-  const json = (await r.json().catch(() => ({}))) as T & { error?: string; problems?: string[] };
+  const json = (await r.json().catch(() => ({}))) as T & { error?: string; problems?: string[]; sign_in_again?: boolean };
+  // Raising a limit or loosening a permission: sign in again, then try once more.
+  if (r.status === 428 && json.sign_in_again === true && !retried && (await askToSignIn(json.error ?? ""))) return call<T>(method, path, body, true);
   if (!r.ok) throw new ApiError(r.status, json.error ?? `${path} answered ${r.status}`, json.problems ?? []);
   return json;
 }
@@ -53,6 +64,19 @@ export const project = (name: string) => get<ProjectDetail>(`/api/projects/${enc
 export const addTicket = (t: { project: string; title: string; body?: string; accept?: string; ci?: string }) => post<{ ticket: Ticket }>("/api/tickets", t);
 export const addIdea = (text: string) => post<{ ticket: Ticket }>("/api/ideas", { text });
 export const sendBack = (id: number, note: string) => post(`/api/tickets/${id}/send-back`, { note });
+/** Settings (Phase 4 task 1). */
+export interface SettingsView {
+  machine: { name: string; sandboxes: number; max_sandboxes: number };
+  keys: { name: string; label: string; use: string; set: boolean; tail: string | null }[];
+  access: { passphrase_set: boolean; signed_in_until: string | null };
+}
+export const settings = () => get<SettingsView>("/api/settings");
+const put = <T,>(path: string, body?: unknown) => call<T>("PUT", path, body);
+export const setSandboxes = (n: number) => put<{ sandboxes: number }>("/api/settings/sandboxes", { n });
+export const replaceKey = (name: string, value: string) => put(`/api/keys/${encodeURIComponent(name)}`, { value });
+export const signIn = (passphrase: string) => post<{ signed_in_until: string }>("/api/access/sign-in", { passphrase });
+export const setPassphrase = (next: string, current?: string) => put("/api/access/passphrase", { next, ...(current !== undefined && { current }) });
+
 /** The focus queue (Phase 4 task 4). */
 export const focus = () => get<FocusQueue>("/api/focus");
 export const defer = (id: number, until: string, reason: string) => post(`/api/tickets/${id}/defer`, { until, reason });

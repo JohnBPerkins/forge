@@ -4,6 +4,7 @@
  * claiming and waits for running tickets, then stops whatever is left. On
  * start it cleans up after a Forge that crashed.
  */
+import { sandboxesAtOnce } from "./settings";
 import type { Runner } from "../runner/runner";
 import { headroom, MACHINE, pauseAtCap, pauseOf, projectScope, type Headroom } from "./caps";
 import type { Config } from "./config";
@@ -44,7 +45,8 @@ export function claimNext(
   return db.transaction(() => {
     if (pauseOf(db, MACHINE) !== null) return null;
     const running = db.query<Ticket, []>("SELECT * FROM tickets WHERE state = 'running'").all();
-    if (running.length >= config.sandboxes) return null;
+    // Settings' sandboxes at once, else config.yaml's (Phase 4 task 1).
+    if (running.length >= sandboxesAtOnce(db, config.sandboxes)) return null;
     const perProject = new Map<string, number>();
     for (const r of running) perProject.set(r.project, (perProject.get(r.project) ?? 0) + 1);
     const queued = queueOrder(db, db.query<Ticket, []>("SELECT * FROM tickets WHERE state = 'queued'").all());

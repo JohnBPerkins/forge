@@ -10,7 +10,7 @@ import * as api from "./api";
 import { Usage } from "./usage";
 import type { Board, Decision, DecisionKind, DiffLine, FocusQueue, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
 
-type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | "usage" | `p:${string}`;
+type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | "usage" | "settings" | `p:${string}`;
 /** A ticket id, or "rules" for a project's rules. */
 type Pick = number | "rules" | null;
 
@@ -21,6 +21,7 @@ const ICONS = {
   backlog: "M2 3.2h12v3H2zM3 6.2v6.6h10V6.2M6.4 8.8h3.2",
   problems: "M8 2.2l6.2 11H1.8zM8 6.4v3.4M8 11.6v.4",
   usage: "M2.5 13.5h11M4 11V8M7 11V4.5M10 11V6.5M13 11V3",
+  settings: "M8 5.9a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 0 0 0-4.2zM8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2",
   folder: "M1.8 4.2c0-.6.4-1 1-1h3.3l1.4 1.5h5.7c.6 0 1 .4 1 1v6.6c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1z",
   plus: "M8 4v8M4 8h8",
   compose: "M9.5 2.5h-6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-6M12.2 1.8l2 2L8 10H6V8z",
@@ -102,6 +103,9 @@ function App() {
   // Focus mode is the default way through Needs you (Phase 4 task 4); the plain list is a click away.
   const [focusMode, setFocusMode] = useState(true);
   const [queue, setQueue] = useState<FocusQueue | null>(null);
+  // Asked when a change needs signing in again (Phase 4 task 1); the API retries once signed in.
+  const [asking, setAsking] = useState<{ why: string; done: (ok: boolean) => void } | null>(null);
+  useEffect(() => api.onSignInNeeded((why) => new Promise<boolean>((resolve) => setAsking({ why, done: (ok) => (setAsking(null), resolve(ok)) }))), []);
   /** The decision on screen in focus mode, and since when: its review time once it's decided. */
   const shown = useRef<{ id: number; kind: DecisionKind; at: number } | null>(null);
 
@@ -212,6 +216,7 @@ function App() {
 
   return (
     <div class="window">
+      {asking !== null && <SignInAgain why={asking.why} done={asking.done} openSettings={() => (asking.done(false), choose("settings"))} />}
       <Sidebar
         board={b}
         reload={load}
@@ -228,6 +233,8 @@ function App() {
       <div class="panes">
         {view === "problems" ? (
           <Problems projects={b?.projects.map((p) => p.name) ?? []} reload={load} />
+        ) : view === "settings" ? (
+          <Settings reload={load} />
         ) : view === "usage" ? (
           <Usage
             projects={b?.projects.map((p) => p.name) ?? []}
@@ -387,6 +394,229 @@ function FocusBar(p: { d: Decision; place: number; count: number; totalMin: numb
       )}
       {error !== null && <p class="error">{error}</p>}
     </div>
+  );
+}
+
+/** The passphrase prompt, for a change that raises a limit or loosens a permission. */
+function SignInAgain(p: { why: string; done: (ok: boolean) => void; openSettings: () => void }) {
+  const [pass, setPass] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const noPassphrase = error?.includes("set a passphrase first") === true;
+  return (
+    <div class="modal-back" role="presentation">
+      <form
+        class="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sign-in-title"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setBusy(true);
+          api.signIn(pass).then(
+            () => p.done(true),
+            (x: unknown) => {
+              setBusy(false);
+              setError((x as Error).message);
+            },
+          );
+        }}
+      >
+        <h2 id="sign-in-title">Sign in again</h2>
+        <p class="dim">{p.why.replace(/ needs you to sign in again$/, "")} needs your passphrase: Forge asks for it before raising a limit or loosening a permission. Signing in lasts five minutes.</p>
+        <input type="password" autocomplete="current-password" aria-label="Passphrase" placeholder="Passphrase" value={pass} autoFocus onInput={(e) => setPass((e.target as HTMLInputElement).value)} />
+        {error !== null && <p class="error">{error}</p>}
+        <div class="modal-foot">
+          {noPassphrase && (
+            <button type="button" class="link-button" onClick={p.openSettings}>
+              Set one in Settings → Access
+            </button>
+          )}
+          <button type="button" class="btn" onClick={() => p.done(false)}>
+            Cancel
+          </button>
+          <button type="submit" class="btn primary" disabled={busy || pass === ""}>
+            Sign in
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+type SettingsTab = "general" | "keys" | "access";
+
+/** Settings (Phase 4 task 1): General, Keys and Access, built to docs/design/settings.dc.html. */
+function Settings({ reload }: { reload: () => void }) {
+  const [tab, setTab] = useState<SettingsTab>("general");
+  const [s, setS] = useState<api.SettingsView | null>(null);
+  const load = () => {
+    api.settings().then(setS, () => {});
+  };
+  useEffect(load, []);
+  const tabs: [SettingsTab, string][] = [
+    ["general", "General"],
+    ["keys", "Keys"],
+    ["access", "Access"],
+  ];
+  return (
+    <section class="settings" aria-label="Settings">
+      <header class="settings-head">
+        <h1>Settings</h1>
+        <div role="tablist" aria-label="Settings" class="settings-tabs">
+          {tabs.map(([id, label]) => (
+            <button type="button" role="tab" aria-selected={tab === id} class={tab === id ? "on" : ""} onClick={() => setTab(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </header>
+      <div class="settings-body">
+        {s === null ? null : tab === "general" ? <General s={s} reload={() => (load(), reload())} /> : tab === "keys" ? <Keys s={s} reload={load} /> : <Access s={s} reload={load} />}
+      </div>
+    </section>
+  );
+}
+
+function General({ s, reload }: { s: api.SettingsView; reload: () => void }) {
+  const [error, busy, act] = useAction(reload);
+  const n = s.machine.sandboxes;
+  return (
+    <>
+      <div class="group">
+        <h3>This machine</h3>
+        <div class="group-box">
+          <div class="group-row">
+            <span>Name</span>
+            <span class="dim">{s.machine.name}</span>
+          </div>
+          <div class="group-row">
+            <span>Sandboxes at once</span>
+            <span class="stepper">
+              <button type="button" aria-label="Fewer sandboxes" disabled={busy || n <= 1} onClick={() => act(() => api.setSandboxes(n - 1))}>
+                −
+              </button>
+              <span>{n}</span>
+              <button type="button" aria-label="More sandboxes" title="Raising it asks you to sign in again" disabled={busy || n >= s.machine.max_sandboxes} onClick={() => act(() => api.setSandboxes(n + 1))}>
+                +
+              </button>
+            </span>
+          </div>
+          <div class="group-row">
+            <span>Sandbox</span>
+            <span class="dim">Docker Sandboxes, one microVM per run</span>
+          </div>
+        </div>
+        <span class="group-foot">Replaces config.yaml's sandboxes. Raising it asks you to sign in again.</span>
+      </div>
+      <div class="group-box settings-stop">
+        <div>
+          <strong>Stop all agents</strong>
+          <p class="dim">Ends every sandbox and starts nothing new until you resume. The queue is kept.</p>
+        </div>
+        <button type="button" class="btn stop" disabled={busy} onClick={() => act(() => api.stopAll())}>
+          Stop all
+        </button>
+      </div>
+      {error !== null && <p class="error">{error}</p>}
+    </>
+  );
+}
+
+function Keys({ s, reload }: { s: api.SettingsView; reload: () => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [value, setValue] = useState("");
+  const [error, busy, act] = useAction(() => {
+    setOpen(null);
+    setValue("");
+    reload();
+  });
+  return (
+    <div class="group">
+      <div class="group-box">
+        {s.keys.map((k) => (
+          <div class="key-row">
+            <div class="key-line">
+              <span class="key-badge" aria-hidden="true">
+                {k.label.slice(0, 1)}
+              </span>
+              <span class="key-text">
+                <strong>{k.label}</strong>
+                <span class="dim">{k.use}</span>
+              </span>
+              <span class="dim key-tail">{k.set ? `•••• ${k.tail}` : "Not set"}</span>
+              <button type="button" class="btn" aria-expanded={open === k.name} onClick={() => (setOpen(open === k.name ? null : k.name), setValue(""))}>
+                {k.set ? "Replace" : "Add"}
+              </button>
+            </div>
+            {open === k.name && (
+              <form
+                class="key-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  act(() => api.replaceKey(k.name, value));
+                }}
+              >
+                {k.name.endsWith(".pem") ? (
+                  <textarea aria-label={`New ${k.label} key`} rows={4} class="mono-input" placeholder="Paste the whole .pem file" value={value} onInput={(e) => setValue((e.target as HTMLTextAreaElement).value)} />
+                ) : (
+                  <input type="password" autocomplete="off" aria-label={`New ${k.label} key`} placeholder="Paste the new key" value={value} onInput={(e) => setValue((e.target as HTMLInputElement).value)} />
+                )}
+                <button type="submit" class="btn primary" disabled={busy || value.trim() === ""}>
+                  Save
+                </button>
+              </form>
+            )}
+          </div>
+        ))}
+      </div>
+      {error !== null && <p class="error">{error}</p>}
+      <span class="group-foot">Saved keys are never shown again: Forge only says whether one is set and its last four characters. They stay in secrets/, readable only by Forge's user, and never reach a sandbox. Replacing one asks you to sign in again.</span>
+    </div>
+  );
+}
+
+function Access({ s, reload }: { s: api.SettingsView; reload: () => void }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [error, busy, act] = useAction(() => {
+    setCurrent("");
+    setNext("");
+    reload();
+  });
+  const until = s.access.signed_in_until;
+  return (
+    <>
+      <Group
+        name="Who can use Forge"
+        rows={[
+          ["Reachable from", "Your tailnet only"],
+          ["Sign in with", "Tailscale"],
+          ["Ask to sign in again before", "Raising limits or loosening permissions"],
+          ["Agents", "Can't open this app or change settings"],
+        ]}
+      />
+      <div class="group">
+        <h3>Passphrase</h3>
+        <form
+          class="group-box passphrase"
+          onSubmit={(e) => {
+            e.preventDefault();
+            act(() => api.setPassphrase(next, s.access.passphrase_set ? current : undefined));
+          }}
+        >
+          {s.access.passphrase_set && <input type="password" autocomplete="current-password" aria-label="Current passphrase" placeholder="Current passphrase" value={current} onInput={(e) => setCurrent((e.target as HTMLInputElement).value)} />}
+          <input type="password" autocomplete="new-password" aria-label="New passphrase" placeholder="New passphrase, 10 characters or more" value={next} onInput={(e) => setNext((e.target as HTMLInputElement).value)} />
+          <button type="submit" class="btn primary" disabled={busy || next.length < 10}>
+            {s.access.passphrase_set ? "Change" : "Set"}
+          </button>
+        </form>
+        <span class="group-foot">
+          {s.access.passphrase_set ? (until !== null ? `You're signed in again until ${clock(until)}.` : "Asked for before raising a limit or loosening a permission.") : "Set one before raising a limit or loosening a permission: those ask for it. Forge keeps only a hash of it."}
+        </span>
+      </div>
+      {error !== null && <p class="error">{error}</p>}
+    </>
   );
 }
 
@@ -588,6 +818,11 @@ function Sidebar(p: {
         <button type="button" class="nav" aria-current={p.view === "usage" ? "page" : undefined} onClick={() => p.choose("usage")}>
           <Icon d={ICONS.usage} color="#B0B0B0" />
           <span class="label">Usage</span>
+          <span class="count" />
+        </button>
+        <button type="button" class="nav" aria-current={p.view === "settings" ? "page" : undefined} onClick={() => p.choose("settings")}>
+          <Icon d={ICONS.settings} color="#B0B0B0" />
+          <span class="label">Settings</span>
           <span class="count" />
         </button>
       </div>
