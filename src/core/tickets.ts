@@ -1,7 +1,7 @@
 /** Tickets and their states. The only way a ticket changes state is `transition`. */
 import type { Db } from "./db";
 import { recordEvent } from "./events";
-import type { PlannedTicket, Spec } from "./result";
+import type { OwnerStep, PlannedTicket, Spec } from "./result";
 import { reportProblem } from "./problems";
 
 // parked: in the backlog, accepted but not scheduled (src/core/backlog.ts).
@@ -53,6 +53,8 @@ export interface Ticket {
   unblocked_at: string | null;
   /** The job a ticket was made for (jobs/<name>.yaml); a read-only job's run has type `job`. */
   job: string | null;
+  /** The step it waits on the owner for, as JSON OwnerStep; null unless it's in Needs you for one. */
+  owner_step: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -156,6 +158,11 @@ export function specOf(t: Ticket): Spec | null {
   return t.spec === null ? null : (JSON.parse(t.spec) as Spec);
 }
 
+/** The owner step a ticket waits on, parsed; null when it waits on none. */
+export function ownerStepOf(t: Ticket): OwnerStep | null {
+  return t.owner_step === null || t.state !== "needs_you" ? null : (JSON.parse(t.owner_step) as OwnerStep);
+}
+
 export function getTicket(db: Db, id: number): Ticket | null {
   return db.query<Ticket, [number]>("SELECT * FROM tickets WHERE id = ?").get(id);
 }
@@ -172,11 +179,12 @@ export function transition(db: Db, id: number, to: TicketState, reason?: string,
     const t = getTicket(db, id);
     if (t === null) throw new Error(`ticket ${id} not found`);
     if (!ALLOWED[t.state].includes(to)) throw new TransitionError(id, t.state, to);
+    // An owner step lasts only while the ticket waits for it.
     const row = db
-      .query<Ticket, [string, string | null, string, number]>(
-        "UPDATE tickets SET state = ?, reason = ?, updated_at = ? WHERE id = ? RETURNING *",
+      .query<Ticket, [string, string | null, string, string, number]>(
+        "UPDATE tickets SET state = ?, reason = ?, updated_at = ?, owner_step = CASE WHEN ? = 'needs_you' THEN owner_step ELSE NULL END WHERE id = ? RETURNING *",
       )
-      .get(to, reason ?? null, at.toISOString(), id) as Ticket;
+      .get(to, reason ?? null, at.toISOString(), to, id) as Ticket;
     recordEvent(db, { kind: "ticket.state", ticketId: id, data: { from: t.state, to, reason: reason ?? null } }, at);
     return row;
   })();
@@ -194,6 +202,40 @@ export function sendBack(db: Db, id: number, note: string, at: Date = new Date()
     if (text !== null && t !== null) reportProblem(db, { kind: "sent_back", project: t.project, title: `Sent back in ${t.project}: ${text.split("\n")[0]!.slice(0, 120)}`, key: text, ticketId: id }, at);
     recordEvent(db, { kind: "ticket.sent_back", ticketId: id, data: { note: text } }, at);
     return db.query<Ticket, [string | null, string, number]>("UPDATE tickets SET note = ?, unblocked_at = ? WHERE id = ? RETURNING *").get(text, at.toISOString(), id) as Ticket;
+  })();
+}
+
+/** Record the owner step a running ticket's agent stopped on; the stage then moves it to Needs you. */
+export function setOwnerStep(db: Db, id: number, step: OwnerStep): void {
+  db.run("UPDATE tickets SET owner_step = ? WHERE id = ?", [JSON.stringify(step), id]);
+}
+
+/** The owner's answer to a step: done, with what they pasted back, or not, with why. */
+export type OwnerStepAnswer = { done: true; text: string } | { done: false; text: string };
+
+/** The note the next run reads after the owner answers its step. */
+export function ownerStepNote(step: OwnerStep, answer: OwnerStepAnswer): string {
+  if (!answer.done) {
+    return `The owner couldn't do the step you asked for (${step.where}): ${answer.text.trim()}\n\nFind another way, or stop with a different step.\n\nThe step was:\n\n${step.do}`;
+  }
+  return `The owner did the step you asked for (${step.where}).\n\nThe step was:\n\n${step.do}\n\nWhat they pasted back (${step.paste_back}):\n\n${answer.text.trim()}`;
+}
+
+/**
+ * Answer the step a ticket waits on: it goes back to the queue with the answer
+ * as its note, and the next run carries on (an implement run from the same
+ * commits). Unlike Send back, this isn't a problem: the agent asked for it.
+ */
+export function answerOwnerStep(db: Db, id: number, answer: OwnerStepAnswer, at: Date = new Date()): Ticket {
+  return db.transaction(() => {
+    const t = getTicket(db, id);
+    if (t === null) throw new Error(`ticket ${id} not found`);
+    const step = ownerStepOf(t);
+    if (step === null) throw new TransitionError(id, t.state, "queued");
+    const note = ownerStepNote(step, answer);
+    transition(db, id, "queued", undefined, at);
+    recordEvent(db, { kind: "ticket.owner_step_answered", ticketId: id, data: { done: answer.done, note } }, at);
+    return db.query<Ticket, [string, string, number]>("UPDATE tickets SET note = ?, unblocked_at = ? WHERE id = ? RETURNING *").get(note, at.toISOString(), id) as Ticket;
   })();
 }
 

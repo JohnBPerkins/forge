@@ -15,6 +15,21 @@ export const RESULT_PATH = ".forge/result.json";
 
 export type Outcome = "success" | "failed" | "needs_input";
 
+/**
+ * Something the agent needs the owner to do outside Forge (Phase 4 task 15):
+ * commands on a named machine, a setting on GitHub, a check on the phone.
+ * Forge never does it; the run stops with outcome needs_input, and the owner's
+ * answer goes into the next run's prompt.
+ */
+export interface OwnerStep {
+  /** Where: "validator", "GitHub", "the phone". */
+  where: string;
+  /** What to do, in markdown: the exact commands or clicks. */
+  do: string;
+  /** What to paste back once it's done. */
+  paste_back: string;
+}
+
 export interface ProposedTicket {
   title: string;
   body: string;
@@ -27,6 +42,8 @@ interface Common {
   summary: string;
   /** Anything the reviewer should know, e.g. what the agent couldn't finish. */
   notes?: string;
+  /** With outcome needs_input: a step for the owner, after which the work carries on. */
+  owner_step?: OwnerStep;
 }
 
 export interface ImplementResult extends Common {
@@ -58,6 +75,8 @@ export interface PlannedTicket {
   paths: string[];
   accept: string | null;
   depends_on: string[];
+  /** What the owner will be asked to do partway, or null; plan approval shows it. */
+  owner_step: string | null;
 }
 
 export interface PlanResult extends Common {
@@ -97,7 +116,7 @@ export type ResultFor<S extends StageName> = S extends "implement"
 export type ParseResult<R extends ForgeResult = ForgeResult> = { ok: true; value: R } | { ok: false; errors: string[] };
 
 const OUTCOMES: readonly Outcome[] = ["success", "failed", "needs_input"];
-const COMMON_KEYS = ["version", "stage", "outcome", "summary", "notes"];
+const COMMON_KEYS = ["version", "stage", "outcome", "summary", "notes", "owner_step"];
 const STAGE_KEYS: Record<StageName, string[]> = {
   implement: ["proposed_tickets"],
   intake: ["spec"],
@@ -107,6 +126,7 @@ const STAGE_KEYS: Record<StageName, string[]> = {
   job: [],
 };
 const MAX_SUMMARY = 4000;
+const MAX_STEP = 8000;
 const MAX_PROPOSED = 10;
 const MAX_CHILDREN = 20;
 const MAX_COMMENTS = 50;
@@ -148,6 +168,7 @@ export function parseResult<S extends StageName = "implement">(raw: string, stag
   if (!text(data.summary)) errors.push(`"summary" must be a non-empty string`);
   else if (data.summary.length > MAX_SUMMARY) errors.push(`"summary" must be at most ${MAX_SUMMARY} characters`);
   if (data.notes !== undefined && typeof data.notes !== "string") errors.push(`"notes" must be a string`);
+  const ownerStep = parseOwnerStep(data.owner_step, data.outcome, errors);
 
   const fields = STAGE_PARSERS[stage](data, data.outcome === "success", errors);
   if (errors.length > 0) return { ok: false, errors };
@@ -158,9 +179,25 @@ export function parseResult<S extends StageName = "implement">(raw: string, stag
     outcome: data.outcome,
     summary: (data.summary as string).trim(),
     ...(typeof data.notes === "string" && { notes: data.notes }),
+    ...(ownerStep !== null && { owner_step: ownerStep }),
     ...fields,
   } as unknown as ResultFor<S>;
   return { ok: true, value };
+}
+
+function parseOwnerStep(v: unknown, outcome: unknown, errors: string[]): OwnerStep | null {
+  if (v === undefined || v === null) return null;
+  if (outcome !== "needs_input") errors.push(`"owner_step" goes with the outcome needs_input`);
+  if (!isRecord(v)) {
+    errors.push(`"owner_step" must be an object with "where", "do" and "paste_back"`);
+    return null;
+  }
+  for (const k of Object.keys(v)) if (!["where", "do", "paste_back"].includes(k)) errors.push(`unknown field "owner_step.${k}"`);
+  for (const k of ["where", "do", "paste_back"] as const) {
+    if (!text(v[k])) errors.push(`"owner_step.${k}" must be a non-empty string`);
+    else if (v[k].length > MAX_STEP) errors.push(`"owner_step.${k}" must be at most ${MAX_STEP} characters`);
+  }
+  return { where: String(v.where ?? "").trim(), do: String(v.do ?? "").trim(), paste_back: String(v.paste_back ?? "").trim() };
 }
 
 type StageParser = (d: Obj, success: boolean, errors: string[]) => Obj;
@@ -219,7 +256,7 @@ const STAGE_PARSERS: Record<StageName, StageParser> = {
     children.forEach((c, i) => {
       const f = `"children[${i}]`;
       if (!isRecord(c)) return void errors.push(`${f}" must be an object`);
-      for (const k of Object.keys(c)) if (!["key", "title", "body", "paths", "accept", "depends_on"].includes(k)) errors.push(`unknown field ${f}.${k}"`);
+      for (const k of Object.keys(c)) if (!["key", "title", "body", "paths", "accept", "depends_on", "owner_step"].includes(k)) errors.push(`unknown field ${f}.${k}"`);
       if (typeof c.key !== "string" || !KEY.test(c.key)) errors.push(`${f}.key" must be lowercase letters, digits and dashes`);
       if (!text(c.title)) errors.push(`${f}.title" must be a non-empty string`);
       if (typeof c.body !== "string") errors.push(`${f}.body" must be a string`);
@@ -228,6 +265,7 @@ const STAGE_PARSERS: Record<StageName, StageParser> = {
         errors.push(`${f}.paths" must be a non-empty list of paths from the run folder, without ".."`);
       }
       if (c.accept !== undefined && c.accept !== null && !text(c.accept)) errors.push(`${f}.accept" must be a command or null`);
+      if (c.owner_step !== undefined && c.owner_step !== null && !text(c.owner_step)) errors.push(`${f}.owner_step" must say what the owner will be asked to do, or be null`);
       const deps = c.depends_on ?? [];
       if (!Array.isArray(deps) || deps.some((k) => typeof k !== "string")) errors.push(`${f}.depends_on" must be a list of keys`);
       out.push({
@@ -237,6 +275,7 @@ const STAGE_PARSERS: Record<StageName, StageParser> = {
         paths: Array.isArray(paths) ? paths.map(String) : [],
         accept: text(c.accept) ? c.accept : null,
         depends_on: Array.isArray(deps) ? deps.map(String) : [],
+        owner_step: text(c.owner_step) ? c.owner_step.trim() : null,
       });
     });
     const keys = out.map((c) => c.key);
