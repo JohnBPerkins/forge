@@ -95,6 +95,9 @@ Forge uses the Claude subscription: one `/login`, which sbx copies into every `c
   - The kit had Claude Code 2.1.334.
   - The toy ticket ran end to end on the subscription: one commit, a valid `result.json`, $0.09 by Claude Code's own report.
 - The 2026-12-04 kit (2.1.335) declares the Claude login as proxy-managed: the sandbox's `~/.claude/.credentials.json` holds placeholders (`sk-ant-oat01-proxy-managed`), and sbx's proxy adds the real token. **To confirm** on validator, since the 2026-12-03 kit copied the real token in.
+  - Seen on validator, 2026-12-06: sbx holds the login itself, as a machine-wide `anthropic` secret. `sbx secret ls --json` shows it as `{"scope": "global", "type": "service", "name": "anthropic", "secret": "(oauth configured)"}`.
+  - Forge's startup check refuses a machine-wide anthropic entry other than this one, which would be an API key. v0.2.0's check refused this one too, so the update rolled back. A sandbox-scoped API key (task 12) takes precedence over it, per Docker's docs.
+  - Still to look at inside a sandbox: whether `~/.claude/.credentials.json` now holds the placeholder.
 - Check sandboxes (`shell` kit) get HTTP 403 from `api.anthropic.com` unless the manifest's egress allows it, and they don't get the Claude login file (validator, 2026-12-03). With the subscription, sbx adds no credential through its proxy (`SBX_CRED_ANTHROPIC_MODE=none`).
 
 ## Environment variables
