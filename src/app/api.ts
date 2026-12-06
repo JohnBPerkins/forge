@@ -10,6 +10,7 @@ import type { Decision, DecisionKind, FocusQueue } from "../core/focus";
 import type { ArtifactRow, QuizResult, QuizView, Report } from "../core/artifacts";
 import type { JobView, Suggestion } from "../core/schedules";
 import type { Summary } from "../core/summaries";
+import type { TicketDiff } from "../core/review";
 import type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, TopTicket, UsageReport, UsageSums, UsageTotals } from "../core/usage-report";
 import type { Period } from "../core/usage-time";
 import type { PlanPriceResponse, UsageResponse } from "../server/usage";
@@ -17,7 +18,7 @@ import type { PlanPriceResponse, UsageResponse } from "../server/usage";
 export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedEpic, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
 export type { Decision, DecisionKind, FocusQueue };
 export type { ArtifactRow, QuizResult, QuizView, Report };
-export type { JobView, Suggestion, Summary };
+export type { JobView, Suggestion, Summary, TicketDiff };
 export type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, Period, PlanPriceResponse, TopTicket, UsageReport, UsageResponse, UsageSums, UsageTotals };
 export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
@@ -108,6 +109,9 @@ export const setReviewBudget = (minutes: number | null, days: number) => put("/a
 /** The morning brief or evening summary you haven't read yet (Phase 4 task 5). */
 export const summary = () => get<{ summary: Summary | null }>("/api/summary");
 export const summarySeen = (id: number) => post(`/api/summaries/${id}/seen`);
+/** The diff viewer (Phase 4 task 6): a ticket's PRs as one diff, and marking files viewed (null clears). */
+export const diff = (id: number, mode: "all" | "since") => get<TicketDiff>(`/api/tickets/${id}/diff${mode === "since" ? "?since=review" : ""}`);
+export const setViewed = (id: number, repo: string, path: string, blob: string | null) => post(`/api/tickets/${id}/viewed`, { repo, path, blob });
 export const replaceKey = (name: string, value: string) => put(`/api/keys/${encodeURIComponent(name)}`, { value });
 export const signIn = (passphrase: string) => post<{ signed_in_until: string }>("/api/access/sign-in", { passphrase });
 export const setPassphrase = (next: string, current?: string) => put("/api/access/passphrase", { next, ...(current !== undefined && { current }) });

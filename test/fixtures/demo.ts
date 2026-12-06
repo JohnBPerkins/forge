@@ -23,14 +23,18 @@ import { suggestJob } from "../../src/core/schedules";
 import { writeSummary } from "../../src/core/summaries";
 import app from "../../src/app/index.html";
 import { adminHandler, OWNER_HEADER } from "../../src/server/admin";
+import { git } from "../../src/git/git";
+import { FakeGitHubClient } from "../../src/git/github";
 
 const OWNER = "owner@example.com";
 const home = join(realpathSync(mkdtempSync(join(tmpdir(), "forge-demo-"))), ".forge");
 await init({ out: () => {}, err: console.error }, { FORGE_HOME: home });
+// Phase 4 task 6: a local origin for the site, so the diff viewer has a real PR branch to show.
+const siteOrigin = join(home, "..", "origin", "site.git");
 const manifest = (name: string, repo: string, check: string) => `project: ${name}
 repos:
   - name: you/${repo}
-    url: https://github.com/you/${repo}.git
+    url: ${repo === "site" ? `file://${siteOrigin}` : `https://github.com/you/${repo}.git`}
     check: ${check}
 agents:
   implementer: claude-code/opus
@@ -49,6 +53,29 @@ writeFileSync(join(paths(home).projects, "forge.yaml"), manifest("forge", "forge
 const db = openState(home);
 const ago = (min: number) => new Date(Date.now() - min * 60_000);
 
+/** The site's origin: main, and `branch` with an RSS feed added on top. */
+async function seedSite(branch: string) {
+  const seed = join(home, "..", "seed");
+  mkdirSync(join(seed, "src"), { recursive: true });
+  await git(seed, ["init", "--quiet", "-b", "main"]);
+  const files: Record<string, string> = {
+    "src/posts.ts": 'export interface Post {\n  slug: string;\n  title: string;\n  date: string;\n}\n\n// Newest first.\nexport function posts(): Post[] {\n  return load().sort((a, b) => b.date.localeCompare(a.date));\n}\n',
+    "src/head.ts": 'export const head = (title: string) => `<title>${title}</title>\\n<link rel="icon" href="/favicon.ico">`;\n',
+    "bun.lock": '{\n  "lockfileVersion": 1\n}\n',
+  };
+  for (const [p, t] of Object.entries(files)) writeFileSync(join(seed, p), t);
+  await git(seed, ["add", "-A"]);
+  await git(seed, ["commit", "--quiet", "-m", "initial"]);
+  await git(seed, ["checkout", "--quiet", "-b", branch]);
+  writeFileSync(join(seed, "src/feed.ts"), 'import { posts } from "./posts";\n\nconst SITE = "https://example.com";\n\n/** The RSS feed, built from the posts loader. */\nexport function feed(): string {\n  const items = posts().slice(0, 20).map((p) => `<item><title>${p.title}</title><link>${SITE}/${p.slug}</link></item>`);\n  return `<?xml version="1.0"?>\\n<rss version="2.0"><channel>${items.join("")}</channel></rss>`;\n}\n');
+  writeFileSync(join(seed, "src/head.ts"), 'export const head = (title: string) => `<title>${title}</title>\\n<link rel="icon" href="/favicon.ico">\\n<link rel="alternate" type="application/rss+xml" href="/feed.xml">`;\n');
+  writeFileSync(join(seed, "src/posts.ts"), files["src/posts.ts"]!.replace("// Newest first.", "// Newest first; the feed takes the first 20.").replace("  date: string;\n", "  date: string;\n  summary?: string;\n"));
+  writeFileSync(join(seed, "bun.lock"), '{\n  "lockfileVersion": 1,\n  "packages": {}\n}\n');
+  await git(seed, ["add", "-A"]);
+  await git(seed, ["commit", "--quiet", "-m", "Add an RSS feed"]);
+  await git(home, ["clone", "--quiet", "--bare", seed, siteOrigin]);
+}
+
 const failing = addTicket(db, { project: "forge", title: "Fix the flaky drain test", body: "The drain test waits a fixed 200 ms." }, ago(50)).id;
 transition(db, failing, "running", undefined, ago(45));
 const r1 = startRun(db, failing, "implement", ago(45));
@@ -66,6 +93,7 @@ recordEvent(db, { kind: "result", ticketId: shipped, runId: r2.id, data: { outco
 recordEvent(db, { kind: "check", ticketId: shipped, runId: r2.id, data: { name: "check", repo: "site", ok: true, summary: "passed", ms: 14_200 } }, ago(61));
 recordEvent(db, { kind: "check", ticketId: shipped, runId: r2.id, data: { name: "accept", ok: true, summary: "passed", ms: 3_100 } }, ago(61));
 recordPr(db, { ticketId: shipped, runId: r2.id, repo: "you/site", number: 31, url: "https://github.com/you/site/pull/31" });
+await seedSite(`agent/${shipped}`);
 recordEvent(db, {
   kind: "brief",
   ticketId: shipped,
@@ -166,7 +194,9 @@ for (const [name, yaml] of [
 writeSummary(db, "morning", ago(5), 3);
 suggestJob(db, { name: "lint-sweep", yaml: 'schedule: "0 5 * * 2"\nproject: forge\nprompt: lint-sweep.md\n', prompt: "Run the linter on every repo and report new warnings." }, "Lint warnings kept slipping into PRs this week.", failing, ago(15));
 
-const handle = adminHandler({ db, home, owners: [OWNER], sandboxes: 3 });
+const github = new FakeGitHubClient();
+github.responses.set("/repos/you/site/pulls/31", { head: { ref: `agent/${shipped}` }, base: { ref: "main" } });
+const handle = adminHandler({ db, home, owners: [OWNER], sandboxes: 3, github });
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: Number(process.argv[2] ?? 7499),

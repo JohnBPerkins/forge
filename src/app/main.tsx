@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { checkLine, type CheckResult } from "../checks/types";
 import * as api from "./api";
 import { Usage } from "./usage";
+import { DiffView } from "./diff";
 import type { Board, Decision, DecisionKind, DiffLine, FocusQueue, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
 
 type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | "usage" | "schedules" | "settings" | `p:${string}`;
@@ -1851,6 +1852,7 @@ function NeedsYou({ item, d, note, setNote }: { item: Item; d: TicketDetail | nu
 
 function PullRequest({ item, d }: { item: Item; d: TicketDetail | null }) {
   const review = (d?.checks ?? []).flatMap((c) => (c.needsReview ?? []).map((p) => `${c.repo}/${p}`));
+  const phone = useMedia(PHONE);
   return (
     <div class="stack">
       {d?.result !== null && d?.result !== undefined && <p class="lead">{d.result.summary}</p>}
@@ -1874,6 +1876,7 @@ function PullRequest({ item, d }: { item: Item; d: TicketDetail | null }) {
         ))}
       </ul>
       {d !== null && <Checks checks={d.checks} />}
+      <DiffView ticket={item.id} phone={phone} />
     </div>
   );
 }
