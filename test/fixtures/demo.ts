@@ -16,7 +16,8 @@ import { RunLog } from "../../src/core/runlog";
 import { endRun, startRun } from "../../src/core/runs";
 import { addToBacklog } from "../../src/core/backlog";
 import { noteProblem, reportProblem } from "../../src/core/problems";
-import { addIdea, addTicket, runNext, setSpec, transition } from "../../src/core/tickets";
+import { addIdea, addTicket, runNext, setOwnerStep, setSpec, transition } from "../../src/core/tickets";
+import { ownerStepReason } from "../../src/core/resume";
 import app from "../../src/app/index.html";
 import { adminHandler, OWNER_HEADER } from "../../src/server/admin";
 
@@ -100,6 +101,11 @@ db.run("UPDATE tickets SET plan = ? WHERE id = ?", [
   epic,
 ]);
 transition(db, epic, "needs_you", "plan ready: 2 tickets", ago(22));
+// Phase 4: a ticket whose agent stopped for something only the owner can do.
+const stepped = addTicket(db, { project: "forge", title: "Record the sbx version in the notes" }, ago(33)).id;
+transition(db, stepped, "running", undefined, ago(32));
+setOwnerStep(db, stepped, { where: "validator", do: "Run this as nodeadmin and copy everything it prints:\n\n    sbx version && sbx policy ls", paste_back: "the output of both commands" });
+transition(db, stepped, "needs_you", ownerStepReason("validator"), ago(29));
 addToBacklog(db, "site", "Dark mode\nFor the docs pages.", { why: "Readers asked for it twice.", size: "M", tags: ["design"], revisit_on: "2027-01-15" }, ago(70));
 addToBacklog(db, "", "A podcast feed", { size: "L" }, ago(65));
 for (const [i, when] of [ago(48 * 60), ago(26 * 60), ago(19)].entries()) {
