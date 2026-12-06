@@ -118,7 +118,7 @@ A local caching copy of Docker Hub, as CI runs: sbx asks it instead of Docker Hu
 
 5. After the next ticket starts, `curl -s https://127.0.0.1:5000/v2/_catalog` lists `sbx/claude` and `sbx/shell`: sbx went through the cache.
 
-With the mirror set, sbx can't start sandboxes while the cache is down: runs then fail with sbx's connection error. To go back to Docker Hub directly: `sudo -iu forge sbx settings unset platform.images.registryMirror`, then restart sbx's daemon as in step 4.
+With the mirror set, sbx can't start sandboxes while the cache is down: runs then fail with sbx's connection error. Add `registry_mirror: 127.0.0.1:5000` to `~/.forge/config.yaml` and Forge checks the cache every five minutes. If it's down, a problem in the app says so. To go back to Docker Hub directly: `sudo -iu forge sbx settings unset platform.images.registryMirror`, then restart sbx's daemon as in step 4.
 
 A manifest's `egress` lists only the project's own hosts: Forge adds the model API (`api.anthropic.com`) for agent sandboxes itself, and check sandboxes never get it, even if a manifest lists it.
 
@@ -194,6 +194,12 @@ sudo /usr/local/bin/forge update v0.1.1
 ```
 
 It downloads the Linux binary and `SHA256SUMS` (with `secrets/github-token` if there is one; public releases don't need it), checks the checksum and the version, stops the service (draining up to 30 minutes), backs up `state.db` to `state.db.before-<tag>`, keeps the old binary as `/usr/local/bin/forge.<old version>`, installs the new one and starts the service. It prints the command that puts the old binary back.
+
+**Backups.** Every day at 03:30 (or when Forge starts, if it missed one) Forge copies `state.db` to `~/.forge/backups/state-<day>.db` and keeps the newest 14. To restore one: `sudo systemctl stop forge`, then as `forge` copy it over `~/.forge/state.db` and delete `state.db-wal` and `state.db-shm`, then `sudo systemctl start forge`.
+
+**Room for validator's other services.** Each sandbox gets `sandbox_cpus` (default 2) and `sandbox_memory_gb` (default 4) from config.yaml. When sandboxes at once times that leaves less than 4 GB of memory, or uses more CPUs than the machine has, `forge up` says so and a problem appears in the app.
+
+**systemd's sandboxing.** The unit adds `ProtectSystem=full`, `ProtectKernelModules`, `ProtectKernelLogs`, `ProtectClock`, `ProtectHostname`, `RestrictSUIDSGID`, `RestrictRealtime`, `LockPersonality`, `SystemCallArchitectures=native` and `UMask=0077`. These were chosen to leave sbx's KVM, daemon and network alone. If sandboxes stop starting after `forge install`, check `journalctl -u forge` and remove options one at a time from `/etc/systemd/system/forge.service`, then tell me which one it was.
 
 A ticket still running when the drain's 30 minutes run out, or when Forge crashes, isn't failed: it goes back to the queue with its run folder kept, and its next run starts from the agent's last commit. After three such interruptions it fails instead.
 
