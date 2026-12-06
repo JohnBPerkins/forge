@@ -86,6 +86,43 @@ describe.skipIf(!BROWSER)("the owner's actions in the browser", () => {
   );
 
   test(
+    "comments: GitHub's show on their lines and under On GitHub; yours survive a reload until sent",
+    async () => {
+      const app = await openApp();
+      try {
+        const { page } = app;
+        await openItem(app, "Needs you", "Add an RSS feed");
+        // GitHub's thread on src/feed.ts line 7, and what has no line shown here.
+        const thread = page.locator(".comment-row .gh-thread", { hasText: "Should the feed be capped at 20?" });
+        await thread.waitFor();
+        expect(await thread.innerText()).toContain("Yes, readers only fetch the latest.");
+        const on = page.locator(".gh-block");
+        expect(await on.innerText()).toContain("Looks close; one question on the cap.");
+        expect(await on.innerText()).toContain("Checking this tonight.");
+        expect(await on.innerText()).toContain("src/posts.ts · outdated");
+
+        // Your comment, then a reload: it's still there, not sent.
+        await page.locator(".diff-file").first().getByRole("button", { name: "Comment on line 2" }).click();
+        await page.keyboard.type("Name it FEED_LIMIT.");
+        await page.getByRole("button", { name: "Add comment" }).click();
+        await page.getByText("Name it FEED_LIMIT.").waitFor();
+        await page.reload();
+        await page.waitForLoadState("networkidle");
+        await openItem(app, "Needs you", "Add an RSS feed");
+        await page.locator(".comment", { hasText: "Name it FEED_LIMIT." }).getByText("Not sent").waitFor();
+
+        await page.getByRole("button", { name: "Send back (1)" }).click();
+        await until(app, () => stateOf(app, app.forge.ids.shipped) === "queued");
+        expect(app.forge.github.ownerReviews[0]!.review.comments).toEqual([{ path: "src/feed.ts", line: 2, side: "RIGHT", body: "Name it FEED_LIMIT." }]);
+        await checkPage(app);
+      } finally {
+        await app.close();
+      }
+    },
+    T,
+  );
+
+  test(
     "stop a run: the ticket comes back to Needs you",
     async () => {
       const app = await openApp();
