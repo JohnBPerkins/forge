@@ -1,7 +1,7 @@
 /** Tickets and their states. The only way a ticket changes state is `transition`. */
 import type { Db } from "./db";
 import { recordEvent } from "./events";
-import type { OwnerStep, PlannedEpic, PlannedTicket, Spec } from "./result";
+import type { OwnerStep, PlannedEpic, PlannedTicket, Spec, TicketHost } from "./result";
 import { reportProblem } from "./problems";
 
 // parked: in the backlog, accepted but not scheduled (src/core/backlog.ts).
@@ -36,6 +36,8 @@ export interface Ticket {
   depends_on: string;
   /** The paths a child ticket declares it will change, as JSON. */
   paths: string;
+  /** Hosts granted to this ticket's sandboxes beyond the manifest's egress, as JSON TicketHost[]. */
+  hosts: string;
   /** An epic's plan, as JSON; null until the planner writes one. */
   plan: string | null;
   /** The epics the planner split a too-big epic into, as JSON PlannedEpic[]; null unless it did. */
@@ -146,6 +148,8 @@ export function setSpec(db: Db, id: number, spec: Spec, at: Date = new Date()): 
 
 /** A ticket's dependencies, as ticket ids. */
 export const dependsOn = (t: Ticket): number[] => JSON.parse(t.depends_on) as number[];
+/** The hosts granted to this ticket alone; [] for most. */
+export const hostsOf = (t: Ticket): TicketHost[] => JSON.parse(t.hosts ?? "[]") as TicketHost[];
 
 /** A child ticket's declared paths. */
 export const pathsOf = (t: Ticket): string[] => JSON.parse(t.paths) as string[];
