@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { checkLine, type CheckResult } from "../checks/types";
 import * as api from "./api";
 import { Usage } from "./usage";
-import { DiffView } from "./diff";
+import { DiffView, type Commenting } from "./diff";
 import type { Board, Decision, DecisionKind, DiffLine, FocusQueue, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
 
 type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | "usage" | "schedules" | "settings" | `p:${string}`;
@@ -823,8 +823,92 @@ function Access({ s, reload }: { s: api.SettingsView; reload: () => void }) {
           {s.access.passphrase_set ? (until !== null ? `You're signed in again until ${clock(until)}.` : "Asked for before raising a limit or loosening a permission.") : "Set one before raising a limit or loosening a permission: those ask for it. Forge keeps only a hash of it."}
         </span>
       </div>
+      <GitHubAccount />
       {error !== null && <p class="error">{error}</p>}
     </>
+  );
+}
+
+/**
+ * Your own GitHub account (Phase 4 task 6), so an approval given in Forge is
+ * yours and counts toward the repo's rules. GitHub's device flow: Forge shows
+ * a code, you enter it at GitHub, and Forge asks until you have.
+ */
+function GitHubAccount() {
+  const [u, setU] = useState<Awaited<ReturnType<typeof api.githubUser>> | null>(null);
+  const [code, setCode] = useState<{ user_code: string; verification_uri: string; interval: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => api.githubUser().then(setU, (e: unknown) => setError((e as Error).message));
+  useEffect(() => void load(), []);
+  // While a code is showing, ask GitHub at the pace it allows.
+  useEffect(() => {
+    if (code === null) return;
+    let alive = true;
+    let wait = code.interval;
+    const tick = () =>
+      setTimeout(() => {
+        if (!alive) return;
+        api.githubPoll().then(
+          (r) => {
+            if (!alive) return;
+            if (r.status === "pending") {
+              wait = r.interval ?? wait;
+              tick();
+            } else {
+              setCode(null);
+              if (r.status !== "done") setError(r.message ?? "the sign-in didn't finish");
+              void load();
+            }
+          },
+          (e: unknown) => {
+            setCode(null);
+            setError((e as Error).message);
+          },
+        );
+      }, wait * 1000);
+    tick();
+    return () => {
+      alive = false;
+    };
+  }, [code]);
+  if (u === null) return null;
+  const start = () => {
+    setError(null);
+    api.githubStart().then((c) => setCode(c), (e: unknown) => setError((e as Error).message));
+  };
+  return (
+    <div class="group">
+      <h3>Your GitHub account</h3>
+      <div class="group-box">
+        {!u.available ? (
+          <p class="dim">Set github_client_id in config.yaml to the GitHub App's client ID, turn on Enable Device Flow in the App's settings, and restart Forge.</p>
+        ) : code !== null ? (
+          <p>
+            Enter <strong class="mono">{code.user_code}</strong> at{" "}
+            <a href={code.verification_uri} target="_blank" rel="noreferrer">
+              {code.verification_uri}
+            </a>
+            . This page carries on once you have.
+          </p>
+        ) : u.user !== null ? (
+          <div class="key-line">
+            <span>Connected as {u.user.login}</span>
+            <button type="button" class="btn" onClick={() => void api.githubSignOut().then(load)}>
+              Disconnect
+            </button>
+          </div>
+        ) : (
+          <div class="key-line">
+            <span class="dim">Not connected</span>
+            <button type="button" class="btn primary" onClick={start}>
+              Connect
+            </button>
+          </div>
+        )}
+      </div>
+      <span class="group-foot">Approvals you give in Forge are submitted as you, so they count toward the repo's rules. Forge uses it for nothing else.</span>
+      {error !== null && <p class="error">{error}</p>}
+    </div>
   );
 }
 
@@ -1362,6 +1446,36 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
   }, [item.id, item.updated_at, item.state, tick]);
   const [error, busy, act] = useAction(reload);
   const [note, setNote] = useState("");
+  // The review of a PR (Phase 4 task 6): line comments, the heads shown, and whether you can approve as yourself.
+  const [comments, setComments] = useState<api.LineComment[]>([]);
+  const [heads, setHeads] = useState<Record<string, string>>({});
+  const [gh, setGh] = useState<{ available: boolean; login: string | null } | null>(null);
+  useEffect(() => {
+    setComments([]);
+    setNote("");
+  }, [item.id]);
+  useEffect(() => {
+    if (item.kind === "pr") api.githubUser().then((u) => setGh({ available: u.available, login: u.user?.login ?? null }), () => setGh(null));
+  }, [item.kind]);
+  const cm = { comments, add: (c: api.LineComment) => setComments([...comments, c]), remove: (c: api.LineComment) => setComments(comments.filter((x) => x !== c)) };
+  const decide = (action: "approve" | "send_back" | "reject") => act(() => api.review(item.id, action, note, comments, heads));
+  const canApprove = gh?.login != null;
+  useEffect(() => {
+    if (item.kind !== "pr") return;
+    // Keyboard-first on the Mac: shift-A approves, shift-S sends back, shift-R rejects, when you aren't typing.
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (busy || !e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || (t !== null && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT"))) return;
+      const k = e.key.toLowerCase();
+      if (k === "a" && canApprove) decide("approve");
+      else if (k === "s") decide("send_back");
+      else if (k === "r") decide("reject");
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   let actions: ComponentChildren = null;
   const step = stepOf(item);
@@ -1425,13 +1539,33 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
       </>
     );
   } else if (item.kind === "pr") {
-    actions = item.prs
-      .filter((p) => p.state === "open")
-      .map((p, k) => (
-        <a class={k === 0 ? "btn primary" : "btn"} href={p.url} target="_blank" rel="noreferrer">
-          Review #{p.number} on GitHub
-        </a>
-      ));
+    const approveWhy = gh === null ? "Checking your GitHub sign-in…" : !gh.available ? "Approving needs github_client_id in config.yaml, so Forge can sign you in to GitHub" : gh.login === null ? "Connect your GitHub account in Settings → Access first, so the approval counts as yours" : `Approve as ${gh.login} on GitHub (⇧A)`;
+    actions = (
+      <>
+        <button type="button" class="btn primary" disabled={busy || !canApprove} title={approveWhy} onClick={() => decide("approve")}>
+          Approve
+        </button>
+        <button
+          type="button"
+          class="btn"
+          disabled={busy || item.type === "epic"}
+          title={item.type === "epic" ? "An epic's PR holds its tickets' work: send back the ticket that needs changing" : "Post your comments and queue it for a new agent, which carries on from this PR (⇧S)"}
+          onClick={() => decide("send_back")}
+        >
+          Send back{comments.length > 0 ? ` (${comments.length})` : ""}
+        </button>
+        <button type="button" class="btn" disabled={busy} title="Close the PR and the ticket without merging (⇧R)" onClick={() => decide("reject")}>
+          Reject
+        </button>
+        {item.prs
+          .filter((p) => p.state === "open")
+          .map((p) => (
+            <a class="btn" href={p.url} target="_blank" rel="noreferrer">
+              #{p.number} on GitHub
+            </a>
+          ))}
+      </>
+    );
   } else if (item.kind === "running") {
     actions = (
       <button type="button" class="btn stop" disabled={busy} title="Stop the agent's sandbox; the ticket comes back to Needs you" onClick={() => act(() => api.stop(item.id))}>
@@ -1474,7 +1608,7 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         <div class="rule" />
         {d?.brief != null && (item.kind === "needs_you" || item.kind === "pr") && <BriefBlock b={d.brief} />}
         {item.kind === "needs_you" && <NeedsYou item={item} d={d} note={note} setNote={setNote} />}
-        {item.kind === "pr" && <PullRequest item={item} d={d} />}
+        {item.kind === "pr" && <PullRequest item={item} d={d} cm={cm} onHeads={setHeads} note={note} setNote={setNote} />}
         {item.kind === "running" && <Running item={item} />}
         {item.kind === "queued" && <Queued item={item} />}
         {item.kind === "backlog" && <BacklogItem item={item} reload={reload} />}
@@ -1850,7 +1984,8 @@ function NeedsYou({ item, d, note, setNote }: { item: Item; d: TicketDetail | nu
   );
 }
 
-function PullRequest({ item, d }: { item: Item; d: TicketDetail | null }) {
+function PullRequest(p: { item: Item; d: TicketDetail | null; cm: Commenting; onHeads: (h: Record<string, string>) => void; note: string; setNote: (s: string) => void }) {
+  const { item, d } = p;
   const review = (d?.checks ?? []).flatMap((c) => (c.needsReview ?? []).map((p) => `${c.repo}/${p}`));
   const phone = useMedia(PHONE);
   return (
@@ -1862,7 +1997,9 @@ function PullRequest({ item, d }: { item: Item; d: TicketDetail | null }) {
           {review.length > 0
             ? `It changes paths the project always wants you to review: ${review.join(", ")}. Every check passed.`
             : "Every check passed and Forge opened the pull request."}{" "}
-          Review and merge it on GitHub; it leaves this list once it's merged or closed.
+          {d?.approved_at != null
+            ? `You approved it in Forge (${new Date(d.approved_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}); merge it on GitHub and it leaves this list.`
+            : "Review it here: Approve, or Send back with comments on its lines. Merging stays on GitHub; it leaves this list once it's merged or closed."}
         </p>
       </section>
       <ul class="links">
@@ -1876,7 +2013,12 @@ function PullRequest({ item, d }: { item: Item; d: TicketDetail | null }) {
         ))}
       </ul>
       {d !== null && <Checks checks={d.checks} />}
-      <DiffView ticket={item.id} phone={phone} />
+      {/* Drawn again after an approval, which marks this head reviewed. */}
+      <DiffView key={d?.approved_at ?? ""} ticket={item.id} phone={phone} cm={p.cm} onHeads={p.onHeads} />
+      <div class="note-box">
+        <label for="note">Your review</label>
+        <textarea id="note" rows={3} placeholder="Optional. Posted to the PR; on Send back, the next agent reads it with your line comments." value={p.note} onInput={(e) => p.setNote((e.target as HTMLTextAreaElement).value)} />
+      </div>
     </div>
   );
 }

@@ -147,7 +147,62 @@ function Code({ line, other, lang }: { line: Line; other: Line | undefined; lang
 
 const num = (n: number | null) => (n === null ? "" : String(n));
 
-function Unified({ f }: { f: File }) {
+// --- Comments on lines -----------------------------------------------------
+
+/** Where a comment sits: a removed line on the old side, anything else on the new. */
+type Key = { side: "LEFT" | "RIGHT"; line: number };
+const keyOf = (l: Line): Key => (l.kind === "-" ? { side: "LEFT", line: l.old! } : { side: "RIGHT", line: l.new! });
+
+/** The lines picked for a new comment: one, or a range on one side. */
+type Picked = { side: "LEFT" | "RIGHT"; start: number; end: number } | null;
+
+/** The review's comments, kept by the screen that sends them. */
+export interface Commenting {
+  comments: api.LineComment[];
+  add: (c: api.LineComment) => void;
+  remove: (c: api.LineComment) => void;
+}
+
+/** What each table row needs to take part in commenting. */
+interface Rows {
+  picked: Picked;
+  pick: (k: Key, extend: boolean) => void;
+  /** The rows to draw under a line: its comments, and the box for a new one. */
+  after: (k: Key, cols: number) => ComponentChildren;
+}
+
+const inPick = (p: Picked, k: Key | null) => p !== null && k !== null && p.side === k.side && k.line >= p.start && k.line <= p.end;
+
+function Composer({ at, add, cancel }: { at: string; add: (body: string) => void; cancel: () => void }) {
+  const [text, setText] = useState("");
+  const submit = () => text.trim() !== "" && add(text.trim());
+  return (
+    <div class="comment-box">
+      <div class="dim">Comment on {at}</div>
+      <textarea
+        rows={3}
+        ref={(el) => el?.focus()}
+        value={text}
+        placeholder="What should change here? ⌘⏎ to add"
+        onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
+          if (e.key === "Escape") cancel();
+        }}
+      />
+      <div class="comment-actions">
+        <button type="button" class="btn primary" disabled={text.trim() === ""} onClick={submit}>
+          Add comment
+        </button>
+        <button type="button" class="btn" onClick={cancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Unified({ f, rows }: { f: File; rows: Rows }) {
   const lang = langOf(f.path);
   return (
     <table class="diff">
@@ -163,16 +218,27 @@ function Unified({ f }: { f: File }) {
             <tr class="hunk">
               <td colSpan={3}>{h.header}</td>
             </tr>
-            {h.lines.map((l) => (
-              <tr class={l.kind === "+" ? "add" : l.kind === "-" ? "del" : ""}>
-                <td class="ln">{num(l.old)}</td>
-                <td class="ln">{num(l.new)}</td>
-                <td class="code">
-                  <span class="sign">{l.kind}</span>
-                  <Code line={l} other={p.get(l)} lang={lang} />
-                </td>
-              </tr>
-            ))}
+            {h.lines.map((l) => {
+              const k = keyOf(l);
+              const pick = (e: MouseEvent) => rows.pick(k, e.shiftKey);
+              return (
+                <>
+                  <tr class={`${l.kind === "+" ? "add" : l.kind === "-" ? "del" : ""}${inPick(rows.picked, k) ? " picked" : ""}`}>
+                    <td class="ln pick" title="Comment on this line; shift-click for a range" onClick={pick}>
+                      {num(l.old)}
+                    </td>
+                    <td class="ln pick" title="Comment on this line; shift-click for a range" onClick={pick}>
+                      {num(l.new)}
+                    </td>
+                    <td class="code">
+                      <span class="sign">{l.kind}</span>
+                      <Code line={l} other={p.get(l)} lang={lang} />
+                    </td>
+                  </tr>
+                  {rows.after(k, 3)}
+                </>
+              );
+            })}
           </tbody>
         );
       })}
@@ -180,7 +246,7 @@ function Unified({ f }: { f: File }) {
   );
 }
 
-function Split({ f }: { f: File }) {
+function Split({ f, rows: cm }: { f: File; rows: Rows }) {
   const lang = langOf(f.path);
   return (
     <table class="diff split">
@@ -215,8 +281,10 @@ function Split({ f }: { f: File }) {
             </>
           ) : (
             <>
-              <td class="ln">{num(n)}</td>
-              <td class={`code ${l.kind === "+" ? "add" : l.kind === "-" ? "del" : ""}`}>
+              <td class="ln pick" title="Comment on this line; shift-click for a range" onClick={(e) => cm.pick(keyOf(l), e.shiftKey)}>
+                {num(n)}
+              </td>
+              <td class={`code ${l.kind === "+" ? "add" : l.kind === "-" ? "del" : ""}${inPick(cm.picked, keyOf(l)) ? " picked" : ""}`}>
                 <Code line={l} other={p.get(l)} lang={lang} />
               </td>
             </>
@@ -226,12 +294,22 @@ function Split({ f }: { f: File }) {
             <tr class="hunk">
               <td colSpan={4}>{h.header}</td>
             </tr>
-            {rows.map(([a, b]) => (
-              <tr>
-                {side(a, a?.old ?? null)}
-                {side(b, b?.new ?? null)}
-              </tr>
-            ))}
+            {rows.map(([a, b]) => {
+              const ka = a === null ? null : keyOf(a);
+              const kb = b === null ? null : keyOf(b);
+              // A context line is one key on both sides: draw what's under it once.
+              const same = ka !== null && kb !== null && ka.side === kb.side && ka.line === kb.line;
+              return (
+                <>
+                  <tr>
+                    {side(a, a?.old ?? null)}
+                    {side(b, b?.new ?? null)}
+                  </tr>
+                  {ka !== null && cm.after(ka, 4)}
+                  {kb !== null && !same && cm.after(kb, 4)}
+                </>
+              );
+            })}
           </tbody>
         );
       })}
@@ -239,17 +317,59 @@ function Split({ f }: { f: File }) {
   );
 }
 
-function FileView(p: { ticket: number; repo: string; label: string; f: File; split: boolean; reload: () => void }) {
+function FileView(p: { ticket: number; repo: string; label: string; f: File; split: boolean; reload: () => void; cm: Commenting | undefined; current: boolean }) {
   const { f } = p;
   // Folded to begin with: lockfiles and generated files, and files already viewed.
   const [open, setOpen] = useState(!f.collapsed && !f.viewed);
+  const [picked, setPicked] = useState<Picked>(null);
   const viewed = (on: boolean) =>
     void api.setViewed(p.ticket, p.repo, f.path, on ? f.blob : null).then(() => {
       if (on) setOpen(false);
       p.reload();
     });
+  const mine = (p.cm?.comments ?? []).filter((c) => c.repo === p.repo && c.path === f.path);
+  const rows: Rows = {
+    picked,
+    pick: (k, extend) => {
+      if (p.cm === undefined) return;
+      // Shift-click extends a pick on the same side into a range.
+      if (extend && picked !== null && picked.side === k.side) setPicked({ side: k.side, start: Math.min(picked.start, k.line), end: Math.max(picked.end, k.line) });
+      else setPicked({ side: k.side, start: k.line, end: k.line });
+    },
+    after: (k, cols) => {
+      const here = mine.filter((c) => c.side === k.side && c.line === k.line);
+      const box = picked !== null && picked.side === k.side && picked.end === k.line;
+      if (here.length === 0 && !box) return null;
+      const where = (s: number, e: number) => `${s === e ? `line ${e}` : `lines ${s}–${e}`}${k.side === "LEFT" ? " (old)" : ""}`;
+      return (
+        <tr class="comment-row">
+          <td colSpan={cols}>
+            {here.map((c) => (
+              <div class="comment">
+                <span class="dim">{where(c.start_line ?? c.line, c.line)}</span>
+                <p class="pre">{c.body}</p>
+                <button type="button" class="link-button" onClick={() => p.cm!.remove(c)}>
+                  Remove
+                </button>
+              </div>
+            ))}
+            {box && (
+              <Composer
+                at={where(picked.start, picked.end)}
+                cancel={() => setPicked(null)}
+                add={(body) => {
+                  p.cm!.add({ repo: p.repo, path: f.path, line: picked.end, ...(picked.start < picked.end && { start_line: picked.start }), side: picked.side, body });
+                  setPicked(null);
+                }}
+              />
+            )}
+          </td>
+        </tr>
+      );
+    },
+  };
   return (
-    <section class={`diff-file${f.viewed ? " viewed" : ""}`}>
+    <section class={`diff-file${f.viewed ? " viewed" : ""}${p.current ? " current" : ""}`} data-file={`${p.repo} ${f.path}`}>
       <header class="diff-file-head">
         <button type="button" class="link-button" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? "▾" : "▸"}
@@ -262,6 +382,7 @@ function FileView(p: { ticket: number; repo: string; label: string; f: File; spl
         {f.important === "always" && <span class="badge">always needs you</span>}
         {f.important === "brief" && <span class="badge">in the brief</span>}
         {f.collapsed && <span class="dim">generated or lockfile</span>}
+        {mine.length > 0 && <span class="badge">{mine.length === 1 ? "1 comment" : `${mine.length} comments`}</span>}
         <span class="dim diff-count">
           {f.status === "added" ? "new · " : f.status === "deleted" ? "deleted · " : ""}+{f.additions} −{f.deletions}
         </span>
@@ -271,7 +392,7 @@ function FileView(p: { ticket: number; repo: string; label: string; f: File; spl
           </label>
         )}
       </header>
-      {open && (f.binary ? <p class="dim diff-note">A binary file.</p> : f.large ? <p class="dim diff-note">Too large to show here; open it on GitHub.</p> : p.split ? <Split f={f} /> : <Unified f={f} />)}
+      {open && (f.binary ? <p class="dim diff-note">A binary file.</p> : f.large ? <p class="dim diff-note">Too large to show here; open it on GitHub.</p> : p.split ? <Split f={f} rows={rows} /> : <Unified f={f} rows={rows} />)}
     </section>
   );
 }
@@ -285,8 +406,18 @@ const readSplit = () => {
   }
 };
 
-/** Every file a ticket's PRs change, in order of importance, across its repos. On a phone, one file at a time. */
-export function DiffView({ ticket, phone }: { ticket: number; phone: boolean }) {
+const typing = (e: KeyboardEvent) => {
+  const t = e.target as HTMLElement | null;
+  return t !== null && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
+};
+
+/**
+ * Every file a ticket's PRs change, in order of importance, across its repos.
+ * On a phone, one file at a time. Keys on the Mac: j and k move between
+ * files, v marks the current one viewed. `onHeads` hears each PR's head, so a
+ * review is for what was shown.
+ */
+export function DiffView({ ticket, phone, cm, onHeads }: { ticket: number; phone: boolean; cm?: Commenting; onHeads?: (heads: Record<string, string>) => void }) {
   const [mode, setMode] = useState<"all" | "since">("all");
   const [d, setD] = useState<Diff | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -297,12 +428,33 @@ export function DiffView({ ticket, phone }: { ticket: number; phone: boolean }) 
       (x) => {
         setD(x);
         setError(null);
+        onHeads?.(Object.fromEntries(x.repos.map((r) => [r.repo, r.head])));
       },
       (e: unknown) => setError((e as Error).message),
     );
   };
   useEffect(load, [ticket, mode]);
   const files = useMemo(() => (d === null ? [] : d.repos.flatMap((r) => r.files.map((f) => ({ r, f })))), [d]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (typing(e) || e.metaKey || e.ctrlKey || e.altKey || files.length === 0) return;
+      const go = (i: number) => {
+        const n = Math.max(0, Math.min(files.length - 1, i));
+        setAt(n);
+        const x = files[n]!;
+        document.querySelector(`[data-file="${CSS.escape(`${x.r.repo} ${x.f.path}`)}"]`)?.scrollIntoView({ block: "start" });
+      };
+      if (e.key === "j") go(at + 1);
+      else if (e.key === "k") go(at - 1);
+      else if (e.key === "v") {
+        const x = files[Math.min(at, files.length - 1)]!;
+        if (x.f.blob !== null) void api.setViewed(ticket, x.r.repo, x.f.path, x.f.viewed ? null : x.f.blob).then(load);
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [files, at, ticket]);
   if (error !== null) return <p class="error">{error}</p>;
   if (d === null) return <p class="dim">Loading the changes…</p>;
   const many = d.repos.length > 1;
@@ -356,8 +508,9 @@ export function DiffView({ ticket, phone }: { ticket: number; phone: boolean }) 
         </div>
       )}
       {shown.map(({ r, f }) => (
-        <FileView key={`${r.repo} ${f.path} ${f.blob}`} ticket={ticket} repo={r.repo} label={many ? `${r.dir}/` : ""} f={f} split={split && !phone} reload={load} />
+        <FileView key={`${r.repo} ${f.path} ${f.blob}`} ticket={ticket} repo={r.repo} label={many ? `${r.dir}/` : ""} f={f} split={split && !phone} reload={load} cm={cm} current={!phone && files[at]?.f === f} />
       ))}
+      {!phone && files.length > 1 && <p class="hint">j and k move between files; v marks one viewed. Click a line number to comment.</p>}
     </section>
   );
 }

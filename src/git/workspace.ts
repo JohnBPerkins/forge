@@ -66,6 +66,13 @@ export interface WorkspaceInput {
    * starts from the agent's last commit instead.
    */
   resume?: Map<string, { trusted: string; baseSha: string }>;
+  /**
+   * Continue an open PR the owner sent back (Phase 4 task 6): where the repo
+   * has `agent/<ticket-id>`, which only Forge pushes after its checks, the
+   * working copy starts from it, and the base is where it meets the base
+   * branch, so the checks cover every commit in the PR.
+   */
+  continuePr?: boolean;
 }
 
 export function agentBranch(ticketId: number): string {
@@ -119,6 +126,9 @@ export async function prepareWorkspace(input: WorkspaceInput): Promise<Workspace
       await git(trusted, ["-c", "core.hooksPath=/dev/null", "fetch", "--quiet", resume.trusted, `+refs/heads/${branch}:refs/heads/${branch}`]);
       start = (await git(trusted, ["rev-parse", `refs/heads/${branch}`])).trim();
       baseSha = resume.baseSha;
+    } else if (input.continuePr === true && (await git(trusted, ["for-each-ref", "--format=%(refname)", `refs/heads/${branch}`])).trim() !== "") {
+      start = (await git(trusted, ["rev-parse", `refs/heads/${branch}`])).trim();
+      baseSha = (await git(trusted, ["merge-base", baseSha, start])).trim();
     }
 
     // --no-hardlinks: the agent must not be able to change the trusted copy's objects in place.
