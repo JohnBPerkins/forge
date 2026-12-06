@@ -56,6 +56,17 @@ export function buildPrompt(template: string, ticket: Ticket, manifest: Manifest
     lines.push("## Note on the last attempt", "", "An earlier attempt at this ticket ended with this note. Read it before you start.", "", ticket.note.trim(), "");
   }
   if (OWNER_STEP_STAGES.includes(stage)) lines.push(ownerStepHelp(stage));
+  if (stage === "implement" && ticket.ci !== null) {
+    // Forge's own words, so they override a control repo prompt that forbids it.
+    lines.push(
+      "## You may change CI on this ticket",
+      "",
+      `The owner allowed this ticket to change files under \`.github/workflows/\`, so the rule against it doesn't apply here. Their reason: ${ticket.ci}`,
+      "",
+      "Change only what the ticket needs there. The owner reviews every workflow change before it merges.",
+      "",
+    );
+  }
   lines.push("## Repositories", "");
   for (const r of manifest.repos) lines.push(`- \`${r.dir}/\` is ${r.name}. Its check command: \`${r.check}\``);
   if (ticket.accept !== null) {

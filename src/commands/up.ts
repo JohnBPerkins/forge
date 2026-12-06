@@ -15,7 +15,7 @@ import { VERSION } from "../core/version";
 import { CONTROL_POLL_MS, controlToken, controlUrl, syncControl } from "../core/control";
 import { PR_POLL_MS, refreshPrs } from "../core/prs";
 import { FetchGitHubClient } from "../git/github";
-import { loadCredentials, TokenError, tokenForUrl } from "../git/credentials";
+import { ciCredentials, loadCredentials, TokenError, tokenForUrl } from "../git/credentials";
 import { SbxError, SbxRunner } from "../runner/sbx";
 import { mkdirSync } from "node:fs";
 import { forgeCommand } from "./service";
@@ -45,6 +45,7 @@ export const realDeps: MakeDeps = async (home, config, db) => {
     agent: new ClaudeCodeAdapter(),
     github: new FetchGitHubClient(credentials),
     credentials,
+    ciCredentials: ciCredentials(home),
     maxAgents: manifestMaxAgents(home),
   };
 };

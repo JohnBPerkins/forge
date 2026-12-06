@@ -48,6 +48,19 @@ export function fileCredentials(home: string): Credentials {
 }
 
 export const APP_KEY_FILE = "github-app.pem";
+export const CI_TOKEN_FILE = "ci-token";
+
+/**
+ * The credential for pushing a change to CI that the owner allowed (Phase 4
+ * task 17): a fine-grained token in `secrets/ci-token` with Contents and
+ * Workflows write on the project's repos, used for that push and nothing
+ * else. The GitHub App keeps Workflows at No access, so GitHub refuses
+ * workflow changes from every other push. Read only when needed, so a machine
+ * without it works until a ticket needs it.
+ */
+export function ciCredentials(home: string): Credentials {
+  return { token: async () => readSecret(home, CI_TOKEN_FILE, "a fine-grained GitHub token with Contents and Workflows write, for tickets you allow to change CI") };
+}
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
