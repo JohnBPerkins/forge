@@ -71,6 +71,8 @@ export interface TicketDetail {
   artifacts: Omit<ArtifactRow, "content">[];
   /** The owner's brief on its latest change (Phase 4 task 5), and who wrote it; null without one. */
   brief: (Brief & { by: string }) | null;
+  /** When the owner approved its PR in Forge since it last ran (Phase 4 task 6), or null. */
+  approved_at: string | null;
 }
 
 /** Loads each project's manifest once per request; null when it won't load. */
@@ -183,5 +185,16 @@ export function ticketDetail(db: Db, home: string, id: number): TicketDetail | n
     history: events.map((e) => ({ id: e.id, at: e.at, run_id: e.run_id, kind: e.kind, text: describe(e) })),
     artifacts: ticketArtifacts(db, id),
     brief: (events.filter((e) => e.kind === "brief").at(-1)?.data as (Brief & { by: string }) | undefined) ?? null,
+    approved_at: approvedSinceRun(events),
   };
+}
+
+/** The owner's latest approval in Forge, if no run has started since. */
+function approvedSinceRun(events: { kind: string; at: string; data: Record<string, unknown> }[]): string | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.kind === "run.start") return null;
+    if (e.kind === "pr.reviewed" && e.data.action === "approve") return e.at;
+  }
+  return null;
 }

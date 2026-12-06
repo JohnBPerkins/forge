@@ -26,6 +26,7 @@ import { AgentApi } from "../server/agent";
 import { HealthMonitor } from "../core/health";
 import { sandboxesAtOnce } from "../core/settings";
 import { checkRoom } from "../core/room";
+import { GitHubUserAuth } from "../git/github-user";
 
 /** Builds what the loop runs with. Tests pass fakes. `checkHealth` runs the startup health check, which reaches the network. */
 export type MakeDeps = (home: string, config: Config, db: Db) => Promise<LoopDeps & { checkHealth?: boolean }>;
@@ -162,6 +163,7 @@ export async function up(
         time_zone: config.time_zone,
         health,
         ...(s.deps.credentials !== undefined && { credentials: s.deps.credentials }),
+        ...(config.github_client_id !== null && { user: new GitHubUserAuth(s.deps.home, config.github_client_id) }),
       },
       config.admin_port,
     );
