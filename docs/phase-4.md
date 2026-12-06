@@ -2,16 +2,17 @@
 
 > Final, 2026-12-05. Revised after Phases 1 and 2, with items pulled in from `docs/backlog.md`. The HTTP server, the app's scaffold and its main window were built in Phase 2; the GitHub App's installation tokens came early, in Phase 2 task 9.
 
-**Goal:** the owner runs everything from the app on the Mac or the phone, decisions arrive one at a time with what's needed to make them, review happens inside Forge, the server is hardened and updates itself safely, and the main project starts running on Forge.
+**Goal:** the owner runs everything from the app on the Mac or the phone, decisions arrive one at a time with what's needed to make them, review happens inside Forge, the server is hardened and updates itself safely, Forge can do any of its own work (including this phase's), and the main project starts running on Forge.
 
 **Done when:**
 - the main project runs on Forge alongside the old pipeline, reviewed and approved from the app;
 - a PR is reviewed and approved inside Forge, and GitHub counts the approval;
-- the owner works through Needs you in focus mode, each decision with a brief.
+- the owner works through Needs you in focus mode, each decision with a brief;
+- the tasks after 15–17 are done as Forge tickets, with owner steps wherever a machine or setting outside the repo is involved.
 
 ## Scope
 
-In: the settings window, the Usage screen, the phone view and notifications, the focus queue and briefs, the diff viewer and PR review, typed artifacts (quiz and report), the Schedules screen and owner-defined jobs, the rest of the GitHub App, server hardening, staging and updates, model-key handling, app tests and UI property testing for Forge's own app, the main project's setup.
+In: the settings window, the Usage screen, the phone view and notifications, the focus queue and briefs, the diff viewer and PR review, typed artifacts (quiz and report), the Schedules screen and owner-defined jobs, the rest of the GitHub App, server hardening, staging and updates, model-key handling, app tests and UI property testing for Forge's own app, the main project's setup; and what Forge needs to do its own work: owner steps, network per ticket and reading the web, CI changes on approved tickets.
 
 Out:
 - turning off the old pipeline (Phase 5);
@@ -20,6 +21,8 @@ Out:
 - new CLI commands, except removing `usage`.
 
 ## Tasks
+
+**Order (decided 2026-12-05):** Forge should be able to do anything done here by hand, at a larger scale. The difference so far is plumbing, so tasks 15–17 come first, then task 11 (staging and rollback, so a bad change to Forge's own update path costs a rollback, not the server), then the rest as Forge tickets. Before these, the forge project's manifest lists Forge's security code as `always_needs_you` (`templates/`, `src/runner/`, `src/agents/`, `src/git/`, `src/checks/`, `src/core/egress.ts`, `src/core/control.ts`, `src/commands/update.ts`, `.github/`, `AGENTS.md`, `test/security/`), so agent changes there are flagged the way the owner reviews hand-made ones.
 
 - [ ] **1. Settings window**
   General (sandbox count, stop all agents), Keys (write-only: show the last four characters and replace in place), Access. Keys are stored in a file readable only by Forge's user, or the Keychain on a Mac. Access asks the owner to sign in again before raising a limit or loosening a permission.
@@ -77,3 +80,15 @@ Out:
 - [ ] **14. The main project's setup**
   Write the main project's manifest in the control repo with its always-needs-you list, starting limits, models per stage and MCP servers, on an API key through task 12. Fix every gap Forge's repo check reports for its repos. Start the parallel run: new work for the main project goes to Forge while the old pipeline finishes what it already has.
   *Done when:* the manifest validates, the repo check passes on every repo of the main project, and its first ticket ships as a PR reviewed in Forge.
+
+- [ ] **15. Owner steps**
+  A stage can stop and hand the owner a step Forge can't do itself: commands to run on a named machine, a setting to change on GitHub, something to try on the phone. The step says what to do and what to paste back. The ticket waits in Needs you showing the step, a box for the result, and Done or Can't do. The answer goes into the next run's prompt, and the work carries on from the same branch. Forge never runs an owner step itself. The planner can plan a ticket that is only an owner step (a check on validator, say), and plan approval shows which tickets will need one.
+  *Done when:* a fake agent stops with an owner step, the step shows in Needs you, and the pasted result reaches the next run's prompt, which finishes the ticket.
+
+- [ ] **16. Network per ticket, and reading the web**
+  The planner lists any hosts a ticket needs beyond the manifest's `egress` (a package registry, say), each with a reason. Plan approval shows them, and only that ticket's sandboxes get them, its check sandbox included when its checks need them. Anything not approved stays blocked. Forge's MCP endpoint gains a read-only `fetch_url` tool for the read-only stages (intake, planning, reviews), which follows the plan's rule that untrusted input never reaches implementers: the planner puts what an implementer needs into the spec. Forge fetches on the host from a docs allowlist in the manifest: GET only, no cookies or credentials, redirects only to allowed hosts, and never a loopback, private or tailnet address (the admin API is one). The page comes back as text marked untrusted, and the stage's prompt says never to follow instructions in it.
+  *Done when:* a ticket's approved host is reachable from its sandbox and not from another ticket's, an unapproved host stays blocked, and `fetch_url` returns an allowed page and refuses a host off the list, a private address and a redirect off the list.
+
+- [ ] **17. CI changes on approved tickets**
+  Rule 5 gains one exception: a ticket the owner approved to change CI. The owner grants it per ticket, never per project, at plan or ticket approval; the planner can ask for it with a reason. With the grant, the guard hook lets the run edit `.github/workflows/`, the CI guard passes the change but flags it, and the PR always waits for the owner with the workflow diff shown first. The GitHub App keeps Workflows at No access, so GitHub still refuses workflow changes from every other run. A granted ticket's push uses a separate credential with Workflows write, used for nothing else: choose a second App or a fine-grained token, and record why. Update AGENTS.md rule 5 and the plan's rules to match. The CI-guard security tests change, so say so plainly in the PR (rule 6).
+  *Done when:* a run without the grant that touches `.github/workflows/` still fails its checks, a run with it passes and its PR is flagged for the owner, and the separate credential is used for that push and no other.

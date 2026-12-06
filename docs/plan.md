@@ -165,7 +165,7 @@ These hold in every phase. `AGENTS.md` lists the ones Phase 1 enforces.
 - **No host Docker socket** anywhere; sandboxes are managed through the `sbx` CLI, on a machine whose default network policy is deny-all.
 - **Claude Code locked down inside:** Forge's agent template pins Claude Code, removes sudo, and bakes in a root-owned managed settings file (writes stay in the workspace, auto-update off) and a guard hook that blocks risky commands. The guard matches text, so it's a second line of defence behind the checks outside the sandbox.
 - **Untrusted input** (web pages, issue text, MCP results) only reaches read-only stages; implementers work from the approved spec.
-- **No stage** can merge, change `.github/workflows`, or write to the control repo.
+- **No stage** can merge, change `.github/workflows`, or write to the control repo. The one exception is a ticket the owner approved to change CI; its PR always waits for the owner (Phase 4 task 17).
 - **GitHub as backstop:** rulesets on the default branch with required reviews and named checks, Forge (a GitHub App) never a bypass actor, CODEOWNERS on high-risk paths, CI on agent branches without secrets.
 - **MCP** goes through Forge only: Forge is the one MCP endpoint in the sandbox, holds the credentials, and exposes per-stage tool lists from the manifest.
 - **The app:** agents reach only a narrow agent API (Phase 3); the admin API listens on 127.0.0.1, answers only the Tailscale logins in `owners`, and is unreachable from sandboxes; keys are write-only in the UI; the server UI is served on the tailnet only. Agent-written artifacts never run in the app's origin.
