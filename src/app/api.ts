@@ -11,6 +11,7 @@ import type { ArtifactRow, QuizResult, QuizView, Report } from "../core/artifact
 import type { JobView, Suggestion } from "../core/schedules";
 import type { Summary } from "../core/summaries";
 import type { TicketDiff } from "../core/review";
+import type { OwnerComment } from "../core/pr-review";
 import type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, TopTicket, UsageReport, UsageSums, UsageTotals } from "../core/usage-report";
 import type { Period } from "../core/usage-time";
 import type { PlanPriceResponse, UsageResponse } from "../server/usage";
@@ -112,6 +113,16 @@ export const summarySeen = (id: number) => post(`/api/summaries/${id}/seen`);
 /** The diff viewer (Phase 4 task 6): a ticket's PRs as one diff, and marking files viewed (null clears). */
 export const diff = (id: number, mode: "all" | "since") => get<TicketDiff>(`/api/tickets/${id}/diff${mode === "since" ? "?since=review" : ""}`);
 export const setViewed = (id: number, repo: string, path: string, blob: string | null) => post(`/api/tickets/${id}/viewed`, { repo, path, blob });
+/** A comment on a line or range of the diff, as the viewer collects it. */
+export type LineComment = OwnerComment;
+/** Approve, Send back or Reject a ticket's PR, with line comments and the heads the owner saw. */
+export const review = (id: number, action: "approve" | "send_back" | "reject", note: string, comments: LineComment[], heads: Record<string, string>) =>
+  post<{ ticket: Ticket }>(`/api/tickets/${id}/review`, { action, note, comments, heads });
+/** The owner's own GitHub sign-in, through GitHub's device flow. */
+export const githubUser = () => get<{ available: boolean; user: { login: string; until: string | null } | null }>("/api/github/user");
+export const githubStart = () => post<{ user_code: string; verification_uri: string; interval: number; expires_at: string }>("/api/github/user/start");
+export const githubPoll = () => post<{ status: "pending" | "done" | "denied" | "expired"; interval?: number; login?: string; message?: string }>("/api/github/user/poll");
+export const githubSignOut = () => call("DELETE", "/api/github/user");
 export const replaceKey = (name: string, value: string) => put(`/api/keys/${encodeURIComponent(name)}`, { value });
 export const signIn = (passphrase: string) => post<{ signed_in_until: string }>("/api/access/sign-in", { passphrase });
 export const setPassphrase = (next: string, current?: string) => put("/api/access/passphrase", { next, ...(current !== undefined && { current }) });

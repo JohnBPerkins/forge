@@ -37,6 +37,9 @@ import { checkProject } from "../checks/repo-check";
 import type { GitHubClient } from "../git/github";
 import type { Credentials } from "../git/credentials";
 import { ReviewError, setViewed, ticketDiff } from "../core/review";
+import { decidePr, type OwnerComment } from "../core/pr-review";
+import { GitHubUserError, type DeviceCode, type GitHubUserAuth } from "../git/github-user";
+import { GitHubError } from "../git/github";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
 import { savePlanPrice, UsageRequestError, usageResponse } from "./usage";
 import { board, ticketDetail } from "./views";
@@ -75,6 +78,8 @@ export interface AdminDeps {
   github?: GitHubClient;
   /** For fetching PR branches into the diff viewer's copy (Phase 4 task 6). */
   credentials?: Credentials;
+  /** The owner's own GitHub sign-in, for approving in Forge (Phase 4 task 6); absent without github_client_id. */
+  user?: GitHubUserAuth;
   /** How often the event stream looks for new events. */
   pollMs?: number;
   /** The clock, for the Usage screen; tests fix it. */
@@ -148,6 +153,12 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
   // Signing in again before raising a limit or loosening a permission (Phase 4 task 1).
   const stepUp = new StepUp();
   const needsSignIn = (login: string, what: string) => stepUp.require(login, now().getTime(), what);
+  // A GitHub sign-in the owner has started and not finished: its device code stays here, never in the app.
+  const signingIn = new Map<string, DeviceCode>();
+  const userAuth = () => {
+    if (deps.user === undefined) throw new HttpError(409, "set github_client_id in config.yaml (the GitHub App's client ID) and restart Forge to sign in to GitHub");
+    return deps.user;
+  };
   const keyConfig = () => ({ token_source: deps.token_source ?? "github-app", control: (deps.control_source ?? "local") as "local" | `github:${string}` });
   const ticketOr404 = (id: string) => {
     const t = getTicket(db, Number(id));
@@ -522,6 +533,61 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         return json({ viewed: b.blob !== null });
       },
     ],
+    [
+      // Approve, Send back or Reject a ticket's PR from the diff viewer (Phase 4 task 6).
+      "POST",
+      /^\/api\/tickets\/(\d+)\/review$/,
+      async (req, _u, login, m) => {
+        if (deps.github === undefined) throw new HttpError(503, "this Forge has no GitHub client to review pull requests with");
+        const b = await body(req);
+        const t = ticketOr404(m[1]!);
+        const action = str(b, "action", true)!;
+        const note = typeof b.note === "string" ? b.note : "";
+        if (!Array.isArray(b.comments ?? [])) throw new HttpError(400, `"comments" must be a list`);
+        const comments = (b.comments ?? []) as OwnerComment[];
+        // On a send-back it all goes into the agent's prompt, inside its sandbox: never a secret.
+        const found = await scanText([note, ...comments.map((c) => String(c.body))].join("\n"), deps.gitleaks);
+        if (found !== null) throw new HttpError(400, `that looks like it holds a secret (${found.join("; ")}); remove it and send the rest`);
+        const heads = typeof b.heads === "object" && b.heads !== null ? (b.heads as Record<string, string>) : undefined;
+        const ticket = await decidePr({ db, home: deps.home, github: deps.github, credentials: deps.credentials, user: deps.user ?? null, now }, t.id, { action: action as "approve", note, comments, ...(heads !== undefined && { heads }) }, login);
+        deps.control?.poke();
+        return json({ ticket });
+      },
+    ],
+    // The owner's own GitHub sign-in, for approving in Forge (Phase 4 task 6), through GitHub's device flow.
+    ["GET", /^\/api\/github\/user$/, () => json({ available: deps.user !== undefined, user: deps.user?.status() ?? null })],
+    [
+      "POST",
+      /^\/api\/github\/user\/start$/,
+      async (req, _u, login) => {
+        await body(req);
+        needsSignIn(login, "Signing Forge in to GitHub as you");
+        const code = await userAuth().start(now());
+        signingIn.set(login, code);
+        return json({ user_code: code.user_code, verification_uri: code.verification_uri, interval: code.interval, expires_at: code.expires_at });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/github\/user\/poll$/,
+      async (req, _u, login) => {
+        await body(req);
+        const code = signingIn.get(login);
+        if (code === undefined) throw new HttpError(409, "start signing in first");
+        const r = await userAuth().poll(code.device_code, code.interval, now());
+        if (r.status === "pending") code.interval = r.interval;
+        else signingIn.delete(login);
+        return json(r);
+      },
+    ],
+    [
+      "DELETE",
+      /^\/api\/github\/user$/,
+      () => {
+        userAuth().signOut();
+        return json({ user: null });
+      },
+    ],
     ["GET", /^\/api\/problems$/, () => json({ problems: listProblems(db) })],
     [
       "GET",
@@ -671,6 +737,8 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       if (e instanceof ArtifactError) return refuse(400, e.message);
       if (e instanceof ScheduleError) return refuse(e.status, e.message);
       if (e instanceof ReviewError) return refuse(400, e.message);
+      // GitHub refused or failed: say what it said, as a gateway error.
+      if (e instanceof GitHubError || e instanceof GitHubUserError) return refuse(502, e.message);
       if (e instanceof DeferError) return refuse(e.message.includes("deferred") ? 409 : 400, e.message);
       if (e instanceof ProjectEditError) return refuse(e.status, e.message, e.problems);
       if (e instanceof TransitionError || e instanceof EpicError) return refuse(409, e.message);

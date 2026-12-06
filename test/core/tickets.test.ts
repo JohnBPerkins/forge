@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { openState } from "../../src/core/db";
 import { ticketEvents } from "../../src/core/events";
+import { startRun } from "../../src/core/runs";
 import {
   addTicket,
   getTicket,
@@ -93,6 +94,17 @@ describe("tickets", () => {
       });
     }
   }
+
+  test("a done ticket moves only while its PR is open (Phase 4 task 6)", () => {
+    for (const to of ["queued", "closed"] as const) {
+      const { db, id } = ticketIn("done");
+      const run = startRun(db, id, "implement");
+      db.run("INSERT INTO prs (ticket_id, run_id, repo, number, url, state) VALUES (?, ?, 'you/site', 3, 'u', 'merged')", [id, run.id]);
+      expect(() => transition(db, id, to)).toThrow(TransitionError);
+      db.run("UPDATE prs SET state = 'open'");
+      expect(transition(db, id, to).state).toBe(to);
+    }
+  });
 
   test("an unknown ticket throws", () => {
     const db = openState(tempDir());

@@ -23,6 +23,12 @@ export interface Config {
   token_source: "file" | "github-app";
   /** The GitHub App's ID, for token_source: github-app; otherwise null. */
   github_app_id: number | null;
+  /**
+   * The GitHub App's client ID, for signing the owner in through the device
+   * flow (Phase 4 task 6), so Forge can approve a PR as the owner. Null: no
+   * approvals from Forge.
+   */
+  github_client_id: string | null;
   /** How many sandboxes may run at once on this machine. */
   sandboxes: number;
   /** Absolute folder for run working copies; never inside the control folder. */
@@ -58,7 +64,7 @@ export class ConfigError extends Error {
   }
 }
 
-const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd", "intake_agent", "time_zone", "flag_waiting_days", "instance", "registry_mirror", "sandbox_cpus", "sandbox_memory_gb"]);
+const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "github_client_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd", "intake_agent", "time_zone", "flag_waiting_days", "instance", "registry_mirror", "sandbox_cpus", "sandbox_memory_gb"]);
 
 export const DEFAULT_SANDBOXES = 3;
 export const DEFAULT_ADMIN_PORT = 7420;
@@ -104,6 +110,12 @@ export function parseConfig(text: string, file: string, home: string): Config {
   }
   if (data.token_source === "file" && appId !== null) {
     problems.push(`"github_app_id": only used with token_source: github-app`);
+  }
+  const clientId = data.github_client_id ?? null;
+  if (clientId !== null && !(typeof clientId === "string" && /^[A-Za-z0-9.]{8,64}$/.test(clientId))) {
+    problems.push(`"github_client_id": the App's client ID from its settings page (it starts "Iv"), not its numeric App ID`);
+  } else if (clientId !== null && data.token_source !== "github-app") {
+    problems.push(`"github_client_id": only used with token_source: github-app`);
   }
 
   const sandboxes = data.sandboxes ?? DEFAULT_SANDBOXES;
@@ -163,6 +175,7 @@ export function parseConfig(text: string, file: string, home: string): Config {
     control: control as Config["control"],
     token_source: data.token_source as Config["token_source"],
     github_app_id: appId as number | null,
+    github_client_id: clientId as string | null,
     sandboxes: sandboxes as number,
     runs_dir: runsDir,
     admin_port: adminPort as number,
