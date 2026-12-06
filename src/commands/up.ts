@@ -22,6 +22,7 @@ import { forgeCommand } from "./service";
 import { releaseTemplateFetcher } from "./update";
 import { startAdminServer } from "../server/admin";
 import { AgentApi } from "../server/agent";
+import { sandboxesAtOnce } from "../core/settings";
 
 /** Builds what the loop runs with. Tests pass fakes. */
 export type MakeDeps = (home: string, config: Config, db: Db) => Promise<LoopDeps>;
@@ -142,7 +143,7 @@ export async function up(
   const loop = new Loop({ ...s.deps, agentApi }, { log: (l) => io.out(l) });
   let admin;
   try {
-    admin = startAdminServer({ db: s.db, home: s.deps.home, owners: config.owners, sandboxes: config.sandboxes, control: loop, github: s.deps.github, control_source: config.control }, config.admin_port);
+    admin = startAdminServer({ db: s.db, home: s.deps.home, owners: config.owners, sandboxes: config.sandboxes, control: loop, github: s.deps.github, control_source: config.control, token_source: config.token_source }, config.admin_port);
   } catch (e) {
     await agentApi.stop();
     s.db.close();
@@ -164,7 +165,7 @@ export async function up(
     io.out("forge up: stopping, no new tickets will be claimed");
     stopping ??= loop.stop(graceMs);
   });
-  io.out(`forge up: running (up to ${s.deps.config.sandboxes} at once)`);
+  io.out(`forge up: running (up to ${sandboxesAtOnce(s.db, s.deps.config.sandboxes)} at once)`);
   try {
     await loop.run();
     await stopping;
