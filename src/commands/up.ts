@@ -22,11 +22,12 @@ import { forgeCommand } from "./service";
 import { releaseTemplateFetcher } from "./update";
 import { startAdminServer } from "../server/admin";
 import { AgentApi } from "../server/agent";
+import { HealthMonitor } from "../core/health";
 import { sandboxesAtOnce } from "../core/settings";
 import { checkRoom } from "../core/room";
 
-/** Builds what the loop runs with. Tests pass fakes. */
-export type MakeDeps = (home: string, config: Config, db: Db) => Promise<LoopDeps>;
+/** Builds what the loop runs with. Tests pass fakes. `checkHealth` runs the startup health check, which reaches the network. */
+export type MakeDeps = (home: string, config: Config, db: Db) => Promise<LoopDeps & { checkHealth?: boolean }>;
 
 /** The real thing: Docker Sandboxes, Claude Code, GitHub. Fails before any work if the machine isn't ready. */
 export const realDeps: MakeDeps = async (home, config, db) => {
@@ -49,6 +50,7 @@ export const realDeps: MakeDeps = async (home, config, db) => {
     credentials,
     ciCredentials: ciCredentials(home),
     maxAgents: manifestMaxAgents(home),
+    checkHealth: true,
   };
 };
 
@@ -63,7 +65,7 @@ const processSignals: OnStop = (stop) => {
 
 interface Started {
   db: Db;
-  deps: LoopDeps;
+  deps: LoopDeps & { checkHealth?: boolean };
   release: () => void;
 }
 
@@ -142,9 +144,25 @@ export async function up(
   const agentApi = new AgentApi({ db: s.db, home: s.deps.home });
   io.out(`forge up: agent API on 127.0.0.1:${agentApi.port}, for agent sandboxes only`);
   const loop = new Loop({ ...s.deps, agentApi }, { log: (l) => io.out(l) });
+  // What `forge update` waits for before calling a release good (task 11).
+  const health = new HealthMonitor();
   let admin;
   try {
-    admin = startAdminServer({ db: s.db, home: s.deps.home, owners: config.owners, sandboxes: config.sandboxes, control: loop, github: s.deps.github, control_source: config.control, token_source: config.token_source, time_zone: config.time_zone }, config.admin_port);
+    admin = startAdminServer(
+      {
+        db: s.db,
+        home: s.deps.home,
+        owners: config.owners,
+        sandboxes: config.sandboxes,
+        control: loop,
+        github: s.deps.github,
+        control_source: config.control,
+        token_source: config.token_source,
+        time_zone: config.time_zone,
+        health,
+      },
+      config.admin_port,
+    );
   } catch (e) {
     await agentApi.stop();
     s.db.close();
@@ -153,6 +171,11 @@ export async function up(
     return 1;
   }
   io.out(`forge up: admin API on ${admin.url}`);
+  if (s.deps.checkHealth === true) {
+    void health.run({ runner: s.deps.runner, runsDir: config.runs_dir }).then((h) =>
+      io[h.ok ? "out" : "err"](`forge up: health ${h.ok ? "ok" : "check failed"}: ${h.checks.map((c) => `${c.name} ${c.ok ? "ok" : `failed (${c.detail})`}`).join(", ")}`),
+    );
+  }
   if (config.owners.length === 0) io.out(`forge up: config.yaml lists no owners, so the admin API refuses every request`);
   // Merged or closed PRs drop out of Needs you.
   const prs = setInterval(() => {

@@ -193,7 +193,11 @@ To update to a published release (see `.github/workflows/release.yml`; publish t
 sudo /usr/local/bin/forge update v0.1.1
 ```
 
-It downloads the Linux binary and `SHA256SUMS` (with `secrets/github-token` if there is one; public releases don't need it), checks the checksum and the version, stops the service (draining up to 30 minutes), backs up `state.db` to `state.db.before-<tag>`, keeps the old binary as `/usr/local/bin/forge.<old version>`, installs the new one and starts the service. It prints the command that puts the old binary back.
+It downloads the Linux binary and `SHA256SUMS` (with `secrets/github-token` if there is one; public releases don't need it), checks the checksum and the version, stops the service (draining up to 30 minutes), backs up `state.db` to `state.db.before-<tag>`, keeps the old binary as `/usr/local/bin/forge.<old version>`, installs the new one and starts the service.
+
+It then waits up to 6 minutes for the new Forge's health check: the app answers, a sandbox starts, and GitHub and the model API can be reached. `curl -s 127.0.0.1:7420/healthz` on validator shows the same thing. If the check fails or never passes, `forge update` rolls back by itself: it puts the old binary back, restores `state.db` from the backup (the new release may have changed it), starts the old Forge and says why.
+
+Only full releases are installed. A release that changes sandbox, credential or policy code is drafted as a **pre-release** (its title ends "(try it first)"), and `forge update` refuses it until you've tried it and edited the release on GitHub to untick "Set as a pre-release". Nothing promotes it for you.
 
 **Backups.** Every day at 03:30 (or when Forge starts, if it missed one) Forge copies `state.db` to `~/.forge/backups/state-<day>.db` and keeps the newest 14. To restore one: `sudo systemctl stop forge`, then as `forge` copy it over `~/.forge/state.db` and delete `state.db-wal` and `state.db-shm`, then `sudo systemctl start forge`.
 

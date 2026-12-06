@@ -21,6 +21,7 @@ import { runLogAfter } from "../core/runlog";
 import { addToBacklog, BacklogError, checkFields, editItem, park, promote } from "../core/backlog";
 import { approveEpic, EpicError } from "../core/epics";
 import { listProblems, noteProblem, occurrences, ProblemError, setProblemStatus, type ProblemStatus } from "../core/problems";
+import type { HealthMonitor } from "../core/health";
 import { checkPassphrase, hasPassphrase, MAX_SANDBOXES, reviewBudget, sandboxesAtOnce, setPassphrase, setReviewBudget, setSandboxesAtOnce, SettingsError } from "../core/settings";
 import { markSeen, unseenSummary } from "../core/summaries";
 import { KeyError, listKeys, replaceKey } from "../core/keys";
@@ -74,6 +75,8 @@ export interface AdminDeps {
   pollMs?: number;
   /** The clock, for the Usage screen; tests fix it. */
   now?: () => Date;
+  /** The startup health check, served at GET /healthz to this machine only (Phase 4 task 11). */
+  health?: HealthMonitor;
   /** The gitleaks binary, for scanning what the owner pastes back to an agent. */
   gitleaks?: string;
 }
@@ -614,6 +617,10 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
   ];
 
   return async (req, server) => {
+    // For `forge update` on this machine: tailscale serve adds an identity to everything from the tailnet, so a request without one came from here.
+    if (req.method === "GET" && new URL(req.url).pathname === "/healthz" && req.headers.get(OWNER_HEADER) === null && deps.health !== undefined) {
+      return json(deps.health.status());
+    }
     const login = ownerOf(req, deps.owners);
     if (login === null) {
       const who = req.headers.get(OWNER_HEADER);
