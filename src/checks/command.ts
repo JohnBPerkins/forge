@@ -11,7 +11,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { git } from "../git/git";
 import type { Commit, Workspace } from "../git/workspace";
-import type { Runner, Sandbox } from "../runner/runner";
+import { sandboxName, type Instance, type Runner, type Sandbox } from "../runner/runner";
 import { prepareRules, rulesCheck } from "./rules";
 import type { CheckResult } from "./types";
 
@@ -30,6 +30,8 @@ export interface CommandCheckInput {
   timeoutMs: number;
   /** Told when the check sandbox starts and stops, for the audit log. */
   onSandbox?: (kind: "sandbox.start" | "sandbox.stop", name: string) => void;
+  /** Which Forge on this machine, for the sandbox's name. */
+  instance?: Instance;
 }
 
 /** Runs each changed repo's check, then the acceptance command, stopping at the first failure. */
@@ -50,7 +52,7 @@ export async function commandChecks(input: CommandCheckInput, onResult: (r: Chec
     if ((input.commits.get(repo.dir) ?? []).length > 0 && (await prepareRules(root, repo))) ruled.add(repo.dir);
   }
 
-  const name = `forge-check-${ws.runId}`;
+  const name = sandboxName(input.instance ?? "production", "check", ws.runId);
   const results: CheckResult[] = [];
   const done = (r: CheckResult) => {
     results.push(r);

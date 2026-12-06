@@ -17,6 +17,7 @@ import { PR_POLL_MS, refreshPrs } from "../core/prs";
 import { FetchGitHubClient } from "../git/github";
 import { loadCredentials, TokenError, tokenForUrl } from "../git/credentials";
 import { SbxError, SbxRunner } from "../runner/sbx";
+import { sandboxName } from "../runner/runner";
 import { mkdirSync } from "node:fs";
 import { forgeCommand } from "./service";
 import { releaseTemplateFetcher } from "./update";
@@ -34,7 +35,7 @@ export const realDeps: MakeDeps = async (home, config, db) => {
   const installed = forgeCommand().length === 1;
   const dir = defaultTemplatesDir();
   mkdirSync(dir, { recursive: true });
-  const runner = new SbxRunner([home], "sbx", { dir, ...(installed && { fetch: releaseTemplateFetcher(VERSION) }) });
+  const runner = new SbxRunner([home], "sbx", { dir, ...(installed && { fetch: releaseTemplateFetcher(VERSION) }) }, config.instance);
   await runner.preflight();
   const gitleaks = await gitleaksProblem();
   if (gitleaks !== null) throw new SetupError(`${gitleaks.summary}. Install it as in docs/sbx-notes.md.`);
@@ -158,7 +159,7 @@ export async function up(
   }
   io.out(`forge up: admin API on ${admin.url}`);
   if (s.deps.checkHealth === true) {
-    void health.run({ runner: s.deps.runner, runsDir: config.runs_dir }).then((h) =>
+    void health.run({ runner: s.deps.runner, runsDir: config.runs_dir, sandboxName: sandboxName(config.instance, "health") }).then((h) =>
       io[h.ok ? "out" : "err"](`forge up: health ${h.ok ? "ok" : "check failed"}: ${h.checks.map((c) => `${c.name} ${c.ok ? "ok" : `failed (${c.detail})`}`).join(", ")}`),
     );
   }
@@ -175,7 +176,7 @@ export async function up(
     io.out("forge up: stopping, no new tickets will be claimed");
     stopping ??= loop.stop(graceMs);
   });
-  io.out(`forge up: running (up to ${s.deps.config.sandboxes} at once)`);
+  io.out(`forge up: running${config.instance === "staging" ? " as the staging instance" : ""} (up to ${s.deps.config.sandboxes} at once)`);
   try {
     await loop.run();
     await stopping;

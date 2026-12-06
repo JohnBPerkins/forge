@@ -32,6 +32,7 @@ describe("parseConfig", () => {
       intake_agent: { tool: "claude-code", model: "opus" },
       time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       flag_waiting_days: 3,
+      instance: "production",
     });
   });
 

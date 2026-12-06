@@ -1,6 +1,7 @@
 /**
  * `config.yaml`: the only per-machine settings file.
  */
+import type { Instance } from "../runner/runner";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -38,6 +39,8 @@ export interface Config {
   time_zone: string;
   /** The nightly sweep flags tickets waiting on the owner longer than this many days. */
   flag_waiting_days: number;
+  /** "staging" for a second Forge on this machine (Phase 4 task 11): its sandboxes are named apart. */
+  instance: Instance;
 }
 
 export class ConfigError extends Error {
@@ -50,7 +53,7 @@ export class ConfigError extends Error {
   }
 }
 
-const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd", "intake_agent", "time_zone", "flag_waiting_days"]);
+const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd", "intake_agent", "time_zone", "flag_waiting_days", "instance"]);
 
 export const DEFAULT_SANDBOXES = 3;
 export const DEFAULT_ADMIN_PORT = 7420;
@@ -139,6 +142,9 @@ export function parseConfig(text: string, file: string, home: string): Config {
   const flagDays = data.flag_waiting_days ?? 3;
   if (typeof flagDays !== "number" || !Number.isInteger(flagDays) || flagDays < 1) problems.push(`"flag_waiting_days": must be a whole number of days, at least 1`);
 
+  const instance = data.instance ?? "production";
+  if (instance !== "production" && instance !== "staging") problems.push(`"instance": must be "production" or "staging"`);
+
   if (problems.length > 0) throw new ConfigError(file, problems);
   return {
     control: control as Config["control"],
@@ -152,6 +158,7 @@ export function parseConfig(text: string, file: string, home: string): Config {
     intake_agent: { tool: "claude-code", model: intakeModel as string },
     time_zone: tz as string,
     flag_waiting_days: flagDays as number,
+    instance: instance as Instance,
   };
 }
 

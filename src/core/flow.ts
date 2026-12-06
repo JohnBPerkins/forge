@@ -14,7 +14,7 @@ import type { GitHubClient } from "../git/github";
 import { publish, type Published } from "../git/publish";
 import { collectCommits, prepareWorkspace, type Workspace } from "../git/workspace";
 import { patientRunner } from "../runner/patient";
-import type { Runner } from "../runner/runner";
+import { sandboxName, type Runner } from "../runner/runner";
 import type { AgentAccess } from "../server/agent";
 import type { Config } from "./config";
 import type { Db } from "./db";
@@ -105,7 +105,7 @@ export async function runTicket(deps: FlowDeps, ticketId: number): Promise<FlowO
   if (ticket === null || ticket.state !== "running") throw new Error(`ticket ${ticketId} isn't running`);
   const run = startRun(db, ticketId, "implement");
   // On shutdown, also stop the check sandbox if the run is in its checks.
-  const stopChecks = () => void deps.runner.stop(`forge-check-${run.id}`).catch(() => {});
+  const stopChecks = () => void deps.runner.stop(sandboxName(deps.config.instance, "check", run.id)).catch(() => {});
   deps.signal?.addEventListener("abort", stopChecks);
   try {
     return await runStages({ ...deps, runner: patient(deps, run) }, ticket, run);
@@ -286,6 +286,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       ws,
       commits,
       egress: checkEgress(manifest),
+      instance: deps.config.instance,
       paths: { never_touch: manifest.never_touch, always_needs_you: manifest.always_needs_you },
       accept: ticket.accept,
       ...SANDBOX_CAPS,
@@ -421,7 +422,7 @@ export async function runAgent(deps: FlowDeps, run: Run, plan: AgentPlan): Promi
 
 async function runAgentIn(deps: FlowDeps, run: Run, plan: AgentPlan, mcp: { port: number; token: string } | null): Promise<AgentOutcome> {
   const { db, runner } = deps;
-  const name = `forge-run-${run.id}`;
+  const name = sandboxName(deps.config.instance, "run", run.id);
   const box = await runner.start({
     name,
     mount: plan.root,
