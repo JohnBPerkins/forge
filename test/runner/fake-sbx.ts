@@ -86,6 +86,24 @@ switch (cmd) {
     const p = Bun.spawnSync(argv, { cwd, env, stdin: "ignore", stdout: "inherit", stderr: "inherit" });
     process.exit(p.exitCode ?? 1);
   }
+  case "secret": {
+    // Keys by sandbox in secrets.json; a key arrives on stdin. FAKE_SBX_GLOBAL_ANTHROPIC=1 has a machine-wide one.
+    const sfile = join(state, "secrets.json");
+    const secrets: Record<string, string> = existsSync(sfile) ? JSON.parse(readFileSync(sfile, "utf8")) : {};
+    const sandbox = rest.includes("--sandbox") ? (rest[rest.indexOf("--sandbox") + 1] as string) : null;
+    if (rest[0] === "ls") console.log(JSON.stringify(process.env.FAKE_SBX_GLOBAL_ANTHROPIC === "1" ? [{ service: "anthropic", scope: "global" }] : []));
+    else if (rest[0] === "set") {
+      if (sandbox === null) fail("fake sbx: Forge never sets a machine-wide secret");
+      if (load()[sandbox] === undefined) fail(`no sandbox ${sandbox}`);
+      secrets[sandbox] = readFileSync(0, "utf8").trim();
+      writeFileSync(sfile, JSON.stringify(secrets));
+    } else if (rest[0] === "rm") {
+      if (sandbox === null || secrets[sandbox] === undefined) fail("no such secret");
+      delete secrets[sandbox];
+      writeFileSync(sfile, JSON.stringify(secrets));
+    } else fail(`fake sbx: unknown secret command ${rest[0]}`);
+    break;
+  }
   case "template": {
     const tfile = join(state, "templates.json");
     const all = Object.values(TEMPLATES).map((t) => ({ repository: t.ref.split(":")[0], tag: t.ref.split(":")[1] }));
