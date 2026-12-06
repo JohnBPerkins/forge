@@ -473,6 +473,16 @@ input.narrow { width: 4em; }
 .job-history { margin: 8px 0 0; padding-left: 18px; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
 .job-row pre.log { margin: 8px 0 0; }
 
+/* Briefs, back-pressure and daily summaries (Phase 4 task 5). */
+.block.brief { margin-bottom: 16px; display: flex; flex-direction: column; gap: 6px; }
+.summary-card { margin: 0 12px 10px; padding: 10px 12px; border-radius: 8px; background: var(--group); box-shadow: 0 0 0 1px var(--group-ring); display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.summary-head { display: flex; align-items: baseline; gap: 8px; }
+.summary-head strong { font-size: 13px; }
+.summary-head .link-button { margin-left: auto; }
+.summary-section ul { margin: 2px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }
+.held-note { margin: 0 12px 10px; padding: 8px 10px; border-radius: 8px; background: rgba(255, 142, 132, 0.08); color: var(--stop); font-size: 12px; line-height: 1.45; }
+.small-input { width: 72px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--group-ring); background: var(--entry); color: var(--text); text-align: right; }
+
 /* The phone view (Phase 4 task 3): the same site in one column, the list or one item at a time. */
 .window.phone { flex-direction: column; flex-wrap: nowrap; padding-bottom: 40px; }
 .window.phone .panes { flex: 1 1 auto; flex-direction: column; flex-wrap: nowrap; }

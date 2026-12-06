@@ -20,6 +20,7 @@ import { addIdea, addTicket, runNext, setOwnerStep, setSpec, transition } from "
 import { ownerStepReason } from "../../src/core/resume";
 import { checkArtifact, storeArtifact } from "../../src/core/artifacts";
 import { suggestJob } from "../../src/core/schedules";
+import { writeSummary } from "../../src/core/summaries";
 import app from "../../src/app/index.html";
 import { adminHandler, OWNER_HEADER } from "../../src/server/admin";
 
@@ -65,6 +66,18 @@ recordEvent(db, { kind: "result", ticketId: shipped, runId: r2.id, data: { outco
 recordEvent(db, { kind: "check", ticketId: shipped, runId: r2.id, data: { name: "check", repo: "site", ok: true, summary: "passed", ms: 14_200 } }, ago(61));
 recordEvent(db, { kind: "check", ticketId: shipped, runId: r2.id, data: { name: "accept", ok: true, summary: "passed", ms: 3_100 } }, ago(61));
 recordPr(db, { ticketId: shipped, runId: r2.id, repo: "you/site", number: 31, url: "https://github.com/you/site/pull/31" });
+recordEvent(db, {
+  kind: "brief",
+  ticketId: shipped,
+  runId: r2.id,
+  data: {
+    changed: "Adds /feed.xml, built from the posts loader, and links it from the page head.",
+    risks: "A post with no date would sort last; the loader already requires one.",
+    check: "site/src/feed.ts:18, how the feed escapes post titles.",
+    recommendation: "Merge: the feed validates and the checks pass.",
+    by: "code_review",
+  },
+}, ago(61));
 endRun(db, r2, "succeeded", null, ago(60));
 transition(db, shipped, "done", undefined, ago(60));
 
@@ -149,6 +162,8 @@ for (const [name, yaml] of [
   writeFileSync(join(paths(home).control, "jobs", `${name}.yaml`), yaml);
   writeFileSync(join(paths(home).prompts, `${name}.md`), `Do the ${name} job.\n`);
 }
+// Phase 4 task 5: this morning's brief, since things changed overnight.
+writeSummary(db, "morning", ago(5), 3);
 suggestJob(db, { name: "lint-sweep", yaml: 'schedule: "0 5 * * 2"\nproject: forge\nprompt: lint-sweep.md\n', prompt: "Run the linter on every repo and report new warnings." }, "Lint warnings kept slipping into PRs this week.", failing, ago(15));
 
 const handle = adminHandler({ db, home, owners: [OWNER], sandboxes: 3 });
