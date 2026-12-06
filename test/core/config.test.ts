@@ -24,6 +24,7 @@ describe("parseConfig", () => {
       control: "local",
       token_source: "file",
       github_app_id: null,
+      github_client_id: null,
       sandboxes: 2,
       runs_dir: "/srv/forge/.forge-runs",
       admin_port: 7420,
@@ -71,6 +72,14 @@ describe("parseConfig", () => {
     expect(problems("control: local\ntoken_source: github-app\ngithub_app_id: abc\n")[0]).toContain('"github_app_id"');
     expect(problems(`${valid}github_app_id: 123456\n`)[0]).toContain("only used with token_source: github-app");
     expect(problems("control: local\ntoken_source: keychain-pat\n")[0]).toContain('"token_source"');
+  });
+
+  test("github_client_id signs the owner in for approvals, with the App only", () => {
+    const app = "control: local\ntoken_source: github-app\ngithub_app_id: 123456\n";
+    expect(parseConfig(`${app}github_client_id: Iv23liAbCdEf123456\n`, FILE, HOME).github_client_id).toBe("Iv23liAbCdEf123456");
+    expect(problems(`${app}github_client_id: 123456\n`)[0]).toContain("client ID");
+    expect(problems(`${app}github_client_id: "Iv23 li"\n`)[0]).toContain("client ID");
+    expect(problems(`${valid}github_client_id: Iv23liAbCdEf123456\n`)[0]).toContain("only used with token_source: github-app");
   });
 
   test("defaults sandboxes to 3", () => {
