@@ -54,7 +54,8 @@ Rules:
 - Work only inside this folder.
 - Commit your work on the branch you are on, in small commits with clear messages.
   Do not push, and do not create or switch branches: Forge pushes for you.
-- Do not change anything under \`.github/workflows/\`. A run that does fails its checks.
+- Do not change anything under \`.github/workflows/\` unless the end of this prompt says
+  the owner allowed it for this ticket. A run that does without leave fails its checks.
 - Never add credentials, keys or tokens to any file.
 - Do not delete or skip tests to make a change pass.
 
@@ -144,6 +145,9 @@ tickets that an implementer can each finish in one run. For each ticket give:
 - \`hosts\`: any hosts the ticket needs beyond the project's network list (a
   package registry, say), each as \`{ "host": "registry.npmjs.org", "why": "..." }\`,
   or []. Approving the plan grants them to that ticket alone;
+- \`ci\`: if the ticket must change \`.github/workflows/\`, say why; otherwise null.
+  Approving the plan allows it for that ticket alone, and its PR waits for the
+  owner. Keep CI changes in their own small ticket;
 - \`owner_step\`: if the ticket will need the owner to do something outside the
   sandbox partway (run commands on a machine, change a GitHub setting), say what
   in a sentence; otherwise null. A ticket can be only that, such as a check on a
@@ -182,6 +186,7 @@ When you are done, write \`.forge/result.json\` in this folder:
       "accept": "cd site && bun test test/feed.test.ts",
       "depends_on": [],
       "hosts": [],
+      "ci": null,
       "owner_step": null
     }
   ]
@@ -226,7 +231,8 @@ each acceptance command would really show the ticket is done, and that the
 dependencies are right. If the plan splits the work into epics instead, check
 that together they cover the spec, that each can be planned, merged and checked
 on its own, and that the order is right. Check that any hosts a ticket asks for
-are needed and no wider than they must be.
+are needed and no wider than they must be, and that a ticket allowed to change
+CI needs to and changes nothing else.
 
 ${REVIEW_RESULT("plan_review")}
 

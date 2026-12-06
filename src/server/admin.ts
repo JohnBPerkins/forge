@@ -226,11 +226,14 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         loadManifest(deps.home, project);
         const text = str(b, "body", false);
         const accept = str(b, "accept", false);
+        // The owner allows this ticket to change CI, and says why (Phase 4 task 17).
+        const ci = str(b, "ci", false);
         const t = addTicket(db, {
           project,
           title: title.trim(),
           ...(text !== undefined && { body: text.trim() }),
           ...(accept !== undefined && { accept: accept.trim() }),
+          ...(ci !== undefined && { ci: ci.trim() }),
         });
         deps.control?.poke();
         return json({ ticket: t }, 201);

@@ -81,6 +81,7 @@ export function renderPlan(plan: PlannedTicket[]): string {
     // Plans made before owner steps have no field.
     if ((c.owner_step ?? null) !== null) lines.push(`   Owner step: ${c.owner_step}`);
     for (const h of c.hosts ?? []) lines.push(`   Network: ${h.host} (${h.why})`);
+    if ((c.ci ?? null) !== null) lines.push(`   Changes CI: ${c.ci}`);
   });
   return `${lines.join("\n")}\n`;
 }

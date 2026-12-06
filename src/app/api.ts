@@ -48,7 +48,7 @@ export const ticket = (id: number) => get<TicketDetail>(`/api/tickets/${id}`);
 export const runLog = async (runId: number, after: number) => (await get<{ lines: LogLine[] }>(`/api/runs/${runId}/log?after=${after}`)).lines;
 export const project = (name: string) => get<ProjectDetail>(`/api/projects/${encodeURIComponent(name)}`);
 
-export const addTicket = (t: { project: string; title: string; body?: string; accept?: string }) => post<{ ticket: Ticket }>("/api/tickets", t);
+export const addTicket = (t: { project: string; title: string; body?: string; accept?: string; ci?: string }) => post<{ ticket: Ticket }>("/api/tickets", t);
 export const addIdea = (text: string) => post<{ ticket: Ticket }>("/api/ideas", { text });
 export const sendBack = (id: number, note: string) => post(`/api/tickets/${id}/send-back`, { note });
 /** Answer the step a ticket's agent asked you for: done, with what you pasted back, or not, with why. */
