@@ -137,7 +137,11 @@ tickets that an implementer can each finish in one run. For each ticket give:
 - \`accept\`: a shell command that passes once the ticket is done. Forge runs it
   from this folder, so paths in it start with the repository's folder too. Use
   null only when no command can tell;
-- \`depends_on\`: the keys of tickets that must land first.
+- \`depends_on\`: the keys of tickets that must land first;
+- \`owner_step\`: if the ticket will need the owner to do something outside the
+  sandbox partway (run commands on a machine, change a GitHub setting), say what
+  in a sentence; otherwise null. A ticket can be only that, such as a check on a
+  machine whose findings the agent then writes into the repo's docs.
 
 Put shared types or schema changes in their own small ticket that others depend on.
 
@@ -156,7 +160,8 @@ When you are done, write \`.forge/result.json\` in this folder:
       "body": "...",
       "paths": ["site/src/feed.ts", "site/src/routes.ts"],
       "accept": "cd site && bun test test/feed.test.ts",
-      "depends_on": []
+      "depends_on": [],
+      "owner_step": null
     }
   ]
 }

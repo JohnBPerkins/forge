@@ -78,6 +78,8 @@ export function renderPlan(plan: PlannedTicket[]): string {
     lines.push(`   Paths: ${c.paths.map((p) => `\`${p}\``).join(", ")}`);
     lines.push(`   Acceptance: ${c.accept === null ? "none" : `\`${c.accept}\``}`);
     if (c.depends_on.length > 0) lines.push(`   After: ${c.depends_on.join(", ")}`);
+    // Plans made before owner steps have no field.
+    if ((c.owner_step ?? null) !== null) lines.push(`   Owner step: ${c.owner_step}`);
   });
   return `${lines.join("\n")}\n`;
 }

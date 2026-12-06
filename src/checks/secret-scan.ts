@@ -39,11 +39,11 @@ interface Finding {
   Commit: string;
 }
 
-async function run(argv: string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
+async function run(argv: string[], cwd: string, input?: string): Promise<{ code: number; stdout: string; stderr: string }> {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GITLEAKS_")));
   let proc;
   try {
-    proc = Bun.spawn(argv, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    proc = Bun.spawn(argv, { cwd, env, stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe" });
   } catch (e) {
     return { code: -1, stdout: "", stderr: (e as Error).message };
   }
@@ -114,6 +114,33 @@ export async function secretScan(repo: WorkspaceRepo, branch: string, gitleaks =
       `${findings.length} possible secret${findings.length === 1 ? "" : "s"} in the agent's commits`,
       findings.map((f) => `${f.File}:${f.StartLine} ${f.RuleID} (commit ${f.Commit.slice(0, 12)})`).join("\n"),
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Scan text the owner or an agent hands Forge (an owner step's answer, say)
+ * with the same rules as commits. Returns what was found, or null when it's
+ * clean; a missing or wrong gitleaks is an error, never a pass.
+ */
+export async function scanText(text: string, gitleaks = "gitleaks"): Promise<string[] | null> {
+  const problem = await gitleaksProblem(gitleaks);
+  if (problem !== null) throw new Error(problem.summary);
+  const dir = mkdtempSync(join(tmpdir(), "forge-gitleaks-"));
+  try {
+    const config = join(dir, "gitleaks.toml");
+    const report = join(dir, "report.json");
+    writeFileSync(config, CONFIG);
+    const r = await run(
+      [gitleaks, "stdin", "--no-banner", "--redact", "--ignore-gitleaks-allow", "--config", config, "--report-format", "json", "--report-path", report, "--exit-code", String(LEAKS_EXIT)],
+      dir,
+      text,
+    );
+    if (r.code === 0) return null;
+    if (r.code !== LEAKS_EXIT) throw new Error(`gitleaks failed (exit ${r.code}): ${r.stderr.trim()}`);
+    const findings = JSON.parse(readFileSync(report, "utf8")) as Finding[];
+    return findings.map((f) => `line ${f.StartLine}: ${f.RuleID}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

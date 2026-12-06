@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { checkLine, type CheckResult } from "../checks/types";
 import * as api from "./api";
 import { Usage } from "./usage";
-import type { Board, DiffLine, Item, LogLine, Occurrence, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
+import type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
 
 type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | "usage" | `p:${string}`;
 /** A ticket id, or "rules" for a project's rules. */
@@ -712,7 +712,23 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
   const [note, setNote] = useState("");
 
   let actions: ComponentChildren = null;
-  if (item.kind === "needs_you") {
+  const step = stepOf(item);
+  if (item.kind === "needs_you" && step !== null) {
+    // The agent stopped for something only the owner can do; the answer goes to the next run.
+    actions = (
+      <>
+        <button type="button" class="btn primary" disabled={busy || note.trim() === ""} title="Send what you pasted to the next run" onClick={() => act(() => api.answerStep(item.id, true, note))}>
+          Done
+        </button>
+        <button type="button" class="btn" disabled={busy || note.trim() === ""} title="Tell the next run why you couldn't, so it finds another way" onClick={() => act(() => api.answerStep(item.id, false, note))}>
+          Can't do
+        </button>
+        <button type="button" class="btn" disabled={busy} title="Close the ticket without doing it" onClick={() => act(() => api.reject(item.id))}>
+          Reject
+        </button>
+      </>
+    );
+  } else if (item.kind === "needs_you") {
     // An epic whose plan is waiting: approving it queues its tickets.
     const approvable = item.type === "epic" && item.plan !== null;
     actions = (
@@ -827,6 +843,11 @@ function Checks({ checks }: { checks: CheckResult[] }) {
   );
 }
 
+/** The step a ticket waits on the owner for, or null. */
+function stepOf(item: Item): OwnerStep | null {
+  return item.state === "needs_you" && item.owner_step !== null ? (JSON.parse(item.owner_step) as OwnerStep) : null;
+}
+
 /** An epic's plan: each ticket with what it changes, how it's checked and what it waits for. */
 function Plan({ item }: { item: Item }) {
   const plan = JSON.parse(item.plan!) as PlannedTicket[];
@@ -841,6 +862,7 @@ function Plan({ item }: { item: Item }) {
             <p class="sub">Changes {c.paths.map((p) => <code>{p}</code>).reduce<ComponentChildren[]>((a, x, i) => (i === 0 ? [x] : [...a, ", ", x]), [])}</p>
             <p class="sub">{c.accept === null ? "No acceptance command" : <>Done when <code>{c.accept}</code> passes</>}</p>
             {c.depends_on.length > 0 && <p class="sub">After {c.depends_on.map((k) => plan.find((x) => x.key === k)?.title ?? k).join(", ")}</p>}
+            {(c.owner_step ?? null) !== null && <p class="sub">Needs you partway: {c.owner_step}</p>}
           </li>
         ))}
       </ol>
@@ -873,6 +895,24 @@ function IdeaSpec({ item }: { item: Item }) {
 function NeedsYou({ item, d, note, setNote }: { item: Item; d: TicketDetail | null; note: string; setNote: (s: string) => void }) {
   // An idea's or epic's text is shown with its spec below, so it isn't repeated here.
   const body = d?.result?.summary ?? (item.type === "ticket" ? item.body : "");
+  const step = stepOf(item);
+  if (step !== null) {
+    return (
+      <div class="stack">
+        {body.trim() !== "" && <p class="lead">{body}</p>}
+        <section class="block">
+          <h3>The agent needs you to do this, on {step.where}</h3>
+          <pre class="log">{step.do}</pre>
+          <p class="sub">Forge doesn't do it for you. When it's done, paste back what it asks for and press Done; the next run carries on from there.</p>
+        </section>
+        <div class="note-box">
+          <label for="note">Paste back: {step.paste_back}</label>
+          <textarea id="note" rows={6} class="mono-input" placeholder="Or, if you couldn't, say why and press Can't do." value={note} onInput={(e) => setNote((e.target as HTMLTextAreaElement).value)} />
+        </div>
+        {d !== null && <Checks checks={d.checks} />}
+      </div>
+    );
+  }
   return (
     <div class="stack">
       {body.trim() !== "" && <p class="lead">{body}</p>}

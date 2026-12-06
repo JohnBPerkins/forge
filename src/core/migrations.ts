@@ -340,4 +340,12 @@ export const MIGRATIONS: Migration[] = [
       CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
     `,
   },
+  {
+    id: 14,
+    name: "owner steps",
+    sql: `
+      -- A step the agent asked the owner to do outside Forge (Phase 4 task 15), as JSON; set only while the ticket waits for it.
+      ALTER TABLE tickets ADD COLUMN owner_step TEXT;
+    `,
+  },
 ];
