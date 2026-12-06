@@ -6,8 +6,10 @@
  * stays in use. Runs load their manifest and prompt when they start, so a
  * change applies to new runs only.
  *
- * The token used to pull needs only Contents: read on the control repo:
- * `secrets/control-token` if it exists, else the GitHub token.
+ * The token used to pull is read-only (Phase 4 task 9): `secrets/control-token`
+ * if it exists, else, with the GitHub App, an installation token minted with
+ * Contents: read only. Never a token that can write: a public control repo
+ * with neither is pulled without one.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -30,13 +32,10 @@ export function controlUrl(config: Pick<Config, "control">): string | null {
   return config.control === "local" ? null : `https://github.com/${config.control.slice("github:".length)}.git`;
 }
 
-/** The token for pulling the control repo: secrets/control-token, else secrets/github-token. */
+/** secrets/control-token, the owner's read-only token for the control repo, if there is one. */
 export function controlToken(home: string): string | undefined {
-  for (const name of ["control-token", "github-token"]) {
-    const f = join(paths(home).secrets, name);
-    if (existsSync(f) && (statSync(f).mode & 0o077) === 0) return readFileSync(f, "utf8").trim();
-  }
-  return undefined;
+  const f = join(paths(home).secrets, "control-token");
+  return existsSync(f) && (statSync(f).mode & 0o077) === 0 ? readFileSync(f, "utf8").trim() : undefined;
 }
 
 // The control repo is the owner's, but its hooks and config still never run.
