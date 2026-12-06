@@ -165,6 +165,8 @@ export async function up(
         health,
         ...(s.deps.credentials !== undefined && { credentials: s.deps.credentials }),
         ...(config.github_client_id !== null && { user: new GitHubUserAuth(s.deps.home, config.github_client_id) }),
+        github_app_id: config.github_app_id,
+        new_repos: config.new_repos,
       },
       config.admin_port,
     );
