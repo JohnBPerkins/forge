@@ -1,7 +1,7 @@
 /** The app's side of the admin API. */
 import type { LogLine } from "../core/runlog";
 import type { Ticket } from "../core/tickets";
-import type { OwnerStep, PlannedTicket, Spec } from "../core/result";
+import type { OwnerStep, PlannedEpic, PlannedTicket, Spec } from "../core/result";
 import type { Occurrence, Problem, ProblemStatus } from "../core/problems";
 import type { Pause, Spent } from "../core/caps";
 import type { DiffLine, ProjectDetail as ProjectFile } from "../server/projects";
@@ -10,7 +10,7 @@ import type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, 
 import type { Period } from "../core/usage-time";
 import type { PlanPriceResponse, UsageResponse } from "../server/usage";
 
-export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
+export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedEpic, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
 export type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, Period, PlanPriceResponse, TopTicket, UsageReport, UsageResponse, UsageSums, UsageTotals };
 export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
