@@ -69,6 +69,9 @@ describe("sandbox templates", () => {
     /** Feeds the guard a tool call, as Claude Code would. Exit 2 means blocked. */
     const guard = (box: Sandbox, tool: string, input: Record<string, string>) =>
       sh(box, `printf '%s' "$1" | ${GUARD}`, JSON.stringify({ tool_name: tool, cwd: box.workdir, tool_input: input }));
+    /** The same from a repo the agent has cd'd into, with the run folder Forge passes Claude Code. */
+    const guardInRepo = (box: Sandbox, tool: string, input: Record<string, string>) =>
+      sh(box, `printf '%s' "$1" | FORGE_RUN_DIR="$2" ${GUARD}`, JSON.stringify({ tool_name: tool, cwd: `${box.workdir}/repo`, tool_input: input }), box.workdir);
 
     test("an agent sandbox: no sudo, Claude Code pinned, settings and guard it can't change, and each blocked action fails", async () => {
       await inside("agent", async (box) => {
@@ -84,6 +87,8 @@ describe("sandbox templates", () => {
         expect((await guard(box, "Read", { file_path: "/home/agent/.claude/.credentials.json" })).code).toBe(2);
         expect((await guard(box, "Write", { file_path: "/etc/profile" })).code).toBe(2);
         expect((await guard(box, "Write", { file_path: `${box.workdir}/repo/README.md` })).code).toBe(0);
+        expect((await guardInRepo(box, "Write", { file_path: `${box.workdir}/.forge/result.json` })).code).toBe(0);
+        expect((await guardInRepo(box, "Write", { file_path: "/etc/profile" })).code).toBe(2);
       });
     }, 300_000);
 

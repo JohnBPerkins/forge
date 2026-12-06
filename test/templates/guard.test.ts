@@ -5,11 +5,13 @@ const GUARD = join(import.meta.dir, "../../templates/guard.sh");
 const hasJq = Bun.which("jq") !== null;
 
 /** Runs the hook as Claude Code would: the tool call as JSON on stdin. Exit 2 blocks. */
-function guard(tool: string, input: Record<string, string>): { code: number; said: string } {
-  const p = Bun.spawnSync(["bash", GUARD], { stdin: Buffer.from(JSON.stringify({ tool_name: tool, cwd: "/runs/7", tool_input: input })), stderr: "pipe" });
+function guard(tool: string, input: Record<string, string>, at: { cwd?: string; runDir?: string } = {}): { code: number; said: string } {
+  const env: Record<string, string | undefined> = { ...process.env, FORGE_RUN_DIR: at.runDir };
+  if (at.runDir === undefined) delete env.FORGE_RUN_DIR;
+  const p = Bun.spawnSync(["bash", GUARD], { stdin: Buffer.from(JSON.stringify({ tool_name: tool, cwd: at.cwd ?? "/runs/7", tool_input: input })), stderr: "pipe", env });
   return { code: p.exitCode ?? -1, said: p.stderr.toString() };
 }
-const blocked = (tool: string, input: Record<string, string>) => guard(tool, input).code === 2;
+const blocked = (tool: string, input: Record<string, string>, at?: { cwd?: string; runDir?: string }) => guard(tool, input, at).code === 2;
 
 describe.skipIf(!hasJq)("the agent template's guard hook", () => {
   test("blocks git push, in any form, but not other git commands", () => {
@@ -44,6 +46,20 @@ describe.skipIf(!hasJq)("the agent template's guard hook", () => {
     expect(blocked("Write", { file_path: "/runs/7/../8/x" })).toBe(true);
     expect(blocked("Write", { file_path: "/runs/70/x" })).toBe(true);
     expect(blocked("NotebookEdit", { notebook_path: "/home/agent/n.ipynb" })).toBe(true);
+  });
+
+  test("the run folder is Forge's FORGE_RUN_DIR, not wherever the agent has cd'd to", () => {
+    const inRepo = { cwd: "/runs/7/forge", runDir: "/runs/7" };
+    // The result file sits beside the repos, so an agent working in a repo can still write it.
+    expect(blocked("Write", { file_path: "/runs/7/.forge/result.json" }, inRepo)).toBe(false);
+    expect(blocked("Write", { file_path: "../.forge/result.json" }, inRepo)).toBe(false);
+    expect(blocked("Edit", { file_path: "src/a.ts" }, inRepo)).toBe(false);
+    // Still nothing outside the run folder.
+    expect(blocked("Write", { file_path: "/runs/8/x" }, inRepo)).toBe(true);
+    expect(blocked("Write", { file_path: "/runs/70/x" }, inRepo)).toBe(true);
+    expect(blocked("Write", { file_path: "../../x" }, inRepo)).toBe(true);
+    // Without it, the current directory is the run folder, as before.
+    expect(blocked("Write", { file_path: "/runs/7/.forge/result.json" }, { cwd: "/runs/7/forge" })).toBe(true);
   });
 
   test("leaves other tools alone", () => {

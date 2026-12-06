@@ -80,7 +80,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         ...(input.mcp === undefined ? [] : [`mcp__${MCP_SERVER}`]),
         "--no-session-persistence",
       ],
-      { env: MANAGED_SETTINGS.env },
+      // FORGE_RUN_DIR: the guard hook's run folder, wherever the agent has cd'd since.
+      { env: { ...MANAGED_SETTINGS.env, FORGE_RUN_DIR: input.sandbox.workdir } },
     );
     return { events: streamEvents(h.lines), exited: h.exited, kill: () => h.kill() };
   }
