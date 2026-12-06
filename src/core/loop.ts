@@ -4,6 +4,8 @@
  * claiming and waits for running tickets, then stops whatever is left. On
  * start it cleans up after a Forge that crashed.
  */
+import { backupState } from "./backup";
+import { checkCache } from "./cache-check";
 import { sandboxesAtOnce } from "./settings";
 import type { Runner } from "../runner/runner";
 import { headroom, MACHINE, pauseAtCap, pauseOf, projectScope, type Headroom } from "./caps";
@@ -190,6 +192,16 @@ export class Loop {
           },
           "backlog-revisit": () => {
             for (const t of revisitDue(db)) this.log(`ticket ${t.id}: back from the backlog`);
+          },
+          // Phase 4 task 10: a copy of state.db a day, and the Docker Hub cache watched.
+          "daily-backup": () => {
+            const made = backupState(db, home);
+            if (made !== null) this.log(`backed up state.db to ${made}`);
+          },
+          "cache-check": () => {
+            void checkCache(db, config.registry_mirror).then((down) => {
+              if (down !== null) this.log(down);
+            });
           },
         },
       });
