@@ -29,6 +29,13 @@ export interface Config {
    * approvals from Forge.
    */
   github_client_id: string | null;
+  /**
+   * How Forge makes a repo for a project that came from an idea (Phase 4
+   * task 9), or null when it doesn't: a template repo to start from, the
+   * check command its manifest gets, the CI jobs its ruleset requires, and
+   * whether it's private. Needs github_client_id: the repo is made as you.
+   */
+  new_repos: NewRepos | null;
   /** How many sandboxes may run at once on this machine. */
   sandboxes: number;
   /** Absolute folder for run working copies; never inside the control folder. */
@@ -54,6 +61,14 @@ export interface Config {
   sandbox_memory_gb: number;
 }
 
+export interface NewRepos {
+  /** `owner/repo` of the template. */
+  template: string;
+  check: string;
+  status_checks: string[];
+  private: boolean;
+}
+
 export class ConfigError extends Error {
   constructor(
     readonly file: string,
@@ -64,7 +79,7 @@ export class ConfigError extends Error {
   }
 }
 
-const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "github_client_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd", "intake_agent", "time_zone", "flag_waiting_days", "instance", "registry_mirror", "sandbox_cpus", "sandbox_memory_gb"]);
+const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "github_client_id", "new_repos", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd", "intake_agent", "time_zone", "flag_waiting_days", "instance", "registry_mirror", "sandbox_cpus", "sandbox_memory_gb"]);
 
 export const DEFAULT_SANDBOXES = 3;
 export const DEFAULT_ADMIN_PORT = 7420;
@@ -79,6 +94,28 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 function expandHome(p: string): string {
   return p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p;
+}
+
+/** `new_repos`, or null without it. Adds a line to `problems` for each thing wrong. */
+function parseNewRepos(v: unknown, signedIn: boolean, problems: string[]): NewRepos | null {
+  if (v === null) return null;
+  const where = `"new_repos"`;
+  if (typeof v !== "object" || Array.isArray(v)) {
+    problems.push(`${where}: must be a mapping with template, check and status_checks`);
+    return null;
+  }
+  const r = v as Record<string, unknown>;
+  const before = problems.length;
+  for (const k of Object.keys(r)) if (!["template", "check", "status_checks", "private"].includes(k)) problems.push(`${where}.${k}: unknown field`);
+  if (typeof r.template !== "string" || !/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(r.template)) problems.push(`${where}.template: the template repo, as owner/repo`);
+  if (typeof r.check !== "string" || r.check.trim() === "") problems.push(`${where}.check: the check command a new project's manifest gets, such as "bun test"`);
+  if (!Array.isArray(r.status_checks) || r.status_checks.length === 0 || !r.status_checks.every((c) => typeof c === "string" && c.trim() !== "")) {
+    problems.push(`${where}.status_checks: the template's CI job names, which the new repo's ruleset requires`);
+  }
+  if (r.private !== undefined && typeof r.private !== "boolean") problems.push(`${where}.private: true or false`);
+  if (!signedIn) problems.push(`${where}: needs github_client_id, since repos are made with your own GitHub sign-in`);
+  if (problems.length > before) return null;
+  return { template: r.template as string, check: r.check as string, status_checks: r.status_checks as string[], private: (r.private as boolean | undefined) ?? true };
 }
 
 /** Validate the text of config.yaml. `file` is used in error messages; `home` is the control folder. */
@@ -117,6 +154,7 @@ export function parseConfig(text: string, file: string, home: string): Config {
   } else if (clientId !== null && data.token_source !== "github-app") {
     problems.push(`"github_client_id": only used with token_source: github-app`);
   }
+  const newRepos = parseNewRepos(data.new_repos ?? null, clientId !== null, problems);
 
   const sandboxes = data.sandboxes ?? DEFAULT_SANDBOXES;
   if (typeof sandboxes !== "number" || !Number.isInteger(sandboxes) || sandboxes < 1) {
@@ -176,6 +214,7 @@ export function parseConfig(text: string, file: string, home: string): Config {
     token_source: data.token_source as Config["token_source"],
     github_app_id: appId as number | null,
     github_client_id: clientId as string | null,
+    new_repos: newRepos,
     sandboxes: sandboxes as number,
     runs_dir: runsDir,
     admin_port: adminPort as number,

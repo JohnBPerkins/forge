@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createVerify, generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AppCredentials, githubRepoOf, loadCredentials, readSecret, staticCredentials, TokenError, tokenForUrl } from "../../src/git/credentials";
+import { AppCredentials, githubRepoOf, loadCredentials, readOnlyToken, readSecret, staticCredentials, TokenError, tokenForUrl } from "../../src/git/credentials";
 import { FetchGitHubClient, GitHubError } from "../../src/git/github";
 import { tempDir } from "../helpers";
 
@@ -44,8 +44,12 @@ describe("readSecret", () => {
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const PEM = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
 
-/** A fake GitHub for the App endpoints. Repos listed in `installed` have installation 7. */
-function fakeGitHub(installed = ["you/site"]) {
+/**
+ * A fake GitHub for the App endpoints. Repos listed in `installed` have
+ * installation 7, with `permissions`; a minted token gets what was asked for
+ * (or all of them), unless `grants` says otherwise.
+ */
+function fakeGitHub(installed = ["you/site"], permissions: Record<string, string> = {}, grants?: Record<string, string>) {
   const calls: { method: string; path: string; auth: string; body: unknown }[] = [];
   let n = 0;
   const fetchFn = async (url: string, init: RequestInit) => {
@@ -53,10 +57,11 @@ function fakeGitHub(installed = ["you/site"]) {
     const body = init.body === undefined ? undefined : JSON.parse(String(init.body));
     calls.push({ method: String(init.method), path, auth: new Headers(init.headers).get("authorization") ?? "", body });
     const m = /^\/repos\/(.+)\/installation$/.exec(path);
-    if (m !== null) return Response.json(installed.includes(m[1]!) ? { id: 7 } : { message: "Not Found" }, { status: installed.includes(m[1]!) ? 200 : 404 });
+    if (m !== null) return Response.json(installed.includes(m[1]!) ? { id: 7, permissions } : { message: "Not Found" }, { status: installed.includes(m[1]!) ? 200 : 404 });
     if (path === "/app/installations/7/access_tokens") {
       n += 1;
-      return Response.json({ token: `ghs_${n}`, expires_at: new Date(clock + 60 * 60_000).toISOString() }, { status: 201 });
+      const got = grants ?? { ...((body as { permissions?: Record<string, string> }).permissions ?? permissions), metadata: "read" };
+      return Response.json({ token: `ghs_${n}`, expires_at: new Date(clock + 60 * 60_000).toISOString(), permissions: got }, { status: 201 });
     }
     return Response.json({ message: "Not Found" }, { status: 404 });
   };
@@ -88,6 +93,27 @@ describe("AppCredentials", () => {
     expect(gh.calls).toHaveLength(2);
     clock += 56 * 60_000;
     expect(await app.token("you/site")).toBe("ghs_2");
+  });
+
+  test("a repo's token never carries Administration write, even when the App has it (Phase 4 task 9)", async () => {
+    const gh = fakeGitHub(["you/site"], { contents: "write", pull_requests: "write", administration: "write", metadata: "read" });
+    const app = new AppCredentials(123, PEM, "https://api.example", gh.fetchFn, () => clock);
+    await app.token("you/site");
+    expect(gh.calls[1]!.body).toEqual({ repositories: ["site"], permissions: { contents: "write", pull_requests: "write", administration: "read", metadata: "read" } });
+  });
+
+  test("the control pull's token is Contents read only, and one granted more is refused", async () => {
+    const gh = fakeGitHub(["you/forge-control"], { contents: "write", administration: "write", metadata: "read" });
+    const app = new AppCredentials(123, PEM, "https://api.example", gh.fetchFn, () => clock);
+    expect(await readOnlyToken(app, "https://github.com/you/forge-control.git")).toBe("ghs_1");
+    expect(gh.calls[1]!.body).toEqual({ repositories: ["forge-control"], permissions: { contents: "read" } });
+    // Separate from the repo's read-write token.
+    expect(await app.token("you/forge-control")).toBe("ghs_2");
+
+    const greedy = new AppCredentials(123, PEM, "https://api.example", fakeGitHub(["you/forge-control"], {}, { contents: "write", metadata: "read" }).fetchFn, () => clock);
+    await expect(greedy.readToken("you/forge-control")).rejects.toThrow("more than Contents: read");
+    // A personal token can't be narrowed, so it isn't offered for the pull.
+    expect(await readOnlyToken(staticCredentials("github_pat_x"), "https://github.com/you/forge-control.git")).toBeUndefined();
   });
 
   test("says when the App isn't installed on a repo", async () => {

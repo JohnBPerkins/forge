@@ -25,6 +25,7 @@ describe("parseConfig", () => {
       token_source: "file",
       github_app_id: null,
       github_client_id: null,
+      new_repos: null,
       sandboxes: 2,
       runs_dir: "/srv/forge/.forge-runs",
       admin_port: 7420,
@@ -80,6 +81,18 @@ describe("parseConfig", () => {
     expect(problems(`${app}github_client_id: 123456\n`)[0]).toContain("client ID");
     expect(problems(`${app}github_client_id: "Iv23 li"\n`)[0]).toContain("client ID");
     expect(problems(`${valid}github_client_id: Iv23liAbCdEf123456\n`)[0]).toContain("only used with token_source: github-app");
+  });
+
+  test("new_repos says how Forge makes a repo for a project from an idea, and needs your GitHub sign-in", () => {
+    const app = "control: local\ntoken_source: github-app\ngithub_app_id: 123456\ngithub_client_id: Iv23liAbCdEf123456\n";
+    const ok = `${app}new_repos:\n  template: you/forge-template\n  check: bun test\n  status_checks: [test]\n`;
+    expect(parseConfig(ok, FILE, HOME).new_repos).toEqual({ template: "you/forge-template", check: "bun test", status_checks: ["test"], private: true });
+    expect(parseConfig(`${ok}  private: false\n`, FILE, HOME).new_repos?.private).toBe(false);
+    expect(problems(`${app}new_repos:\n  template: forge-template\n  check: bun test\n  status_checks: [test]\n`)[0]).toContain("owner/repo");
+    expect(problems(`${app}new_repos:\n  template: you/t\n  check: bun test\n  status_checks: []\n`)[0]).toContain("status_checks");
+    expect(problems(`${app}new_repos:\n  template: you/t\n  check: bun test\n  status_checks: [test]\n  owner: me\n`)[0]).toContain("unknown field");
+    const noSignIn = "control: local\ntoken_source: github-app\ngithub_app_id: 123456\nnew_repos:\n  template: you/t\n  check: bun test\n  status_checks: [test]\n";
+    expect(problems(noSignIn)[0]).toContain("needs github_client_id");
   });
 
   test("defaults sandboxes to 3", () => {
