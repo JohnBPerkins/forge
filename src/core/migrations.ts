@@ -372,4 +372,14 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE tickets ADD COLUMN ci TEXT;
     `,
   },
+  {
+    id: 18,
+    name: "defer",
+    sql: `
+      -- A decision the owner put off (Phase 4 task 4): until when, why, and how often; at most twice.
+      ALTER TABLE tickets ADD COLUMN deferred_until TEXT;
+      ALTER TABLE tickets ADD COLUMN defer_reason TEXT;
+      ALTER TABLE tickets ADD COLUMN defer_count INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
