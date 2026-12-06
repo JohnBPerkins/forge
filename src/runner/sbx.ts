@@ -70,6 +70,18 @@ export function defaultPolicyProblem(table: string): string | null {
   return null;
 }
 
+/** Whether `sbx secret ls --json` lists any secret. */
+export function hasSecret(json: string): boolean {
+  try {
+    const rows = JSON.parse(json === "" ? "[]" : json) as unknown;
+    if (Array.isArray(rows)) return rows.length > 0;
+    const list = (rows as { secrets?: unknown } | null)?.secrets;
+    return Array.isArray(list) && list.length > 0;
+  } catch {
+    return json.trim() !== "";
+  }
+}
+
 export class SbxRunner implements Runner {
   /** sbx's proxy maps this to the host's localhost, for ports a sandbox's policy allows as `localhost:<port>`. */
   readonly hostAlias = "host.docker.internal";
@@ -84,10 +96,11 @@ export class SbxRunner implements Runner {
     private readonly instance: Instance = "production",
   ) {}
 
-  private async run(args: string[]): Promise<Ran> {
+  /** Run sbx. `input` goes to its stdin: how a secret reaches it, never on the command line. */
+  private async run(args: string[], input?: string): Promise<Ran> {
     let proc;
     try {
-      proc = Bun.spawn([this.sbx, "--no-input", ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      proc = Bun.spawn([this.sbx, "--no-input", ...args], { stdin: input === undefined ? "ignore" : new TextEncoder().encode(input), stdout: "pipe", stderr: "pipe" });
     } catch (e) {
       throw new SbxError(`can't run ${this.sbx}: ${(e as Error).message}. Install Docker Sandboxes (docs/sbx-notes.md).`);
     }
@@ -120,6 +133,11 @@ export class SbxRunner implements Runner {
     const problem = defaultPolicyProblem(policy.stdout);
     if (problem !== null) {
       throw new SbxError(`${problem}, so sandboxes could reach hosts their manifest doesn't allow. Run "sbx policy init deny-all" and remove machine-wide network allow rules.`);
+    }
+    // A machine-wide Anthropic key would quietly move every project on the subscription onto API billing (task 12).
+    const secrets = await this.run(["secret", "ls", "--global", "--service", "anthropic", "--json"]);
+    if (secrets.code === 0 && hasSecret(secrets.stdout)) {
+      throw new SbxError(`sbx has a machine-wide anthropic secret, which every sandbox would use instead of the subscription. Remove it with "sbx secret rm anthropic"; Forge gives an API key only to the sandboxes of projects with model_key: api`);
     }
     for (const t of Object.values(TEMPLATES)) await this.ensureTemplate(t);
   }
@@ -182,6 +200,11 @@ export class SbxRunner implements Runner {
       if (spec.egress.length > 0) {
         await this.must(["policy", "allow", "network", "--sandbox", spec.name, spec.egress.join(",")]);
       }
+      // The API key for this sandbox alone, on stdin; sbx's proxy adds it to requests to Anthropic.
+      if (spec.modelKey !== undefined) {
+        const set = await this.run(["secret", "set", "anthropic", "--sandbox", spec.name, "--force"], spec.modelKey);
+        if (set.code !== 0) throw new SbxError(`sbx couldn't give ${spec.name} the API key: ${set.stderr.trim() || set.stdout.trim()}`);
+      }
     } catch (e) {
       await this.stop(spec.name);
       throw e;
@@ -212,6 +235,8 @@ export class SbxRunner implements Runner {
     this.live.delete(name);
     for (const h of handles ?? []) h.kill();
     if (!(await this.names()).includes(name)) return;
+    // A key scoped to it goes first; a sandbox on the subscription has none, so a failure here is fine.
+    await this.run(["secret", "rm", "anthropic", "--sandbox", name, "--force"]);
     await this.must(["rm", "--force", name]);
     await Promise.all([...(handles ?? [])].map((h) => h.exited));
   }

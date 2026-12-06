@@ -67,6 +67,35 @@ describe("SbxRunner commands", () => {
     expect(calls().at(-1)).toEqual(["ls", "--json"]);
   });
 
+  test("an API key goes to sbx's secret store for that sandbox alone, on stdin, never on a command line or in its env (task 12)", async () => {
+    const { bin, calls } = fakeSbx();
+    const runner = new SbxRunner([], bin);
+    const key = ["sk-ant-api03", "TESTKEY", "0000"].join("-");
+    const box = await runner.start({ name: "forge-run-11", mount: tempDir(), egress: ["api.anthropic.com"], cpus: 1, memoryGb: 1, env: {}, kind: "agent", modelKey: key });
+    expect(calls().at(-1)).toEqual(["secret", "set", "anthropic", "--sandbox", "forge-run-11", "--force"]);
+    const state = bin.slice(0, -"/sbx".length);
+    expect(JSON.parse(readFileSync(join(state, "secrets.json"), "utf8"))).toEqual({ "forge-run-11": key });
+    await box.exec(["true"]).exited;
+    expect(JSON.stringify(calls())).not.toContain(key);
+    // Stopping it takes the key away first.
+    await runner.stop("forge-run-11");
+    expect(calls().slice(-2)).toEqual([
+      ["secret", "rm", "anthropic", "--sandbox", "forge-run-11", "--force"],
+      ["rm", "--force", "forge-run-11"],
+    ]);
+    expect(JSON.parse(readFileSync(join(state, "secrets.json"), "utf8"))).toEqual({});
+  });
+
+  test("a sandbox on the subscription gets no key", async () => {
+    const { bin, calls } = fakeSbx();
+    await new SbxRunner([], bin).start({ name: "forge-run-12", mount: tempDir(), egress: [], cpus: 1, memoryGb: 1, env: {}, kind: "agent" });
+    expect(calls().some((c) => c[0] === "secret")).toBe(false);
+  });
+
+  test("preflight refuses a machine-wide anthropic secret, which would move every subscription project onto the API", async () => {
+    await expect(new SbxRunner([], fakeSbx("FAKE_SBX_TEMPLATES=all FAKE_SBX_GLOBAL_ANTHROPIC=1").bin).preflight()).rejects.toThrow("machine-wide anthropic secret");
+  });
+
   test("list only reports Forge's sandboxes", async () => {
     const { bin } = fakeSbx();
     const runner = new SbxRunner([], bin);

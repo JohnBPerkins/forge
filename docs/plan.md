@@ -214,8 +214,8 @@ Design rules: the system font (SF Pro on Apple devices), IBM Plex Mono only for 
 | --- | --- | --- |
 | 1. Smallest useful slice (done) | validator in local mode, one project, stopgap CLI, Docker Sandboxes, manifests, budgets, secret scan, Forge pushes and opens PRs | A real ticket ships as a reviewed PR |
 | 2. App foundation, policy and security (done, 2026-12-05) | HTTP server and admin API, the app's main window, sandbox templates, egress rules, limits, GitHub rulesets and CODEOWNERS, the GitHub App, the benchmark script (baseline deferred), release build and `forge update` | Work is managed in the app, and an agent can't push to main or read the GitHub token |
-| 3. Loops and gates | Stages and models per stage, idea inbox, backlog, epics, MCP, review stages, scheduler, epic branches, step-up, resumable runs, job scheduler and nightly sweeps, problems, architecture rules | An idea ships as PRs with only two approvals (epic and PR) |
-| 4. Rest of the app, and the server | Settings, Usage, phone view, focus queue and briefs, diff viewer and PR review, typed artifacts, Schedules, the rest of the GitHub App, hardening, staging, model-key handling, app tests (the main project's setup deferred) | A PR is reviewed and approved in Forge, and Forge can do its own work |
+| 3. Loops and gates (done) | Stages and models per stage, idea inbox, backlog, epics, MCP, review stages, scheduler, epic branches, step-up, resumable runs, job scheduler and nightly sweeps, problems, architecture rules | An idea ships as PRs with only two approvals (epic and PR) |
+| 4. Rest of the app, and the server (done, 2026-12-06) | Settings, Usage, phone view, focus queue and briefs, diff viewer and PR review, typed artifacts, Schedules, the rest of the GitHub App, hardening, staging, model-key handling, app tests | A PR is reviewed and approved in Forge, and Forge can do its own work |
 | 5. Cutover | Parallel run, tuning, benchmark baseline and learning pass, review load, problem escalation, comprehension quizzes, turning off the old pipeline | The old pipeline off with nothing missed for two weeks |
 
 Work not in a phase lives in Forge's own backlog: the forge project's Backlog view in the app.
@@ -240,5 +240,5 @@ Decided on 2026-12-05:
 
 Still open; neither blocks Phase 3:
 
-- [ ] **The main project's always-needs-you list.** Billing, graph schema and auth so far; anything else? Needed by Phase 4 task 14, deferred until the owner onboards the main project (2026-12-06).
+- [ ] **The main project's always-needs-you list.** Billing, graph schema and auth so far; anything else? Needed when the owner onboards the main project.
 - [ ] **The name.** Forge is a working name.

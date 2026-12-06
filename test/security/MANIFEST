@@ -8,3 +8,4 @@ rule5-no-ci-changes.test.ts 5
 rule6-guard.test.ts 10
 agent-api.test.ts 4
 sandbox-lockdown.test.ts 6
+model-key.test.ts 2

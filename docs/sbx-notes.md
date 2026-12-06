@@ -59,6 +59,20 @@ Forge uses the Claude subscription: one `/login`, which sbx copies into every `c
 
 `sbx secret set anthropic` stores the key on the host (Secret Service, or `~/.config/com.docker.sandboxes/` on a headless server). sbx's proxy adds it to HTTPS requests to Anthropic's hosts, so the sandbox only sees a placeholder. The plan's Phase 2 "model-key relay" isn't needed for keeping the key out of the sandbox. It may still be wanted for counting spend.
 
+**Decided (Phase 4 task 12, 2026-12-06): sbx's secret store, scoped to each sandbox. No relay.**
+
+- **Where the key lives:** a project with `model_key: api` in its manifest runs on the key in `~/.forge/secrets/anthropic-api-key`.
+- **How a sandbox gets it:** for each of that project's agent sandboxes, Forge runs `sbx secret set anthropic --sandbox <name> --force` with the key on stdin, never on a command line. Docker's docs: a sandbox-scoped secret takes precedence over a global one. Before removing the sandbox, Forge runs `sbx secret rm anthropic --sandbox <name>`.
+- **Who doesn't get it:** check sandboxes, intake, and projects on the subscription (the default).
+- **A machine-wide `anthropic` secret is refused at startup**, since every sandbox would use it and quietly bill the API instead of the subscription.
+- **Spend:** a relay isn't needed for it. Forge already counts spend from Claude Code's usage events and stops a run's sandbox at its spend cap.
+- **Not in Docker's docs, so to check on validator before relying on it:**
+  - that `--sandbox` scoping works for `anthropic` in the `claude` kit;
+  - that the key takes precedence over the copied subscription login there;
+  - that streaming works through the proxy.
+
+  `test/integration/claude.test.ts` with an API-key project covers all three: the run's Claude Code reports API usage, and `env` and `~/.claude` inside the sandbox show no key.
+
 ## Claude Code in the `claude` kit
 
 - The kit resolved to `docker.io/sbx/claude:latest` (validator, 2026-12-03), which isn't pinned. Forge now pins it by digest, and its agent template checks the version at build time (2.1.335 on 2026-12-04). It doesn't read the host's `~/.claude`.

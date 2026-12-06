@@ -1,8 +1,16 @@
 # Phase 4: the rest of the app, and the server
 
 > Final, 2026-12-05. Revised after Phases 1 and 2, with items pulled in from `docs/backlog.md`. The HTTP server, the app's scaffold and its main window were built in Phase 2; the GitHub App's installation tokens came early, in Phase 2 task 9.
+>
+> **Done, 2026-12-06.**
+> - **Tasks:** every one is built and ticked. Task 14 was removed, since the main project is onboarded whenever the owner is ready.
+> - **Confirmed on validator once the release is installed:**
+>   - task 6: an approval in Forge counts on GitHub;
+>   - task 9: a repo is made from the template, and the personal token is removed;
+>   - task 12: an API-key run, only if a project ever uses one (none does);
+>   - the GitHub App's Device Flow and Administration permission, set up as in `docs/validator.md`.
 
-**Goal:** the owner runs everything from the app on the Mac or the phone, decisions arrive one at a time with what's needed to make them, review happens inside Forge, the server is hardened and updates itself safely, and Forge can do any of its own work (including this phase's). The main project's move onto Forge is deferred until the owner onboards it (task 14, decided 2026-12-06).
+**Goal:** the owner runs everything from the app on the Mac or the phone, decisions arrive one at a time with what's needed to make them, review happens inside Forge, the server is hardened and updates itself safely, and Forge can do any of its own work (including this phase's).
 
 **Done when:**
 - a PR is reviewed and approved inside Forge, and GitHub counts the approval;
@@ -136,9 +144,19 @@ Out:
   - Staging is a second unit and binary (`forge-staging`) running as the same `forge` user, with `~/.forge-staging`, its own port and `instance: staging`. It shares the sbx and Docker logins. Its sandboxes are `forge-staging-…`, and each instance lists, recovers and stops only names that are exactly its own. That also means a sandbox made by hand is never touched.
   - The forced failure is covered by unit tests. On validator, stopping the Docker Hub cache before a staging update fails the sandbox check for real.
 
-- [ ] **12. Model-key handling** (moved from Phase 2, task 5)
-  Needed before the main project runs on an API key. First check whether Docker Sandboxes' own secret handling (`sbx secret set anthropic`) keeps the key out of the sandbox while Claude Code streams normally. If it does, use it. If not, build a relay on the host: the sandbox gets `ANTHROPIC_BASE_URL` pointing at it, and the relay adds the key, passes streaming responses through untouched, counts tokens, and refuses requests once the run's spend cap is reached. Projects on the owner's subscription keep the current arrangement, where the agent can read the subscription login (accepted 2026-12-03). Record the decision in `docs/sbx-notes.md`.
+- [x] **12. Model-key handling** (moved from Phase 2, task 5)
+  Needed before any project runs on an API key. First check whether Docker Sandboxes' own secret handling (`sbx secret set anthropic`) keeps the key out of the sandbox while Claude Code streams normally. If it does, use it. If not, build a relay on the host: the sandbox gets `ANTHROPIC_BASE_URL` pointing at it, and the relay adds the key, passes streaming responses through untouched, counts tokens, and refuses requests once the run's spend cap is reached. Projects on the owner's subscription keep the current arrangement, where the agent can read the subscription login (accepted 2026-12-03). Record the decision in `docs/sbx-notes.md`.
   *Done when:* a security test proves an API key isn't in the sandbox's environment or files, Claude Code streams normally, and a run is cut off at its spend cap.
+  *Changed:*
+  - **sbx's own secret store, no relay.** Docker's docs say a secret can be scoped to one sandbox (`sbx secret set anthropic --sandbox <name>`), and a scoped one takes precedence over a global one.
+  - **Per project:** a manifest's `model_key: api` puts that project on `secrets/anthropic-api-key` (Settings → Keys lists it). Its agent sandboxes get the key on stdin, scoped to each sandbox and removed with it. Check sandboxes, intake and projects on the subscription (the default) get none.
+  - **At startup**, Forge refuses a machine-wide `anthropic` secret, which would move every subscription project onto API billing.
+  - **Spend:** the cap is enforced as before, from Claude Code's usage events (Phase 1 task 10), so no relay is needed for it either.
+  - **Tests:** `test/security/model-key.test.ts` runs on fakes, because sbx checks a key with Anthropic when it's set.
+  - **Still to check on validator** (`docs/sbx-notes.md`, Model credential), with a real key and a toy project on `model_key: api`:
+    - Claude Code streams and reports API usage;
+    - `env` and `~/.claude` in the sandbox hold no key;
+    - a run with a tiny `spend_per_run_usd` is cut off.
 
 - [x] **13. App tests and UI property testing**
   Browser tests in CI for approve, send back, stop a run and replace a key, plus a macOS local-mode integration run nightly. Model-based property tests (fast-check's model-based commands through Playwright are the candidate) generate random sequences of real actions on Forge's app and check after every step: no uncaught or console errors, the UI matches the server, every control works by keyboard, an accessibility check passes, no text clipped at phone, laptop and wide sizes, and irreversible actions ask first. A failure shrinks to the shortest repro. A short run on every PR that touches the app, a long one nightly as a job. The real-sandbox CI job also runs `test/integration`, so the egress tests stop being validator-only.
@@ -160,11 +178,6 @@ Out:
   - **Planted bug:** a broken Park button is found on the first run and shrunk to the one step "press Park".
   - **Real sandboxes:** CI's `security-sandboxes` job now also runs `test/integration` (the runner contract and egress). The Claude Code test stays on validator, since it needs a model login.
   - **Not done:** the macOS local-mode nightly run waits for local mode on the Mac, which isn't built.
-
-- [ ] **14. The main project's setup** (deferred, 2026-12-06)
-  *Deferred:* the main project is mostly paused. The owner will onboard it when ready, so this task, task 12's API-key work it depends on, and Phase 5's move off the old pipeline wait until then. As written:
-  Write the main project's manifest in the control repo with its always-needs-you list, starting limits, models per stage and MCP servers, on an API key through task 12. Fix every gap Forge's repo check reports for its repos. Start the parallel run: new work for the main project goes to Forge while the old pipeline finishes what it already has.
-  *Done when:* the manifest validates, the repo check passes on every repo of the main project, and its first ticket ships as a PR reviewed in Forge.
 
 - [x] **15. Owner steps**
   A stage can stop and hand the owner a step Forge can't do itself: commands to run on a named machine, a setting to change on GitHub, something to try on the phone. The step says what to do and what to paste back. The ticket waits in Needs you showing the step, a box for the result, and Done or Can't do. The answer goes into the next run's prompt, and the work carries on from the same branch. Forge never runs an owner step itself. The planner can plan a ticket that is only an owner step (a check on validator, say), and plan approval shows which tickets will need one.

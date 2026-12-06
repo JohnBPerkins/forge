@@ -57,6 +57,7 @@ describe("parseManifest", () => {
     expect(m.egress).toEqual(["api.anthropic.com", "github.com"]);
     expect(m.never_touch).toEqual([]);
     expect(m.always_needs_you).toEqual([]);
+    expect(m.model_key).toBe("subscription");
   });
 
   test("the example manifest forge init writes is valid", () => {
@@ -97,6 +98,7 @@ describe("parseManifest", () => {
     ["agent_readable_ci_secrets", ["SBX_DOCKER_TOKEN"], "SBX_DOCKER_TOKEN", "list of secret names"],
     ["agent_readable_ci_secrets", ["PUBLIC_PULL"], ["not a name"], "secret name"],
     ["reviews", ["code", "brief"], ["style"], "any of plan, code and brief, or none"],
+    ["model_key", "api", "env", `"subscription"`],
   ];
 
   for (const [field, good, bad, problem] of cases) {

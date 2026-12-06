@@ -20,6 +20,14 @@ export interface SandboxSpec {
    * "plain" (the default) is a bare shell, as used for Forge's own checks.
    */
   kind?: "agent" | "plain";
+  /**
+   * An Anthropic API key for this sandbox alone (Phase 4 task 12), for a
+   * project on an API key. sbx keeps it in its own secret store, scoped to
+   * this sandbox, and its proxy adds it to requests to Anthropic: it never
+   * enters the sandbox's environment, files or mounts. Absent: the owner's
+   * subscription login, as before.
+   */
+  modelKey?: string;
 }
 
 export interface OutputLine {
