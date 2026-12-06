@@ -1,7 +1,7 @@
 /** The app's side of the admin API. */
 import type { LogLine } from "../core/runlog";
 import type { Ticket } from "../core/tickets";
-import type { PlannedTicket, Spec } from "../core/result";
+import type { OwnerStep, PlannedTicket, Spec } from "../core/result";
 import type { Occurrence, Problem, ProblemStatus } from "../core/problems";
 import type { Pause, Spent } from "../core/caps";
 import type { DiffLine, ProjectDetail as ProjectFile } from "../server/projects";
@@ -10,7 +10,7 @@ import type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, 
 import type { Period } from "../core/usage-time";
 import type { PlanPriceResponse, UsageResponse } from "../server/usage";
 
-export type { Board, DiffLine, Item, LogLine, Occurrence, Pause, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
+export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
 export type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, Period, PlanPriceResponse, TopTicket, UsageReport, UsageResponse, UsageSums, UsageTotals };
 export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
@@ -51,6 +51,8 @@ export const project = (name: string) => get<ProjectDetail>(`/api/projects/${enc
 export const addTicket = (t: { project: string; title: string; body?: string; accept?: string }) => post<{ ticket: Ticket }>("/api/tickets", t);
 export const addIdea = (text: string) => post<{ ticket: Ticket }>("/api/ideas", { text });
 export const sendBack = (id: number, note: string) => post(`/api/tickets/${id}/send-back`, { note });
+/** Answer the step a ticket's agent asked you for: done, with what you pasted back, or not, with why. */
+export const answerStep = (id: number, done: boolean, text: string) => post(`/api/tickets/${id}/owner-step`, { done, text });
 export const reject = (id: number) => post(`/api/tickets/${id}/reject`);
 export const approve = (id: number) => post(`/api/tickets/${id}/approve`);
 export const park = (id: number, why: string) => post(`/api/tickets/${id}/park`, why.trim() === "" ? {} : { why });
