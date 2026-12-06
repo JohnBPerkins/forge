@@ -24,7 +24,7 @@ import type { Io } from "../cli";
 import { loadConfig } from "../core/config";
 import type { Health } from "../core/health";
 import pkg from "../../package.json" with { type: "json" };
-import { forgeCommand, lookupAccount, UNIT_NAME, type Account } from "./service";
+import { forgeCommand, lookupAccount, MAIN, STAGING, type Account, type Target } from "./service";
 
 /** Where releases come from: package.json's `repository`, as `github:<owner>/<repo>`. */
 export const RELEASE_REPO = String((pkg as { repository?: string }).repository ?? "").replace(/^github:/, "");
@@ -149,16 +149,18 @@ async function waitForHealth(deps: UpdateDeps, port: number): Promise<Health | n
   }
 }
 
-const USAGE = "Usage: sudo forge update <tag> [--user forge]   e.g. forge update v0.1.0";
+const USAGE = "Usage: sudo forge update <tag> [--user forge] [--staging]   e.g. forge update v0.1.0";
 
 export async function update(args: string[], io: Io, deps: UpdateDeps = realUpdateDeps()): Promise<number> {
   let tag: string | undefined;
   let user = "forge";
+  let t: Target = MAIN;
   try {
-    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { user: { type: "string" } } });
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { user: { type: "string" }, staging: { type: "boolean" } } });
     if (positionals.length !== 1) throw new Error("give one release tag");
     tag = positionals[0];
     user = values.user ?? "forge";
+    if (values.staging === true) t = STAGING;
   } catch (e) {
     io.err(`forge update: ${(e as Error).message}\n${USAGE}`);
     return 1;
@@ -167,9 +169,13 @@ export async function update(args: string[], io: Io, deps: UpdateDeps = realUpda
     io.err(`forge update: "${tag}" isn't a release tag like v0.1.0\n${USAGE}`);
     return 1;
   }
-  const binary = deps.binary;
-  if (binary === null) {
+  if (deps.binary === null) {
     io.err("forge update: this Forge runs from a checkout, not an installed binary; there's nothing to replace");
+    return 1;
+  }
+  const binary = t.binary(deps.binary);
+  if (!existsSync(binary)) {
+    io.err(`forge update: ${binary} isn't there; set staging up with "sudo forge install --staging" first (docs/validator.md)`);
     return 1;
   }
   if (!deps.isRoot()) {
@@ -181,7 +187,8 @@ export async function update(args: string[], io: Io, deps: UpdateDeps = realUpda
     io.err(`forge update: no user "${user}"`);
     return 1;
   }
-  const home = join(account.home, ".forge");
+  const home = join(account.home, t.dir);
+  const unit = t.unit;
   const tokenFile = join(home, "secrets", "github-token");
   const token = existsSync(tokenFile) ? (await Bun.file(tokenFile).text()).trim() : undefined;
 
@@ -194,8 +201,9 @@ export async function update(args: string[], io: Io, deps: UpdateDeps = realUpda
     io.err(`forge update: ${(e as Error).message}`);
     return 1;
   }
-  if (release.prerelease) {
-    io.err(`forge update: ${tag} is a pre-release, for trying out first; mark it a full release on GitHub to install it here. Nothing was changed.`);
+  // Staging is where a pre-release is tried; the main Forge takes full releases only.
+  if (release.prerelease && t !== STAGING) {
+    io.err(`forge update: ${tag} is a pre-release, for trying out first; try it on staging (forge update ${tag} --staging), then mark it a full release on GitHub to install it here. Nothing was changed.`);
     return 1;
   }
   const want = release.sums
@@ -218,10 +226,10 @@ export async function update(args: string[], io: Io, deps: UpdateDeps = realUpda
   io.out(`checksum matches; ${deps.asset} is forge ${newVersion}`);
 
   // 2. Drain: stopping the service waits up to 30 minutes for running tickets.
-  const installed = deps.systemctl(["is-enabled", UNIT_NAME]).code === 0;
+  const installed = deps.systemctl(["is-enabled", unit]).code === 0;
   if (installed) {
-    io.out(`stopping ${UNIT_NAME} (running tickets get up to 30 minutes to finish)`);
-    const stop = deps.systemctl(["stop", UNIT_NAME]);
+    io.out(`stopping ${unit} (running tickets get up to 30 minutes to finish)`);
+    const stop = deps.systemctl(["stop", unit]);
     if (stop.code !== 0) {
       io.err(`forge update: systemctl stop failed: ${stop.out}; nothing else was changed`);
       return 1;
@@ -251,31 +259,31 @@ export async function update(args: string[], io: Io, deps: UpdateDeps = realUpda
 
   // 5. Start again, and keep the release only if its health check passes.
   if (installed) {
-    const start = deps.systemctl(["start", UNIT_NAME]);
-    if (start.code !== 0) return rollBack(io, deps, { binary, kept, state, backup, oldVersion }, `systemctl start failed: ${start.out}`);
-    io.out(`started ${UNIT_NAME}; waiting for its health check`);
+    const start = deps.systemctl(["start", unit]);
+    if (start.code !== 0) return rollBack(io, deps, { unit, binary, kept, state, backup, oldVersion }, `systemctl start failed: ${start.out}`);
+    io.out(`started ${unit}; waiting for its health check`);
     let port: number;
     try {
       port = loadConfig(home).admin_port;
     } catch (e) {
-      return rollBack(io, deps, { binary, kept, state, backup, oldVersion }, `can't read config.yaml for the admin port: ${(e as Error).message}`);
+      return rollBack(io, deps, { unit, binary, kept, state, backup, oldVersion }, `can't read config.yaml for the admin port: ${(e as Error).message}`);
     }
     const h = await waitForHealth(deps, port);
-    if (h === null || !h.ready) return rollBack(io, deps, { binary, kept, state, backup, oldVersion }, `no passing health check within ${Math.round(deps.healthWaitMs / 60_000)} minutes${h === null ? " (it didn't answer)" : ""}`);
+    if (h === null || !h.ready) return rollBack(io, deps, { unit, binary, kept, state, backup, oldVersion }, `no passing health check within ${Math.round(deps.healthWaitMs / 60_000)} minutes${h === null ? " (it didn't answer)" : ""}`);
     if (!h.ok) {
       const failed = h.checks.filter((c) => !c.ok).map((c) => `${c.name}: ${c.detail}`);
-      return rollBack(io, deps, { binary, kept, state, backup, oldVersion }, `its health check failed: ${failed.join("; ")}`);
+      return rollBack(io, deps, { unit, binary, kept, state, backup, oldVersion }, `its health check failed: ${failed.join("; ")}`);
     }
     io.out(`health check passed: ${h.checks.map((c) => c.name).join(", ")}`);
   }
-  io.out(`to put the old one back: sudo mv ${kept} ${binary} && sudo systemctl restart ${UNIT_NAME}`);
+  io.out(`to put the old one back: sudo mv ${kept} ${binary} && sudo systemctl restart ${unit}`);
   return 0;
 }
 
 /** Put the old binary and the state.db backup back, and start that. Returns the exit code for a failed update. */
-function rollBack(io: Io, deps: UpdateDeps, f: { binary: string; kept: string; state: string; backup: string; oldVersion: string }, why: string): number {
+function rollBack(io: Io, deps: UpdateDeps, f: { unit: string; binary: string; kept: string; state: string; backup: string; oldVersion: string }, why: string): number {
   io.err(`forge update: ${why}; rolling back to forge ${f.oldVersion}`);
-  deps.systemctl(["stop", UNIT_NAME]);
+  deps.systemctl(["stop", f.unit]);
   copyFileSync(f.kept, f.binary);
   // The new release may have migrated state.db; the old one gets the copy made before it started.
   if (existsSync(f.backup)) {
@@ -284,7 +292,7 @@ function rollBack(io: Io, deps: UpdateDeps, f: { binary: string; kept: string; s
     for (const extra of ["-wal", "-shm"]) rmSync(`${f.state}${extra}`, { force: true });
     chownSync(f.state, st.uid, st.gid);
   }
-  const start = deps.systemctl(["start", UNIT_NAME]);
+  const start = deps.systemctl(["start", f.unit]);
   if (start.code !== 0) {
     io.err(`forge update: rolled back, but systemctl start failed: ${start.out}`);
     return 1;
