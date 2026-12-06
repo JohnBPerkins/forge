@@ -1,11 +1,11 @@
 /**
  * API-equivalent cost of a model call, from Anthropic's first-party price list.
  * On a subscription nothing is billed per token; this is what the same work
- * would cost on an API key, which is what spend limits and `forge usage` count.
+ * would cost on an API key, which is what spend limits and the Usage screen count.
  *
  * Source: https://platform.claude.com/docs/en/about-claude/pricing
  */
-export const PRICES_CHECKED = "2026-12-03";
+export const PRICES_CHECKED = "2026-12-05";
 
 /** USD per million tokens. */
 export interface Price {
