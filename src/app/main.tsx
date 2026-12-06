@@ -869,6 +869,11 @@ function Plan({ item }: { item: Item }) {
             <p class="sub">{c.accept === null ? "No acceptance command" : <>Done when <code>{c.accept}</code> passes</>}</p>
             {c.depends_on.length > 0 && <p class="sub">After {c.depends_on.map((k) => plan.find((x) => x.key === k)?.title ?? k).join(", ")}</p>}
             {(c.owner_step ?? null) !== null && <p class="sub">Needs you partway: {c.owner_step}</p>}
+            {(c.hosts ?? []).length > 0 && (
+              <p class="sub">
+                Also reaches {(c.hosts ?? []).map((h) => <><code>{h.host}</code> ({h.why})</>).reduce<ComponentChildren[]>((a, x, i) => (i === 0 ? [x] : [...a, ", ", x]), [])}
+              </p>
+            )}
           </li>
         ))}
       </ol>
