@@ -81,7 +81,7 @@ describe("intake", () => {
   });
 
   test("a note from Send back reaches the next intake", () => {
-    const idea = { id: 3, type: "idea" as const, project: "", title: "t", body: "An idea.", accept: null, state: "running" as const, reason: null, note: "Use the blog, not the docs.", priority: 0, spec: null, parent_id: null, depends_on: "[]", paths: "[]", plan: null, why: null, size: null, tags: "[]", links: "[]", revisit_on: null, depth: 0, unblocked_at: null, job: null, owner_step: null, created_at: "", updated_at: "" };
+    const idea = { id: 3, type: "idea" as const, project: "", title: "t", body: "An idea.", accept: null, state: "running" as const, reason: null, note: "Use the blog, not the docs.", priority: 0, spec: null, parent_id: null, depends_on: "[]", paths: "[]", plan: null, why: null, size: null, tags: "[]", links: "[]", revisit_on: null, depth: 0, unblocked_at: null, job: null, owner_step: null, split: null, created_at: "", updated_at: "" };
     const prompt = buildIntakePrompt("# Turn an idea into a spec", idea, []);
     expect(prompt).toContain("## Note from the owner");
     expect(prompt).toContain("Use the blog, not the docs.");

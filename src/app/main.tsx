@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { checkLine, type CheckResult } from "../checks/types";
 import * as api from "./api";
 import { Usage } from "./usage";
-import type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
+import type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
 
 type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | "usage" | `p:${string}`;
 /** A ticket id, or "rules" for a project's rules. */
@@ -729,12 +729,18 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
       </>
     );
   } else if (item.kind === "needs_you") {
-    // An epic whose plan is waiting: approving it queues its tickets.
-    const approvable = item.type === "epic" && item.plan !== null;
+    // An epic whose plan is waiting: approving it queues its tickets, or a split's epics.
+    const approvable = item.type === "epic" && (item.plan !== null || item.split !== null);
     actions = (
       <>
         {approvable && (
-          <button type="button" class="btn primary" disabled={busy} title="Queue the plan's tickets; they run without asking you again" onClick={() => act(() => api.approve(item.id))}>
+          <button
+            type="button"
+            class="btn primary"
+            disabled={busy}
+            title={item.split !== null ? "Queue the epics; each is planned once the ones before it have merged, and its plan comes to you" : "Queue the plan's tickets; they run without asking you again"}
+            onClick={() => act(() => api.approve(item.id))}
+          >
             Approve
           </button>
         )}
@@ -870,6 +876,26 @@ function Plan({ item }: { item: Item }) {
   );
 }
 
+/** A split: the epics a spec too big for one epic becomes, in order. */
+function Split({ item }: { item: Item }) {
+  const split = JSON.parse(item.split!) as PlannedEpic[];
+  return (
+    <section class="block">
+      <h3>The plan: split into {split.length} epics</h3>
+      <p class="sub">Too big for one epic. Each is planned on its own once the epics it comes after have merged, and its plan comes to you.</p>
+      <ol class="plan">
+        {split.map((e) => (
+          <li>
+            <strong>{e.title}</strong>
+            <p class="pre">{e.body}</p>
+            {e.depends_on.length > 0 && <p class="sub">After {e.depends_on.map((k) => split.find((x) => x.key === k)?.title ?? k).join(", ")}</p>}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 /** An idea's spec from intake, and the idea it came from. */
 function IdeaSpec({ item }: { item: Item }) {
   const spec = item.spec === null ? null : (JSON.parse(item.spec) as Spec);
@@ -928,6 +954,7 @@ function NeedsYou({ item, d, note, setNote }: { item: Item; d: TicketDetail | nu
       )}
       {(item.type === "idea" || item.type === "epic") && <IdeaSpec item={item} />}
       {item.plan !== null && <Plan item={item} />}
+      {item.split !== null && <Split item={item} />}
       {d !== null && <Checks checks={d.checks} />}
       <div class="note-box">
         <label for="note">Note for the next agent</label>

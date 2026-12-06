@@ -101,6 +101,18 @@ db.run("UPDATE tickets SET plan = ? WHERE id = ?", [
   epic,
 ]);
 transition(db, epic, "needs_you", "plan ready: 2 tickets", ago(22));
+// Phase 4: an idea too big for one epic, split into epics that wait for approval.
+const big = addIdea(db, "Do the rest of Phase 4.", ago(26)).id;
+setSpec(db, big, { project: "forge", new_project: null, title: "The rest of Phase 4", body: "Every unticked task in docs/phase-4.md." }, ago(25));
+db.run("UPDATE tickets SET type = 'epic', split = ? WHERE id = ?", [
+  JSON.stringify([
+    { key: "focus", title: "Focus queue", body: "One decision at a time, ordered by what it unblocks (task 4).", depends_on: [] },
+    { key: "briefs", title: "Briefs and daily summaries", body: "A brief beside every decision (task 5).", depends_on: ["focus"] },
+  ]),
+  big,
+]);
+transition(db, big, "running", undefined, ago(24));
+transition(db, big, "needs_you", "plan ready: split into 2 epics", ago(21));
 // Phase 4: a ticket whose agent stopped for something only the owner can do.
 const stepped = addTicket(db, { project: "forge", title: "Record the sbx version in the notes" }, ago(33)).id;
 transition(db, stepped, "running", undefined, ago(32));

@@ -8,11 +8,11 @@
 - the main project runs on Forge alongside the old pipeline, reviewed and approved from the app;
 - a PR is reviewed and approved inside Forge, and GitHub counts the approval;
 - the owner works through Needs you in focus mode, each decision with a brief;
-- the tasks after 15–17 are done as Forge tickets, with owner steps wherever a machine or setting outside the repo is involved.
+- the tasks after 15–18 can be done as Forge tickets, with owner steps wherever a machine or setting outside the repo is involved.
 
 ## Scope
 
-In: the settings window, the Usage screen, the phone view and notifications, the focus queue and briefs, the diff viewer and PR review, typed artifacts (quiz and report), the Schedules screen and owner-defined jobs, the rest of the GitHub App, server hardening, staging and updates, model-key handling, app tests and UI property testing for Forge's own app, the main project's setup; and what Forge needs to do its own work: owner steps, network per ticket and reading the web, CI changes on approved tickets.
+In: the settings window, the Usage screen, the phone view and notifications, the focus queue and briefs, the diff viewer and PR review, typed artifacts (quiz and report), the Schedules screen and owner-defined jobs, the rest of the GitHub App, server hardening, staging and updates, model-key handling, app tests and UI property testing for Forge's own app, the main project's setup; and what Forge needs to do its own work: owner steps, network per ticket and reading the web, CI changes on approved tickets, turning a big idea into several epics.
 
 Out:
 - turning off the old pipeline (Phase 5);
@@ -22,7 +22,7 @@ Out:
 
 ## Tasks
 
-**Order (decided 2026-12-05):** Forge should be able to do anything done here by hand, at a larger scale. The difference so far is plumbing, so tasks 15–17 come first, then task 11 (staging and rollback, so a bad change to Forge's own update path costs a rollback, not the server), then the rest as Forge tickets. Before these, the forge project's manifest lists Forge's security code as `always_needs_you` (`templates/`, `src/runner/`, `src/agents/`, `src/git/`, `src/checks/`, `src/core/egress.ts`, `src/core/control.ts`, `src/commands/update.ts`, `.github/`, `AGENTS.md`, `test/security/`), so agent changes there are flagged the way the owner reviews hand-made ones.
+**Order (decided 2026-12-05):** Forge should be able to do anything done here by hand, at a larger scale. The difference so far is plumbing, so tasks 15–18 come first, then task 11 (staging and rollback, so a bad change to Forge's own update path costs a rollback, not the server), then the rest as Forge tickets. Before these, the forge project's manifest lists Forge's security code as `always_needs_you` (`templates/`, `src/runner/`, `src/agents/`, `src/git/`, `src/checks/`, `src/core/egress.ts`, `src/core/control.ts`, `src/commands/update.ts`, `.github/`, `AGENTS.md`, `test/security/`), so agent changes there are flagged the way the owner reviews hand-made ones.
 
 - [ ] **1. Settings window**
   General (sandbox count, stop all agents), Keys (write-only: show the last four characters and replace in place), Access. Keys are stored in a file readable only by Forge's user, or the Keychain on a Mac. Access asks the owner to sign in again before raising a limit or loosening a permission.
@@ -93,3 +93,9 @@ Out:
 - [ ] **17. CI changes on approved tickets**
   Rule 5 gains one exception: a ticket the owner approved to change CI. The owner grants it per ticket, never per project, at plan or ticket approval; the planner can ask for it with a reason. With the grant, the guard hook lets the run edit `.github/workflows/`, the CI guard passes the change but flags it, and the PR always waits for the owner with the workflow diff shown first. The GitHub App keeps Workflows at No access, so GitHub still refuses workflow changes from every other run. A granted ticket's push uses a separate credential with Workflows write, used for nothing else: choose a second App or a fine-grained token, and record why. Update AGENTS.md rule 5 and the plan's rules to match. The CI-guard security tests change, so say so plainly in the PR (rule 6).
   *Done when:* a run without the grant that touches `.github/workflows/` still fails its checks, a run with it passes and its PR is flagged for the owner, and the separate credential is used for that push and no other.
+
+- [x] **18. Big ideas become several epics**
+  An idea too big for one epic ("the rest of Phase 4", say) is split by the planner, the only stage that reads the code, into epics instead of tickets. Each has its own spec and the epics it comes after. Plan review and the owner see the split. Approving it queues each part as an epic of its own, and a part is planned only once the parts before it have merged, so its planner reads their code. Each part's plan comes to the owner as usual.
+  *Done when:* a plan can be a list of epics, approving it queues them in order, and a later part isn't planned until the earlier parts' pull requests have merged.
+  *Changed:* added 2026-12-05 at the owner's request. The split is `epics` in the plan's result.json, in place of `children` and never with them, stored in `tickets.split` (migration 15). Parts are epics with the big epic as their parent. A part counts as landed once its plan is approved, its tickets are done or closed, and every PR it and its tickets opened has merged. A part has its own spend limit rather than its parent's. A split goes one level deep: a part that splits again stops in Needs you.
+

@@ -145,6 +145,20 @@ tickets that an implementer can each finish in one run. For each ticket give:
 
 Put shared types or schema changes in their own small ticket that others depend on.
 
+If the spec is too big for one epic (more than about eight tickets, or parts
+that should be merged and checked before the next is planned), split it into
+epics instead: return \`epics\` and no \`children\`. Give each a \`key\`, a
+\`title\`, a \`body\` that is that part's spec (what changes, why, and how anyone
+will know it works) and \`depends_on\`. Each epic is planned on its own, from the
+code as it is once the epics it depends on have merged:
+
+\`\`\`json
+"epics": [
+  { "key": "schema", "title": "Store feeds per site", "body": "...", "depends_on": [] },
+  { "key": "ui", "title": "Show feeds in the app", "body": "...", "depends_on": ["schema"] }
+]
+\`\`\`
+
 When you are done, write \`.forge/result.json\` in this folder:
 
 \`\`\`json
@@ -202,7 +216,9 @@ Read the plan below against the spec and the code. Check that the tickets cover
 the spec and nothing more, that each can be finished in one run, that their
 paths are complete (two tickets whose paths overlap never run at once), that
 each acceptance command would really show the ticket is done, and that the
-dependencies are right.
+dependencies are right. If the plan splits the work into epics instead, check
+that together they cover the spec, that each can be planned, merged and checked
+on its own, and that the order is right.
 
 ${REVIEW_RESULT("plan_review")}
 
