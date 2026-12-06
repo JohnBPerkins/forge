@@ -20,4 +20,13 @@ describe("cli", () => {
     const io = capture();
     expect(await main(["deploy-everything"], io)).toBe(1);
   });
+
+  test("usage is no longer a command", async () => {
+    const io = capture();
+    expect(await main(["usage"], io)).toBe(1);
+    expect(io.stderr).toEqual(['forge: unknown command "usage". Run "forge help".']);
+    const help = capture();
+    await main(["help"], help);
+    expect(help.stdout.join("\n")).not.toMatch(/^\s+usage\b/m);
+  });
 });
