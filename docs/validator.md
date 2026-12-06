@@ -47,7 +47,8 @@ With a personal token, Forge's pull requests come from you, and GitHub never let
    github_app_id: 123456                      # the App ID from step 2
    ```
 
-5. Restart Forge (`sudo systemctl restart forge`). Each clone, push, PR and repo check now uses a token for that one repo, minted when needed and good for an hour. Then delete the `.pem` from your Mac, remove `~/.forge/secrets/github-token`, and revoke that token on GitHub. A control repo with its own `control-token` keeps using it; without one, Forge pulls the control repo with the App.
+5. Optional, for tickets you allow to change CI (Phase 4 task 17): make a fine-grained token on the repos Forge works on with **Contents: Read and write** and **Workflows: Read and write**, and put it in `~/.forge/secrets/ci-token` (mode 600), as in step 4. Forge uses it only to push a ticket's change to `.github/workflows/` when you allowed that ticket to make one. Everything else keeps using the App, which still can't change workflows. Without the file, such a ticket stops in Needs you before anything is pushed.
+6. Restart Forge (`sudo systemctl restart forge`). Each clone, push, PR and repo check now uses a token for that one repo, minted when needed and good for an hour. Then delete the `.pem` from your Mac, remove `~/.forge/secrets/github-token`, and revoke that token on GitHub. A control repo with its own `control-token` keeps using it; without one, Forge pulls the control repo with the App.
 
 ### The ruleset
 
