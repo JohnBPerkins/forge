@@ -21,6 +21,8 @@ export function describe(e: ForgeEvent): string[] {
       return [d.note !== null && d.note !== undefined ? `sent back with a note: ${s(d.note)}` : "sent back"];
     case "ticket.owner_step_answered":
       return [d.done === true ? "you did the step it asked for; it's back in the queue" : "you couldn't do the step it asked for; it's back in the queue"];
+    case "network.granted":
+      return [`its sandboxes may also reach ${(d.hosts as string[]).join(", ")}, granted with its plan`];
     case "ticket.run_next":
       return ["moved to the front of the queue"];
     case "ticket.stop":

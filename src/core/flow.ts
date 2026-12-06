@@ -33,7 +33,7 @@ import { mergeIntoEpic } from "../git/epic-branch";
 import { epicBranch } from "../git/push";
 import { agentFor, STAGES, type StageName } from "./stages";
 import { endRun, startRun, type Run, type RunState } from "./runs";
-import { getTicket, setOwnerStep, transition, type Ticket } from "./tickets";
+import { getTicket, hostsOf, setOwnerStep, transition, type Ticket } from "./tickets";
 import { headroom, pauseAtCap, type Headroom } from "./caps";
 import { checkProject } from "../checks/repo-check";
 import { agentEgress, checkEgress } from "./egress";
@@ -252,7 +252,10 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     // Step up to the larger model after repeated check failures, or for always-needs-you paths (task 9).
     const chosen = implementAgent(db, ticket, manifest);
     if (chosen.why !== null) recordEvent(db, { kind: "model.step_up", ticketId, runId: run.id, data: { model: chosen.agent.model, why: chosen.why } });
-    const plan = planFor(deps, ws, manifest, "implement");
+    // Hosts the owner granted this ticket with its plan (task 16), in its agent and check sandboxes alone.
+    const granted = hostsOf(ticket).map((h) => h.host);
+    if (granted.length > 0) recordEvent(db, { kind: "network.granted", ticketId, runId: run.id, data: { hosts: granted } });
+    const plan = planFor(deps, ws, manifest, "implement", granted);
     // A job's ticket keeps to the job's own per-run budget, if that's lower.
     const jobUsd = jobBudget(deps.home, ticket);
     const agent = await runAgent(deps, run, { ...plan, agent: chosen.agent, spendUsd: Math.min(plan.spendUsd, jobUsd ?? Infinity) });
@@ -297,7 +300,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       runner: deps.runner,
       ws,
       commits,
-      egress: checkEgress(manifest),
+      egress: checkEgress(manifest, granted),
       paths: { never_touch: manifest.never_touch, always_needs_you: manifest.always_needs_you },
       accept: ticket.accept,
       ...SANDBOX_CAPS,
@@ -405,13 +408,13 @@ export interface AgentPlan {
   caps: () => Headroom[];
 }
 
-/** A stage's plan from its project's manifest. */
-function planFor(deps: FlowDeps, ws: Workspace, manifest: Manifest, stage: StageName): AgentPlan {
+/** A stage's plan from its project's manifest, with any hosts the owner granted the ticket. */
+function planFor(deps: FlowDeps, ws: Workspace, manifest: Manifest, stage: StageName, granted: readonly string[] = []): AgentPlan {
   return {
     root: ws.root,
     ticketId: ws.ticketId,
     project: manifest.project,
-    egress: agentEgress(manifest, deps.agent.hosts),
+    egress: agentEgress(manifest, deps.agent.hosts, granted),
     agent: agentFor(stage, manifest),
     minutes: manifest.limits.minutes_per_run,
     spendUsd: manifest.limits.spend_per_run_usd,
