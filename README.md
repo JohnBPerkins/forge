@@ -18,7 +18,7 @@ bun run forge -- help
 
 ## Releasing
 
-- Push a version tag to release: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+- To release, run the release workflow from the Actions tab on main with a version (`vX.Y.Z`), or push that tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. Either way it opens a draft release to publish.
 - The release workflow stamps the tag's version into the binaries and opens a draft release, which the owner publishes.
 - `package.json` stays at `0.0.0-dev`. Don't bump it.
 - Update the validator with `sudo forge update vX.Y.Z`.

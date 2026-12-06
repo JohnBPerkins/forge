@@ -1,11 +1,19 @@
 name: release
 
-# Pushing a version tag (v0.1.0) builds Forge's binaries and opens a draft
-# release with them and their checksums. The tag is the version: the build
-# stamps it in, so no version bump is needed. Publishing the draft is done by hand.
+# Pushing a version tag (v0.1.0), or running this from the Actions tab on main
+# with a version, builds Forge's binaries and opens a draft release with them
+# and their checksums. The version is the tag: the build stamps it in, so no
+# version bump is needed. A run from the Actions tab makes the tag on main's
+# commit when the draft is published. Publishing the draft is done by hand.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, like v0.1.7"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -15,8 +23,22 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # to create the draft release
+    env:
+      TAG: ${{ inputs.version || github.ref_name }}
     steps:
+      - name: Check the version and branch
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$TAG isn't a version like v1.2.3"; exit 1; }
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::release from main, not $GITHUB_REF_NAME"; exit 1
+          fi
       - uses: actions/checkout@v4
+      - name: Check the version isn't taken
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [[ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]]; then
+            echo "::error::$TAG is already a tag; pick the next version"; exit 1
+          fi
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
@@ -28,13 +50,13 @@ jobs:
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tgz" | sha256sum -c -
           sudo tar -xzf /tmp/gitleaks.tgz -C /usr/local/bin gitleaks
       - run: bun test
-      - run: bun run release --tag "$GITHUB_REF_NAME" --templates
+      - run: bun run release --tag "$TAG" --templates
       - name: Check the checksums and the Linux binary
         working-directory: dist/release
         run: |
           sha256sum -c SHA256SUMS
-          test "$(./forge-linux-x64 version)" = "${GITHUB_REF_NAME#v}"
+          test "$(./forge-linux-x64 version)" = "${TAG#v}"
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --draft --title "Forge $GITHUB_REF_NAME" --generate-notes dist/release/*
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --draft --title "Forge $TAG" --generate-notes dist/release/*
