@@ -2,7 +2,7 @@
 
 > Final, 2026-12-05. Revised after Phases 1 and 2, with items pulled in from `docs/backlog.md`. The HTTP server, the app's scaffold and its main window were built in Phase 2; the GitHub App's installation tokens came early, in Phase 2 task 9.
 
-**Goal:** the owner runs everything from the app on the Mac or the phone, decisions arrive one at a time with what's needed to make them, review happens inside Forge, the server is hardened and updates itself safely, and Forge can do any of its own work (including this phase's). The main project's move onto Forge is deferred until the owner onboards it (task 14, decided 2026-12-06).
+**Goal:** the owner runs everything from the app on the Mac or the phone, decisions arrive one at a time with what's needed to make them, review happens inside Forge, the server is hardened and updates itself safely, and Forge can do any of its own work (including this phase's).
 
 **Done when:**
 - a PR is reviewed and approved inside Forge, and GitHub counts the approval;
@@ -156,11 +156,6 @@ Out:
   - **Planted bug:** a broken Park button is found on the first run and shrunk to the one step "press Park".
   - **Real sandboxes:** CI's `security-sandboxes` job now also runs `test/integration` (the runner contract and egress). The Claude Code test stays on validator, since it needs a model login.
   - **Not done:** the macOS local-mode nightly run waits for local mode on the Mac, which isn't built.
-
-- [ ] **14. The main project's setup** (deferred, 2026-12-06)
-  *Deferred:* the main project is mostly paused. The owner will onboard it when ready, so this task, task 12's API-key work it depends on, and Phase 5's move off the old pipeline wait until then. As written:
-  Write the main project's manifest in the control repo with its always-needs-you list, starting limits, models per stage and MCP servers, on an API key through task 12. Fix every gap Forge's repo check reports for its repos. Start the parallel run: new work for the main project goes to Forge while the old pipeline finishes what it already has.
-  *Done when:* the manifest validates, the repo check passes on every repo of the main project, and its first ticket ships as a PR reviewed in Forge.
 
 - [x] **15. Owner steps**
   A stage can stop and hand the owner a step Forge can't do itself: commands to run on a named machine, a setting to change on GitHub, something to try on the phone. The step says what to do and what to paste back. The ticket waits in Needs you showing the step, a box for the result, and Done or Can't do. The answer goes into the next run's prompt, and the work carries on from the same branch. Forge never runs an owner step itself. The planner can plan a ticket that is only an owner step (a check on validator, say), and plan approval shows which tickets will need one.
