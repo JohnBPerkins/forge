@@ -31,7 +31,8 @@ export function runnerContract(label: string, make: () => ContractSetup, timeout
     function spec(setup: ContractSetup, over: Partial<SandboxSpec> = {}): SandboxSpec {
       const mount = join(tempDir(), "run");
       mkdirSync(mount);
-      const name = `forge-contract-${process.pid}-${n++}`;
+      // A name Forge's runners own (forge-run-<digits>), large enough not to meet a real run's id.
+      const name = `forge-run-${process.pid}${String(n++).padStart(4, "0")}`;
       cleanup.push(() => setup.runner.stop(name));
       return { name, mount, egress: [], cpus: 1, memoryGb: 1, env: {}, ...over };
     }

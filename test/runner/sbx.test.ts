@@ -77,6 +77,16 @@ describe("SbxRunner commands", () => {
     expect(await other.list()).toEqual(["forge-run-6"]);
   });
 
+  test("the main Forge and a staging one each list only their own sandboxes", async () => {
+    const { bin } = fakeSbx();
+    const main = new SbxRunner([], bin);
+    const staging = new SbxRunner([], bin, undefined, "staging");
+    await main.start({ name: "forge-run-6", mount: tempDir(), egress: [], cpus: 1, memoryGb: 1, env: {} });
+    await staging.start({ name: "forge-staging-run-6", mount: tempDir(), egress: [], cpus: 1, memoryGb: 1, env: {} });
+    expect(await main.list()).toEqual(["forge-run-6"]);
+    expect(await staging.list()).toEqual(["forge-staging-run-6"]);
+  });
+
   test("a sandbox whose allowlist can't be set is removed again", async () => {
     const { bin, calls } = fakeSbx("FAKE_SBX_FAIL_POLICY=1");
     const runner = new SbxRunner([], bin);

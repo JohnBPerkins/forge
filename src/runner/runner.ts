@@ -62,6 +62,25 @@ export interface Runner {
 
 export const SANDBOX_PREFIX = "forge-";
 
+/**
+ * Which Forge on this machine (Phase 4 task 11): the main one, or a staging
+ * one with its own data folder and port. Their sandboxes are named apart, and
+ * each only ever lists, recovers and stops its own.
+ */
+export type Instance = "production" | "staging";
+
+const prefixOf = (instance: Instance) => (instance === "staging" ? `${SANDBOX_PREFIX}staging-` : SANDBOX_PREFIX);
+
+/** A sandbox's name: `forge-run-12`, or `forge-staging-run-12` on staging; `forge-health` has no number. */
+export function sandboxName(instance: Instance, kind: "run" | "check" | "health", id?: number): string {
+  return `${prefixOf(instance)}${kind}${id === undefined ? "" : `-${id}`}`;
+}
+
+/** Whether a sandbox is this instance's: an exact match, so the main Forge never touches staging's or the other way round. */
+export function ownsSandbox(instance: Instance, name: string): boolean {
+  return new RegExp(`^${prefixOf(instance)}((run|check)-\\d+|health)$`).test(name);
+}
+
 export class SandboxSpecError extends Error {
   override name = "SandboxSpecError";
 }
