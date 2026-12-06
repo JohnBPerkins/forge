@@ -42,9 +42,11 @@ export function staticCredentials(token: string): Credentials {
   return { token: async () => token };
 }
 
-/** A personal token from `secrets/github-token`. */
+/** A personal token from `secrets/github-token`, read at each use so a replaced one takes effect at once. */
 export function fileCredentials(home: string): Credentials {
-  return staticCredentials(readSecret(home, "github-token", "a fine-grained GitHub token"));
+  const read = () => readSecret(home, "github-token", "a fine-grained GitHub token");
+  read(); // missing or unsafe: say so at startup
+  return { token: async () => read() };
 }
 
 export const APP_KEY_FILE = "github-app.pem";
@@ -71,9 +73,12 @@ const REFRESH_MS = 5 * 60_000;
 export class AppCredentials implements Credentials {
   private readonly cache = new Map<string, { token: string; expires: number }>();
 
+  private key: string | null = null;
+
   constructor(
     private readonly appId: number,
-    private readonly privateKey: string,
+    /** The key, or how to read it: read at each use, so a key replaced in Settings takes effect at once. */
+    private readonly privateKey: string | (() => string),
     private readonly api = "https://api.github.com",
     private readonly fetchFn: Fetch = fetch,
     private readonly now: () => number = Date.now,
@@ -84,7 +89,15 @@ export class AppCredentials implements Credentials {
     const at = Math.floor(this.now() / 1000);
     const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
     const unsigned = `${part({ alg: "RS256", typ: "JWT" })}.${part({ iat: at - 60, exp: at + 540, iss: String(this.appId) })}`;
-    return `${unsigned}.${createSign("RSA-SHA256").update(unsigned).sign(this.privateKey).toString("base64url")}`;
+    return `${unsigned}.${createSign("RSA-SHA256").update(unsigned).sign(this.currentKey()).toString("base64url")}`;
+  }
+
+  /** The key now; a new one drops the tokens minted with the old. */
+  private currentKey(): string {
+    const key = typeof this.privateKey === "string" ? this.privateKey : this.privateKey();
+    if (this.key !== null && key !== this.key) this.cache.clear();
+    this.key = key;
+    return key;
   }
 
   private async call(method: string, path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> | null }> {
@@ -103,6 +116,7 @@ export class AppCredentials implements Credentials {
   }
 
   async token(repo: string): Promise<string> {
+    this.currentKey();
     const cached = this.cache.get(repo);
     if (cached !== undefined && cached.expires - REFRESH_MS > this.now()) return cached.token;
     const [, name] = repo.split("/");
@@ -125,7 +139,9 @@ export class AppCredentials implements Credentials {
 /** The credentials config.yaml asks for. Throws TokenError when a secret file is missing or unsafe. */
 export function loadCredentials(home: string, config: { token_source: "file" | "github-app"; github_app_id: number | null }): Credentials {
   if (config.token_source === "file") return fileCredentials(home);
-  return new AppCredentials(config.github_app_id!, readSecret(home, APP_KEY_FILE, "the GitHub App's private key"));
+  const read = () => readSecret(home, APP_KEY_FILE, "the GitHub App's private key");
+  read(); // missing or unsafe: say so at startup
+  return new AppCredentials(config.github_app_id!, read);
 }
 
 /** The token for cloning or pushing `url`: only github.com https URLs get one. */
