@@ -12,7 +12,7 @@
 
 ## Scope
 
-In: the settings window, the Usage screen, the phone view and notifications, the focus queue and briefs, the diff viewer and PR review, typed artifacts (quiz and report), the Schedules screen and owner-defined jobs, the rest of the GitHub App, server hardening, staging and updates, model-key handling, app tests and UI property testing for Forge's own app, the main project's setup; and what Forge needs to do its own work: owner steps, network per ticket and reading the web, CI changes on approved tickets, turning a big idea into several epics.
+In: the settings window, the Usage screen, the phone view (a mobile view of the site, without notifications), the focus queue and briefs, the diff viewer and PR review, typed artifacts (quiz and report), the Schedules screen and owner-defined jobs, the rest of the GitHub App, server hardening, staging and updates, model-key handling, app tests and UI property testing for Forge's own app, the main project's setup; and what Forge needs to do its own work: owner steps, network per ticket and reading the web, CI changes on approved tickets, turning a big idea into several epics.
 
 Out:
 - turning off the old pipeline (Phase 5);
@@ -39,9 +39,10 @@ Out:
   *Done when:* numbers on screen match the `spend` and `limits` tables for the same period, and Phase 1's stopgap `forge usage` command is removed.
   *Changed:* the pricing table (`src/core/pricing.ts`) was checked separately on 2026-12-05 and every price still matched, so only its date moved. Gauges show the 5-hour and 7-day windows from the latest `limits` reading. Times are local, and weeks start on Monday.
 
-- [ ] **3. Phone view and notifications**
-  A responsive layout installable as a home-screen app over the tailnet's HTTPS. Web Push notifications, quiet by default: only a decision that blocks work notifies at once, everything else waits for the next daily brief (task 5), and quiet hours are respected.
-  *Done when:* an approval from the phone reaches the server, a blocking decision notifies within a minute, and a non-blocking one doesn't notify.
+- [x] **3. Phone view**
+  A mobile view of the same site over the tailnet's HTTPS: not an app to install, and no notifications (decided 2026-12-06). At phone width the sidebar gives way to a Needs you / Running switch and a menu for the rest. The list and an open item take the whole screen in turn, and every action works there.
+  *Done when:* at phone width Needs you, a decision with its actions, and Running all work, and an approval from the phone reaches the server.
+  *Changed:* originally a home-screen app with Web Push. On an iPhone, Safari allows web push only for sites added to the home screen, so push went too, and decisions and the daily summaries wait in the app (task 5). Below 700px wide the app switches to one column: a top bar (the Needs you / Running switch and a More menu for the other screens and the projects), the list or the open item with a Back button, and the machine's line at the bottom. Rows, buttons and fields are larger to tap, and fields use 16px text so iOS doesn't zoom. I checked it at 390px in the demo, approving a plan from the phone view; browser tests at phone size come with task 13.
 
 - [x] **4. Focus queue**
   A focus mode that shows one decision at a time with Approve, Send back, Defer and Next; it's the default way through Needs you, and the list stays. Decisions are ordered by what they unblock (agents idle, tickets queued behind them), then risk (always-needs-you paths first), then age, and each shows the reason for its place. Decisions are grouped by project and kind, so one project's PRs come together, then its proposed tickets. Each gets an estimated review time from its diff size and past review times, and the queue shows the total. Defer takes a reason and a date; a deferred item returns on its date and can be deferred at most twice before it must be decided or dropped.
@@ -55,8 +56,8 @@ Out:
   - Defers are stored on the ticket (migration 18) and cleared when the decision ends.
 
 - [ ] **5. Briefs, back-pressure and daily summaries**
-  Each decision comes with a brief written by a read-only stage: what changed and why, what could break, what to check, and the agent's recommendation, citing files and lines; it never replaces the diff. The owner sets a daily review budget in minutes; when waiting work exceeds a set number of days of that budget, Forge stops starting new epics (running work continues) and says why. A morning brief (what happened overnight, what needs you, what's stuck) and an evening summary (what shipped, what's still open) are pushed to the phone.
-  *Done when:* every PR decision has a brief, back-pressure stops a new epic and says why while a running one continues, and both daily summaries arrive on schedule (on the Phase 3 job scheduler).
+  Each decision comes with a brief written by a read-only stage: what changed and why, what could break, what to check, and the agent's recommendation, citing files and lines; it never replaces the diff. The owner sets a daily review budget in minutes; when waiting work exceeds a set number of days of that budget, Forge stops starting new epics (running work continues) and says why. A morning brief (what happened overnight, what needs you, what's stuck) and an evening summary (what shipped, what's still open) are written on schedule and shown in the app, on the Mac and in the phone view; nothing is pushed (task 3).
+  *Done when:* every PR decision has a brief, back-pressure stops a new epic and says why while a running one continues, and both daily summaries are written on schedule (on the Phase 3 job scheduler) and shown in the app.
 
 - [ ] **6. Diff viewer and PR review**
   Review inside Forge, beside the brief, checks and run log. The diff viewer has unified and side-by-side views, syntax highlighting and word-level changes; files ordered by importance (always-needs-you paths and files the brief marks risky first; lockfiles, generated files and snapshots collapsed); one view across every repo a ticket or epic touched; per-file "viewed" marks that persist; and "changes since my last review", so after a send-back the owner sees only the new commits. On the phone, one file at a time. The owner comments on a line or range; on Send back the comments become the note the next agent reads. Approve, Send back and Reject sit on the same screen, keyboard-first on the Mac. Forge posts the comments and the review to the PR, and submits the approval as the owner through a user authorization on the GitHub App, so the ruleset counts it. Choose between Shiki plus an existing diff renderer and a small one of Forge's own, and record why.

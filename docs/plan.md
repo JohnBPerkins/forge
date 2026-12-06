@@ -190,7 +190,7 @@ The later Usage screen shows totals (today, week, month), charts over time, brea
 
 ## The app (Phase 2 onward)
 
-The HTTP server, the app's scaffold and the main window came in Phase 2; the backlog and problems views in Phase 3; the settings window, Usage screen, phone view, focus queue, diff viewer and artifacts in Phase 4. A web app embedded in the binary, styled as a dark, native-feeling Mac app, plus a phone view (PWA over Tailscale).
+The HTTP server, the app's scaffold and the main window came in Phase 2; the backlog and problems views in Phase 3; the settings window, Usage screen, phone view, focus queue, diff viewer and artifacts in Phase 4. A web app embedded in the binary, styled as a dark, native-feeling Mac app, plus a phone view: the same site in one column over Tailscale, not an app to install, and without notifications (decided 2026-12-06).
 
 - **Main window:** sidebar with Needs you, Running, Queued and projects. A list in the middle; the selected item on the right. Waiting items get Approve, Send back and Reject plus a note for the next agent. Running items show a live log and their limits. Projects show their rules as grouped settings. Each ticket has its history (the audit log).
 - **Focus queue and review:** one decision at a time, ordered by what it unblocks, with a brief; PRs reviewed in Forge's own diff viewer, with the approval submitted to GitHub as the owner.
