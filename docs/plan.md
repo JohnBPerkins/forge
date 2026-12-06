@@ -18,7 +18,7 @@ What it must do:
 
 There is no outside ticket tracker. Tickets live only in Forge's own database; people add and review work in the web app and the phone view.
 
-**The app is the interface; the CLI only installs and runs Forge.** The CLI has `init`, `install` and `uninstall`, `up`, `update` and `version`. New features get app screens and the admin API behind them, never new CLI commands. Phase 1's stopgaps `ticket`, `run-once`, `log` and `status` were removed in Phase 2; `usage` goes in Phase 4, when the Usage screen replaces it.
+**The app is the interface; the CLI only installs and runs Forge.** The CLI has `init`, `install` and `uninstall`, `up`, `update` and `version`. New features get app screens and the admin API behind them, never new CLI commands. All of Phase 1's stopgaps are now removed: `ticket`, `run-once`, `log` and `status` in Phase 2, and `usage` in Phase 4. Usage lives in the app's Usage screen.
 
 ## Architecture
 
