@@ -23,6 +23,7 @@ import { releaseTemplateFetcher } from "./update";
 import { startAdminServer } from "../server/admin";
 import { AgentApi } from "../server/agent";
 import { sandboxesAtOnce } from "../core/settings";
+import { checkRoom } from "../core/room";
 
 /** Builds what the loop runs with. Tests pass fakes. */
 export type MakeDeps = (home: string, config: Config, db: Db) => Promise<LoopDeps>;
@@ -165,7 +166,11 @@ export async function up(
     io.out("forge up: stopping, no new tickets will be claimed");
     stopping ??= loop.stop(graceMs);
   });
-  io.out(`forge up: running (up to ${sandboxesAtOnce(s.db, s.deps.config.sandboxes)} at once)`);
+  const atOnce = sandboxesAtOnce(s.db, s.deps.config.sandboxes);
+  // Room for the machine's other services (task 10): said, not enforced.
+  const room = checkRoom(s.db, atOnce, { cpus: config.sandbox_cpus, memoryGb: config.sandbox_memory_gb });
+  if (room !== null) io.err(`forge up: ${room}`);
+  io.out(`forge up: running (up to ${atOnce} at once)`);
   try {
     await loop.run();
     await stopping;

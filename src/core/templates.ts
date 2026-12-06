@@ -13,6 +13,9 @@ owners: []            # Tailscale logins allowed to use the app, e.g. [you@examp
 # intake_agent: claude-code/opus   # the agent that turns ideas into specs (default: opus)
 # time_zone: Europe/London        # job schedules are read in this time zone (default: the machine's)
 # flag_waiting_days: 3            # the nightly sweep flags tickets waiting on you longer than this
+# registry_mirror: 127.0.0.1:5000 # the Docker Hub cache sbx pulls through; Forge says when it's down
+# sandbox_cpus: 2                 # each sandbox's CPUs and memory; leave room for the machine's other services
+# sandbox_memory_gb: 4
 `;
 
 export const EXAMPLE_MANIFEST = `# Example project. Copy this file to projects/<name>.yaml and edit it.
