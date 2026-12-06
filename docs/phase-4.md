@@ -24,9 +24,15 @@ Out:
 
 **Order (decided 2026-12-05):** Forge should be able to do anything done here by hand, at a larger scale. The difference so far is plumbing, so tasks 15–18 come first, then task 11 (staging and rollback, so a bad change to Forge's own update path costs a rollback, not the server), then the rest as Forge tickets. Before these, the forge project's manifest lists Forge's security code as `always_needs_you` (`templates/`, `src/runner/`, `src/agents/`, `src/git/`, `src/checks/`, `src/core/egress.ts`, `src/core/control.ts`, `src/commands/update.ts`, `.github/`, `AGENTS.md`, `test/security/`), so agent changes there are flagged the way the owner reviews hand-made ones.
 
-- [ ] **1. Settings window**
+- [x] **1. Settings window**
   General (sandbox count, stop all agents), Keys (write-only: show the last four characters and replace in place), Access. Keys are stored in a file readable only by Forge's user, or the Keychain on a Mac. Access asks the owner to sign in again before raising a limit or loosening a permission.
   *Done when:* a key can be replaced but never read back through the API, and raising a limit asks for sign-in.
+  *Changed:*
+  - Settings is a screen in the app (sidebar → Settings) with General, Keys and Access tabs.
+  - **General:** "Sandboxes at once" is saved in state.db and replaces config.yaml's `sandboxes`, which the app never writes. The loop and the board read it.
+  - **Keys:** lists the keys this machine uses (the App key or GitHub token, `ci-token`, `control-token`, and the projects' MCP server secrets) with their last four characters. Replace writes the file mode 600. Credentials now read their key at each use, so a replaced key takes effect without a restart.
+  - **The Keychain:** waits for local mode on the Mac, which isn't built.
+  - **Signing in again:** Tailscale identity can't re-prompt, so it's a passphrase you set in Access, kept as a scrypt hash. Five wrong tries lock it for a minute, and a successful sign-in lasts five minutes per login. It's asked for before raising sandboxes at once, replacing a key, letting a ticket change CI, approving a plan that grants hosts or CI, and a manifest edit that raises a limit or loosens a permission (`loosens` in `src/server/step-up.ts`, which also counts a new project). Passkeys (WebAuthn) would be stronger and could replace the passphrase later.
 
 - [x] **2. Usage screen**
   Totals for today, the week and the month, for each project and for the machine; charts over time; breakdowns by project, stage and model; the most expensive tickets; limit gauges with reset countdowns from the `limits` table; API-equivalent cost beside the plan price the owner enters, with a break-even line. Update the pricing table with its date.
