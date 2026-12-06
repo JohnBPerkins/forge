@@ -411,4 +411,23 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    id: 20,
+    name: "schedules",
+    sql: `
+      -- Phase 4 task 8: a job the owner paused, and jobs agents suggest, which wait for approval.
+      ALTER TABLE jobs ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE job_suggestions (
+        id         INTEGER PRIMARY KEY,
+        name       TEXT NOT NULL,
+        yaml       TEXT NOT NULL,
+        prompt     TEXT NOT NULL,
+        why        TEXT NOT NULL,
+        ticket_id  INTEGER REFERENCES tickets(id),
+        state      TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'approved', 'rejected')),
+        created_at TEXT NOT NULL,
+        decided_at TEXT
+      );
+    `,
+  },
 ];

@@ -33,6 +33,7 @@ async function withJob(yaml: string, name = "deps") {
     "backlog-revisit": () => void calls.push("backlog-revisit"),
     "daily-backup": () => void calls.push("daily-backup"),
     "cache-check": () => void calls.push("cache-check"),
+    triggers: () => void calls.push("triggers"),
   };
   const tick = (now: Date, startedAt = at("2026-01-01T00:00:00Z")) => tickJobs({ db: s.db, home: s.home, timeZone: "UTC", now, startedAt, builtIn });
   const jobTickets = () => s.db.query<Ticket, []>("SELECT * FROM tickets WHERE job IS NOT NULL ORDER BY id").all();
@@ -138,16 +139,16 @@ describe("the scheduler", () => {
     expect(j.jobTickets()).toHaveLength(1);
   });
 
-  test("Forge's own jobs run on it too: the sweep nightly, the backlog's revisit days every minute, the cache every five, a backup daily", async () => {
+  test("Forge's own jobs run on it too: the sweep nightly, the backlog's revisit days every minute, the cache and triggers every five, a backup daily", async () => {
     const j = await withJob(WEEKLY);
     j.tick(at("2026-12-07T02:58:30Z"));
     j.tick(at("2026-12-07T02:59:30Z"));
     expect(j.calls).toEqual(["backlog-revisit"]);
     j.tick(at("2026-12-07T03:00:30Z"));
-    expect(j.calls).toEqual(["backlog-revisit", "nightly-sweep", "backlog-revisit", "cache-check"]);
+    expect(j.calls).toEqual(["backlog-revisit", "nightly-sweep", "backlog-revisit", "cache-check", "triggers"]);
     j.calls.length = 0;
     j.tick(at("2026-12-07T03:30:30Z"));
-    expect(j.calls).toEqual(["backlog-revisit", "daily-backup", "cache-check"]);
+    expect(j.calls).toEqual(["backlog-revisit", "daily-backup", "cache-check", "triggers"]);
   });
 });
 

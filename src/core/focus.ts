@@ -17,11 +17,11 @@ import { recordEvent } from "./events";
 import { getTicket, TransitionError, type Ticket } from "./tickets";
 import { localDayOf } from "./usage-time";
 
-export type DecisionKind = "pr" | "plan" | "proposal" | "stuck";
+export type DecisionKind = "pr" | "plan" | "proposal" | "findings" | "stuck";
 
-export const KIND_LABEL: Record<DecisionKind, string> = { pr: "pull requests", plan: "plans", proposal: "proposed tickets", stuck: "stopped work" };
+export const KIND_LABEL: Record<DecisionKind, string> = { pr: "pull requests", plan: "plans", proposal: "proposed tickets", findings: "job findings", stuck: "stopped work" };
 /** Minutes, before there are past review times to go on. */
-const DEFAULT_MINUTES: Record<DecisionKind, number> = { pr: 5, plan: 4, proposal: 2, stuck: 3 };
+const DEFAULT_MINUTES: Record<DecisionKind, number> = { pr: 5, plan: 4, proposal: 2, findings: 4, stuck: 3 };
 /** Of a pull request's changed lines, how many take a minute to read. */
 const LINES_PER_MINUTE = 80;
 const MAX_ESTIMATE = 60;
@@ -63,6 +63,8 @@ export function decisionKind(db: Db, t: Ticket): DecisionKind | null {
   if (t.state === "done") return openPrs(db, t.id) > 0 ? "pr" : null;
   if (t.state !== "needs_you" && t.state !== "failed") return null;
   if (t.type === "epic" && (t.plan !== null || t.split !== null)) return "plan";
+  // A read-only job's batch of findings (output: decision), such as the backlog grooming pass.
+  if (t.type === "job" && db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM events WHERE ticket_id = ? AND kind = 'job.output' AND json_extract(data, '$.to') = 'decision'").get(t.id)?.n) return "findings";
   // Never run: proposed by an agent, or a plan's ticket over its epic's limit.
   const runs = db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM runs WHERE ticket_id = ?").get(t.id)?.n ?? 0;
   return runs === 0 && t.type === "ticket" ? "proposal" : "stuck";
