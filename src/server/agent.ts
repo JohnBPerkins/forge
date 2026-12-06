@@ -9,7 +9,7 @@
  *   API serves none of this one's.
  * - Each run gets its own token, valid only while the run is going; it says
  *   which run, ticket and stage is calling, so a sandbox can only act as itself.
- * - Its tools: `report` and `propose_ticket`; `fetch_url` for read-only stages,
+ * - Its tools: `report`, `propose_ticket` and `publish_artifact`; `fetch_url` for read-only stages,
  *   from the project's `docs` hosts only (fetch-url.ts); and the external MCP servers the
  *   project's manifest lists for the run's stage, filtered to their listed
  *   tools. Forge calls those servers itself, with their tokens from secrets/.
@@ -26,6 +26,8 @@ import { readSecret } from "../git/credentials";
 import { handleMcp, text, type McpTool, type ToolResult, type ToolSet } from "./mcp";
 import { UpstreamMcp } from "./mcp-upstream";
 import { fetchPage, type Lookup } from "./fetch-url";
+import { checkArtifact, storeArtifact } from "../core/artifacts";
+import { scanText } from "../checks/secret-scan";
 
 export interface AgentRunRef {
   runId: number;
@@ -62,7 +64,7 @@ export class AgentApi implements AgentAccess {
   private readonly server: ReturnType<typeof Bun.serve>;
 
   constructor(
-    private readonly deps: { db: Db; home: string; fetchFn?: Fetch; lookup?: Lookup },
+    private readonly deps: { db: Db; home: string; fetchFn?: Fetch; lookup?: Lookup; gitleaks?: string },
     port = 0,
   ) {
     this.server = Bun.serve({ hostname: "127.0.0.1", port, fetch: (req) => this.handle(req) });
@@ -167,6 +169,25 @@ export class AgentApi implements AgentAccess {
             paths: paths as string[],
           });
           return text(reasons.length === 0 ? `Queued as ticket #${ticket.id}.` : `Saved as ticket #${ticket.id}; it waits for the owner: ${reasons.join("; ")}.`);
+        },
+      },
+      {
+        name: "publish_artifact",
+        description:
+          'Publish a quiz or a report for the owner, as data that Forge draws. A quiz: {"questions":[{"prompt","options":[2-6 texts],"answer":<index>,"explanation"}]}. A report: {"sections":[{"heading", and "text", a "table" {"columns","rows"} or a "chart" {"kind":"bar"|"line","labels","series":[{"name","values"}]}}]}. Publishing the same name again adds a version. Never include credentials, keys or tokens: a secret is refused.',
+        inputSchema: {
+          type: "object",
+          properties: { name: { type: "string" }, type: { type: "string", enum: ["quiz", "report"] }, title: { type: "string" }, content: { type: "object" } },
+          required: ["name", "type", "title", "content"],
+        },
+        call: async (args) => {
+          const a = checkArtifact(args.name, args.type, args.title, args.content);
+          // Scanned before it's stored, with the same rules as commits.
+          const found = await scanText(`${a.title}\n${a.json}`, this.deps.gitleaks);
+          if (found !== null) throw new ProposalError(`that looks like it holds a secret (${found.join("; ")}); nothing was published`);
+          const t = getTicket(db, ref.ticketId);
+          const row = storeArtifact(db, { ticketId: ref.ticketId, runId: ref.runId, project: t?.project ?? "", name: a.name, type: a.type, title: a.title, json: a.json });
+          return text(`Published ${row.name} version ${row.version}. The owner opens it from ticket #${ref.ticketId} in Forge.`);
         },
       },
     ];

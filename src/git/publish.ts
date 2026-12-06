@@ -6,6 +6,7 @@ import { checkLine, ciRepos, needsReview, type ChecksOutcome } from "../checks/i
 import type { Db } from "../core/db";
 import { recordEvent } from "../core/events";
 import { recordPr } from "../core/prs";
+import { ticketArtifacts } from "../core/artifacts";
 import type { ImplementResult } from "../core/result";
 import type { Ticket } from "../core/tickets";
 import { tokenForUrl, type Credentials } from "./credentials";
@@ -57,6 +58,7 @@ export async function publish(input: PublishInput): Promise<Published[]> {
         ...input,
         commits: input.commits.get(repo.dir) ?? [],
         others: changed.filter((r) => r !== repo).map((r) => r.name),
+        artifacts: ticketArtifacts(db, ticket.id),
       }),
     });
     // Its size, for the focus queue's review-time estimate (Phase 4 task 4).
@@ -90,6 +92,8 @@ export interface PrBodyInput {
   commits: Commit[];
   /** Other repos changed by the same ticket. */
   others: string[];
+  /** What the ticket's agents published (Phase 4 task 7), opened in Forge. */
+  artifacts?: { title: string; type: string; version: number }[];
 }
 
 export function prBody(i: PrBodyInput): string {
@@ -109,6 +113,9 @@ export function prBody(i: PrBodyInput): string {
   lines.push("## Checks Forge ran", "");
   for (const c of i.checks.results) {
     lines.push(`- ${c.ok ? "✅" : "❌"} **${c.name}**${checkLine(c).slice(c.name.length)}`);
+  }
+  if ((i.artifacts ?? []).length > 0) {
+    lines.push("", "## Published by the agent", "", ...i.artifacts!.map((a) => `- ${a.title} (${a.type}${a.version > 1 ? `, version ${a.version}` : ""}): open ticket #${i.ticket.id} in Forge`));
   }
   lines.push("", "## Commits", "");
   for (const c of i.commits) lines.push(`- ${c.sha.slice(0, 12)} ${c.subject}`);

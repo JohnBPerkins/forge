@@ -382,4 +382,33 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE tickets ADD COLUMN defer_count INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    id: 19,
+    name: "artifacts",
+    sql: `
+      -- Typed artifacts agents publish (Phase 4 task 7): a ticket's, by name, one row per version.
+      CREATE TABLE artifacts (
+        id         INTEGER PRIMARY KEY,
+        ticket_id  INTEGER NOT NULL REFERENCES tickets(id),
+        run_id     INTEGER REFERENCES runs(id),
+        project    TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        version    INTEGER NOT NULL,
+        type       TEXT NOT NULL,
+        title      TEXT NOT NULL,
+        content    TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (ticket_id, name, version)
+      );
+      CREATE TABLE quiz_results (
+        id          INTEGER PRIMARY KEY,
+        artifact_id INTEGER NOT NULL REFERENCES artifacts(id),
+        by          TEXT NOT NULL,
+        answers     TEXT NOT NULL,
+        score       INTEGER NOT NULL,
+        total       INTEGER NOT NULL,
+        created_at  TEXT NOT NULL
+      );
+    `,
+  },
 ];

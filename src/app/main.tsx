@@ -1202,9 +1202,186 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         {item.kind === "running" && <Running item={item} />}
         {item.kind === "queued" && <Queued item={item} />}
         {item.kind === "backlog" && <BacklogItem item={item} reload={reload} />}
+        {d !== null && d.artifacts.length > 0 && <Artifacts list={d.artifacts} />}
         {d !== null && <History d={d} />}
       </div>
     </>
+  );
+}
+
+/** What a ticket's agents published (Phase 4 task 7), each opened in Forge's own viewer. */
+function Artifacts({ list }: { list: TicketDetail["artifacts"] }) {
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <section class="block artifacts">
+      <h3>Published by its agents</h3>
+      <ul class="links">
+        {list.map((a) => (
+          <li>
+            <button type="button" class="link-button" onClick={() => setOpen(a.id)}>
+              {a.title}
+            </button>{" "}
+            <span class="dim">
+              {a.type}
+              {a.version > 1 ? `, version ${a.version}` : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {open !== null && <ArtifactViewer id={open} close={() => setOpen(null)} />}
+    </section>
+  );
+}
+
+function ArtifactViewer({ id, close }: { id: number; close: () => void }) {
+  const [shown, setShown] = useState(id);
+  const [a, setA] = useState<api.ArtifactView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setA(null);
+    api.artifact(shown).then(setA, (e: unknown) => setError((e as Error).message));
+  }, [shown]);
+  return (
+    <div class="modal-back" role="presentation" onClick={(e) => e.target === e.currentTarget && close()}>
+      <div class="modal artifact" role="dialog" aria-modal="true" aria-label={a?.artifact.title ?? "Artifact"}>
+        <div class="artifact-head">
+          <h2>{a?.artifact.title ?? "Loading…"}</h2>
+          {a !== null && a.versions.length > 1 && (
+            <select aria-label="Version" value={shown} onChange={(e) => setShown(Number((e.target as HTMLSelectElement).value))}>
+              {a.versions.map((v) => (
+                <option value={v.id}>
+                  Version {v.version} · {ago(v.created_at)}
+                </option>
+              ))}
+            </select>
+          )}
+          <button type="button" class="btn" onClick={close}>
+            Close
+          </button>
+        </div>
+        {error !== null && <p class="error">{error}</p>}
+        {a !== null && (a.artifact.type === "quiz" ? <QuizForm id={a.artifact.id} quiz={a.view as api.QuizView} results={a.results} /> : <ReportView report={a.view as api.Report} />)}
+      </div>
+    </div>
+  );
+}
+
+function QuizForm({ id, quiz, results }: { id: number; quiz: api.QuizView; results: api.ArtifactView["results"] }) {
+  const [answers, setAnswers] = useState<Record<number, number>>({});
+  const [graded, setGraded] = useState<api.QuizResult | null>(null);
+  const [error, busy, act] = useAction();
+  const byId = graded === null ? null : new Map(graded.questions.map((q) => [q.id, q]));
+  return (
+    <form
+      class="quiz"
+      onSubmit={(e) => {
+        e.preventDefault();
+        act(() => api.answerQuiz(id, answers).then(setGraded));
+      }}
+    >
+      {quiz.questions.map((q, n) => {
+        const r = byId?.get(q.id);
+        return (
+          <fieldset>
+            <legend>
+              {n + 1}. {q.prompt}
+            </legend>
+            {q.options.map((o) => (
+              <label class={r === undefined ? "" : o.id === r.answer ? "right" : o.id === r.chosen ? "wrong" : ""}>
+                <input type="radio" name={`q${q.id}`} disabled={graded !== null} checked={answers[q.id] === o.id} onChange={() => setAnswers({ ...answers, [q.id]: o.id })} /> {o.text}
+              </label>
+            ))}
+            {r !== undefined && <p class="dim">{r.explanation}</p>}
+          </fieldset>
+        );
+      })}
+      {graded === null ? (
+        <button type="submit" class="btn primary" disabled={busy || Object.keys(answers).length === 0}>
+          Check answers
+        </button>
+      ) : (
+        <p>
+          <strong>
+            {graded.score} of {graded.total} right.
+          </strong>
+        </p>
+      )}
+      {error !== null && <p class="error">{error}</p>}
+      {results.length > 0 && graded === null && <p class="dim">Answered before: {results.map((r) => `${r.score}/${r.total} ${ago(r.created_at)}`).join(", ")}</p>}
+    </form>
+  );
+}
+
+function ReportView({ report }: { report: api.Report }) {
+  return (
+    <div class="report">
+      {report.sections.map((s) => (
+        <section>
+          <h3>{s.heading}</h3>
+          {s.text !== undefined && <p class="pre">{s.text}</p>}
+          {s.table !== undefined && (
+            <table>
+              <thead>
+                <tr>
+                  {s.table.columns.map((c) => (
+                    <th>{c}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {s.table.rows.map((r) => (
+                  <tr>
+                    {r.map((c) => (
+                      <td class={typeof c === "number" ? "num" : ""}>{c}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {s.chart !== undefined && <Chart chart={s.chart} />}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+const SERIES = ["#4C9AFF", "#5FC27E", "#E6B450", "#C792EA", "#FF8E84", "#9A9A9A"];
+
+/** A bar or line chart drawn by Forge, from the report's data alone. */
+function Chart({ chart }: { chart: NonNullable<api.Report["sections"][number]["chart"]> }) {
+  const w = 560;
+  const h = 180;
+  const pad = 24;
+  const max = Math.max(1, ...chart.series.flatMap((s) => s.values));
+  const step = (w - pad * 2) / chart.labels.length;
+  const y = (v: number) => h - pad - (Math.max(0, v) / max) * (h - pad * 2);
+  return (
+    <figure class="chart">
+      <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label={chart.series.map((s) => s.name).join(", ")}>
+        <line x1={pad} y1={h - pad} x2={w - pad} y2={h - pad} stroke="#444" />
+        {chart.kind === "bar"
+          ? chart.series.flatMap((s, si) =>
+              s.values.map((v, i) => {
+                const bw = (step * 0.8) / chart.series.length;
+                return <rect x={pad + i * step + step * 0.1 + si * bw} y={y(v)} width={bw} height={h - pad - y(v)} fill={SERIES[si % SERIES.length]}><title>{`${chart.labels[i]}: ${v}`}</title></rect>;
+              }),
+            )
+          : chart.series.map((s, si) => <polyline fill="none" stroke={SERIES[si % SERIES.length]} stroke-width="2" points={s.values.map((v, i) => `${pad + i * step + step / 2},${y(v)}`).join(" ")} />)}
+        {chart.labels.map((l, i) => (
+          <text x={pad + i * step + step / 2} y={h - 6} text-anchor="middle" font-size="10" fill="#9a9a9a">
+            {l}
+          </text>
+        ))}
+      </svg>
+      {chart.series.length > 1 && (
+        <figcaption class="dim">
+          {chart.series.map((s, si) => (
+            <span style={{ color: SERIES[si % SERIES.length] }}>{s.name} </span>
+          ))}
+        </figcaption>
+      )}
+    </figure>
   );
 }
 

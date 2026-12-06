@@ -7,12 +7,14 @@ import type { Pause, Spent } from "../core/caps";
 import type { DiffLine, ProjectDetail as ProjectFile } from "../server/projects";
 import type { Board, Item, TicketDetail } from "../server/views";
 import type { Decision, DecisionKind, FocusQueue } from "../core/focus";
+import type { ArtifactRow, QuizResult, QuizView, Report } from "../core/artifacts";
 import type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, TopTicket, UsageReport, UsageSums, UsageTotals } from "../core/usage-report";
 import type { Period } from "../core/usage-time";
 import type { PlanPriceResponse, UsageResponse } from "../server/usage";
 
 export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedEpic, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
 export type { Decision, DecisionKind, FocusQueue };
+export type { ArtifactRow, QuizResult, QuizView, Report };
 export type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, Period, PlanPriceResponse, TopTicket, UsageReport, UsageResponse, UsageSums, UsageTotals };
 export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
@@ -64,6 +66,16 @@ export const project = (name: string) => get<ProjectDetail>(`/api/projects/${enc
 export const addTicket = (t: { project: string; title: string; body?: string; accept?: string; ci?: string }) => post<{ ticket: Ticket }>("/api/tickets", t);
 export const addIdea = (text: string) => post<{ ticket: Ticket }>("/api/ideas", { text });
 export const sendBack = (id: number, note: string) => post(`/api/tickets/${id}/send-back`, { note });
+/** Typed artifacts (Phase 4 task 7): a quiz comes shuffled and without its key. */
+export interface ArtifactView {
+  artifact: Omit<ArtifactRow, "content">;
+  view: QuizView | Report;
+  versions: { id: number; version: number; created_at: string }[];
+  results: { score: number; total: number; by: string; created_at: string }[];
+}
+export const artifact = (id: number) => get<ArtifactView>(`/api/artifacts/${id}`);
+export const answerQuiz = (id: number, answers: Record<number, number>) => post<QuizResult>(`/api/artifacts/${id}/answers`, { answers });
+
 /** Settings (Phase 4 task 1). */
 export interface SettingsView {
   machine: { name: string; sandboxes: number; max_sandboxes: number };
