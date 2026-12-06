@@ -109,6 +109,9 @@ function App() {
   useEffect(() => api.onSignInNeeded((why) => new Promise<boolean>((resolve) => setAsking({ why, done: (ok) => (setAsking(null), resolve(ok)) }))), []);
   /** The decision on screen in focus mode, and since when: its review time once it's decided. */
   const shown = useRef<{ id: number; kind: DecisionKind; at: number } | null>(null);
+  // The phone view (Phase 4 task 3): the same site in one column, a list or one item at a time.
+  const phone = useMedia(PHONE);
+  const [phoneOpen, setPhoneOpen] = useState(false);
 
   const load = useCallback(() => {
     api.board().then(
@@ -190,11 +193,18 @@ function App() {
     setView(v);
     setPick(v.startsWith("p:") ? "rules" : null);
     setNewProject(false);
+    setPhoneOpen(false);
   };
   const openTicket = (project: string, id: number) => {
     setView(`p:${project}`);
     setPick(id);
     setNewProject(false);
+    setPhoneOpen(true);
+  };
+  /** Pick an item: on a phone, that opens it in place of the list. */
+  const open = (p: Pick) => {
+    setPick(p);
+    setPhoneOpen(true);
   };
   const projectName = isProject ? view.slice(2) : null;
   const title = projectName ?? BOARD_VIEWS.find((v) => v.id === view)?.label ?? "";
@@ -215,23 +225,29 @@ function App() {
               : `${n} ${n === 1 ? "ticket" : "tickets"}, run in this order`;
   const selected = typeof current === "number" ? (list.find((i) => i.id === current) ?? null) : null;
 
+  // On a phone, the list or the open item fills the screen, never both.
+  const showDetail = phone && phoneOpen && (selected !== null || current === "rules");
   return (
-    <div class="window">
+    <div class={phone ? "window phone" : "window"}>
       {asking !== null && <SignInAgain why={asking.why} done={asking.done} openSettings={() => (asking.done(false), choose("settings"))} />}
-      <Sidebar
-        board={b}
-        reload={load}
-        view={view}
-        choose={choose}
-        newProject={newProject}
-        setNewProject={setNewProject}
-        create={(name) => {
-          setView(`p:${name}`);
-          setPick("rules");
-          setNewProject(false);
-        }}
-      />
-      <div class="panes">
+      {phone ? (
+        <PhoneNav board={b} view={view} choose={choose} />
+      ) : (
+        <Sidebar
+          board={b}
+          reload={load}
+          view={view}
+          choose={choose}
+          newProject={newProject}
+          setNewProject={setNewProject}
+          create={(name) => {
+            setView(`p:${name}`);
+            setPick("rules");
+            setNewProject(false);
+          }}
+        />
+      )}
+      <div class={phone ? (showDetail ? "panes detail-open" : "panes list-open") : "panes"}>
         {view === "problems" ? (
           <Problems projects={b?.projects.map((p) => p.name) ?? []} reload={load} />
         ) : view === "settings" ? (
@@ -275,7 +291,7 @@ function App() {
           )}
           <div class="rows">
             {isProject && (
-              <Row on={current === "rules"} next={list[0]?.id === current} onClick={() => setPick("rules")} title="Rules and limits" time="" sub="Repos, limits, what agents can do" />
+              <Row on={current === "rules"} next={list[0]?.id === current} onClick={() => open("rules")} title="Rules and limits" time="" sub="Repos, limits, what agents can do" />
             )}
             {focusing
               ? list.map((i, k) => {
@@ -290,7 +306,7 @@ function App() {
                         key={i.id}
                         on={i.id === current}
                         next={list[k + 1]?.id === current}
-                        onClick={() => setPick(i.id)}
+                        onClick={() => open(i.id)}
                         title={i.title}
                         time={d !== undefined ? `${d.estimate_min} min` : (later?.until ?? "")}
                         sub={d !== undefined ? d.why : `${later?.reason ?? ""}`}
@@ -303,7 +319,7 @@ function App() {
                     key={i.id}
                     on={i.id === current}
                     next={list[k + 1]?.id === current}
-                    onClick={() => setPick(i.id)}
+                    onClick={() => open(i.id)}
                     title={i.title}
                     time={timeOf(i)}
                     sub={subline(i)}
@@ -315,6 +331,11 @@ function App() {
           </div>
         </section>
         <section class="detail" aria-label="Detail">
+          {phone && (
+            <button type="button" class="phone-back" onClick={() => setPhoneOpen(false)}>
+              ‹ {title}
+            </button>
+          )}
           {current === "rules" && projectName !== null ? (
             <Rules key={projectName} name={projectName} reload={load} control={b?.machine.control ?? "local"} />
           ) : selected !== null ? (
@@ -926,6 +947,68 @@ function NoteProblem(p: { projects: string[]; close: () => void; added: (id: num
         </button>
       </div>
     </form>
+  );
+}
+
+/** Where the phone view takes over: one column, no sidebar. */
+const PHONE = "(max-width: 700px)";
+
+function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const change = () => setOn(mq.matches);
+    mq.addEventListener("change", change);
+    return () => mq.removeEventListener("change", change);
+  }, [query]);
+  return on;
+}
+
+/**
+ * The phone view's way around (Phase 4 task 3, docs/design/phone.dc.html):
+ * Needs you and Running as a switch, everything else in a menu, and the
+ * machine's line at the bottom. The same site, not an app to install.
+ */
+function PhoneNav(p: { board: Board | null; view: View; choose: (v: View) => void }) {
+  const b = p.board;
+  const needs = b?.items.filter((i) => i.kind === "needs_you" || i.kind === "pr").length ?? 0;
+  const running = b?.machine.running ?? 0;
+  const others: [View, string][] = [
+    ["queued", "Queued"],
+    ["backlog", "Backlog"],
+    ["problems", "Problems"],
+    ["usage", "Usage"],
+    ["schedules", "Schedules"],
+    ["settings", "Settings"],
+    ...(b?.projects ?? []).map((x): [View, string] => [`p:${x.name}`, `Project: ${x.name}`]),
+  ];
+  const seg = (v: View, label: string) => (
+    <button type="button" role="tab" aria-selected={p.view === v} class={p.view === v ? "on" : ""} onClick={() => p.choose(v)}>
+      {label}
+    </button>
+  );
+  return (
+    <>
+      <nav class="phone-nav" aria-label="Forge">
+        <div role="tablist" class="phone-segs">
+          {seg("needs_you", `Needs you ${needs}`)}
+          {seg("running", `Running ${running}`)}
+        </div>
+        <select aria-label="More" value={others.some(([v]) => v === p.view) ? p.view : ""} onChange={(e) => p.choose((e.target as HTMLSelectElement).value as View)}>
+          <option value="" disabled>
+            More…
+          </option>
+          {others.map(([v, label]) => (
+            <option value={v}>{label}</option>
+          ))}
+        </select>
+      </nav>
+      {b !== null && (
+        <footer class="phone-foot">
+          {b.machine.name}, {b.machine.running} of {b.machine.sandboxes} busy{b.machine.paused !== null ? " · stopped" : ""}
+        </footer>
+      )}
+    </>
   );
 }
 
