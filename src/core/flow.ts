@@ -351,6 +351,19 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       } else review = r.result;
     }
 
+    // The owner's brief (Phase 4 task 5): from the code review when it wrote one, else from its own
+    // read-only run when the manifest's reviews include "brief". One that won't come is logged, never a reason to hold the change back.
+    let brief = review?.brief ?? null;
+    let briefBy = "code_review";
+    if (brief === null && manifest.reviews.includes("brief")) {
+      const b = await runStage(deps, ticketId, "brief", await renderChange(ws, commits));
+      if (aborted(deps)) return stopped();
+      if (b.ok) brief = b.result.brief;
+      else recordEvent(db, { kind: "brief.failed", ticketId, runId: run.id, data: { reason: b.reason } });
+      briefBy = "brief";
+    }
+    if (brief !== null) recordEvent(db, { kind: "brief", ticketId, runId: run.id, data: { ...brief, by: briefBy } });
+
     // An epic's child is merged into the epic's branch instead of getting a PR; the epic gets one PR when they're all in.
     // One that touches an always-needs-you path (such as .forge/rules/) gets its own PR, which waits for the owner, even inside an epic.
     if (ticket.parent_id !== null && needsReview(checks).length === 0) {
@@ -377,7 +390,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       }
     }
 
-    const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.spendUsd, credentials: deps.credentials, ciCredentials: deps.ciCredentials, github: deps.github });
+    const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.spendUsd, credentials: deps.credentials, ciCredentials: deps.ciCredentials, github: deps.github, brief });
     // The PRs exist now: a review that won't post, or a folder that won't delete, is logged, not a failed ticket.
     if (review !== null || reviewTrouble !== null) {
       for (const p of prs) {

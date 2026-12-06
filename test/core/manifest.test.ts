@@ -96,7 +96,7 @@ describe("parseManifest", () => {
     ["always_needs_you", ["billing/**"], [""], "non-empty path"],
     ["agent_readable_ci_secrets", ["SBX_DOCKER_TOKEN"], "SBX_DOCKER_TOKEN", "list of secret names"],
     ["agent_readable_ci_secrets", ["PUBLIC_PULL"], ["not a name"], "secret name"],
-    ["reviews", ["code"], ["style"], "plan, code, both or neither"],
+    ["reviews", ["code", "brief"], ["style"], "any of plan, code and brief, or none"],
   ];
 
   for (const [field, good, bad, problem] of cases) {

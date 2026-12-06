@@ -61,7 +61,8 @@ export interface Manifest {
   /** External MCP servers Forge forwards to, by name (Phase 3 task 5). */
   mcp: Record<string, McpServer>;
   /** Which review stages run (task 6), each a run on the reviewer's model. Default: both. */
-  reviews: ("plan" | "code")[];
+  /** Review runs: plan, code (which also writes the owner's brief), and brief (its own run, for when code review is off). */
+  reviews: ("plan" | "code" | "brief")[];
 }
 
 /**
@@ -274,7 +275,7 @@ export function parseManifest(text: string, file: string): Manifest {
 
   const mcp = mcpServers(c, top.mcp);
   const reviews = top.reviews ?? ["plan", "code"];
-  if (!Array.isArray(reviews) || reviews.some((x) => x !== "plan" && x !== "code")) c.fail("reviews", "must list plan, code, both or neither");
+  if (!Array.isArray(reviews) || reviews.some((x) => x !== "plan" && x !== "code" && x !== "brief")) c.fail("reviews", "must list any of plan, code and brief, or none");
 
   if (c.problems.length > 0) throw new ManifestError(file, c.problems);
   return {
@@ -299,7 +300,7 @@ export function parseManifest(text: string, file: string): Manifest {
     github_check: githubCheck as "enforce" | "warn",
     agent_readable_ci_secrets: ciSecrets,
     mcp,
-    reviews: reviews as ("plan" | "code")[],
+    reviews: reviews as ("plan" | "code" | "brief")[],
   };
 }
 

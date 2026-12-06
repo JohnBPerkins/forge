@@ -19,7 +19,7 @@ import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { runStage, SHUTDOWN_REASON, type FlowDeps, type FlowOutcome } from "./flow";
 import { hostProblem, loadManifest, type Manifest } from "./manifest";
-import type { PlannedEpic, PlannedTicket } from "./result";
+import type { Brief, PlannedEpic, PlannedTicket } from "./result";
 import { renderPlan, renderSplit, returnOrWait } from "./reviews";
 import { requeueOrFail } from "./resume";
 import { getTicket, planOf, specOf, splitOf, transition, type Ticket } from "./tickets";
@@ -256,11 +256,20 @@ export async function openEpicPrIfDone(db: Db, github: GitHubClient, epicId: num
     }
   }
   const spec = specOf(epic);
+  // The epic's brief (Phase 4 task 5): its tickets' briefs, part by part.
+  const briefs = kids.flatMap((k) => {
+    const b = ticketEvents(db, k.id).filter((e) => e.kind === "brief").at(-1)?.data as Brief | undefined;
+    return b === undefined ? [] : [{ k, b }];
+  });
+  const part = (f: keyof Brief) => briefs.map(({ k, b }) => `#${k.id}: ${b[f]}`).join("\n");
+  const brief: Brief | null = briefs.length === 0 ? null : { changed: part("changed"), risks: part("risks"), check: part("check"), recommendation: part("recommendation") };
+  if (brief !== null) recordEvent(db, { kind: "brief", ticketId: epicId, runId, data: { ...brief, by: "epic" } });
   const body = [
     `## Epic #${epic.id}: ${epic.title}`,
     spec?.body.trim() ?? epic.body.trim(),
     "### Tickets",
     kids.map((k) => `- #${k.id} ${k.title}`).join("\n"),
+    ...(briefs.length === 0 ? [] : ["### Briefs", briefs.map(({ k, b }) => [`**#${k.id} ${k.title}**`, `- What changed: ${b.changed}`, `- What could break: ${b.risks}`, `- What to check: ${b.check}`, `- Recommendation: ${b.recommendation}`].join("\n")).join("\n\n")]),
     `Forge merged each ticket into \`${epicBranch(epicId)}\` after its checks passed.`,
   ].join("\n\n");
   const out: Published[] = [];

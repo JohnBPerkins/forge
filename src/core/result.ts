@@ -113,10 +113,27 @@ export interface ReviewComment {
   text: string;
 }
 
+/**
+ * The brief beside a decision (Phase 4 task 5), for the owner, citing files
+ * and lines as `path:line`. It never replaces the diff.
+ */
+export interface Brief {
+  /** What changed and why. */
+  changed: string;
+  /** What could break. */
+  risks: string;
+  /** What the owner should look at. */
+  check: string;
+  /** The agent's recommendation, with its reason. */
+  recommendation: string;
+}
+
 export interface ReviewResult extends Common {
   stage: "plan_review" | "code_review";
   verdict: "approve" | "reject" | null;
   comments: ReviewComment[];
+  /** Code review writes the change's brief in the same run, when it runs. */
+  brief?: Brief;
 }
 
 /** A read-only job's report: its summary and notes are the findings. */
@@ -124,7 +141,13 @@ export interface JobResult extends Common {
   stage: "job";
 }
 
-export type ForgeResult = ImplementResult | IntakeResult | PlanResult | ReviewResult | JobResult;
+/** A change's brief, from its own read-only run when code review is off. */
+export interface BriefResult extends Common {
+  stage: "brief";
+  brief: Brief | null;
+}
+
+export type ForgeResult = ImplementResult | IntakeResult | PlanResult | ReviewResult | JobResult | BriefResult;
 
 export type ResultFor<S extends StageName> = S extends "implement"
   ? ImplementResult
@@ -134,7 +157,9 @@ export type ResultFor<S extends StageName> = S extends "implement"
       ? PlanResult
       : S extends "job"
         ? JobResult
-        : ReviewResult;
+        : S extends "brief"
+          ? BriefResult
+          : ReviewResult;
 
 export type ParseResult<R extends ForgeResult = ForgeResult> = { ok: true; value: R } | { ok: false; errors: string[] };
 
@@ -145,8 +170,9 @@ const STAGE_KEYS: Record<StageName, string[]> = {
   intake: ["spec"],
   plan: ["children", "epics"],
   plan_review: ["verdict", "comments"],
-  code_review: ["verdict", "comments"],
+  code_review: ["verdict", "comments", "brief"],
   job: [],
+  brief: ["brief"],
 };
 const MAX_SUMMARY = 4000;
 const MAX_STEP = 8000;
@@ -315,9 +341,35 @@ const STAGE_PARSERS: Record<StageName, StageParser> = {
   },
 
   plan_review: (d, success, errors) => review(d, success, errors),
-  code_review: (d, success, errors) => review(d, success, errors),
+  code_review: (d, success, errors) => {
+    const out = review(d, success, errors);
+    const brief = d.brief === undefined || d.brief === null ? null : parseBrief(d.brief, errors);
+    return brief === null ? out : { ...out, brief };
+  },
   job: () => ({}),
+  brief: (d, success, errors) => {
+    if (d.brief === undefined || d.brief === null) {
+      if (success) errors.push(`"brief" is required when the outcome is success`);
+      return { brief: null };
+    }
+    return { brief: parseBrief(d.brief, errors) };
+  },
 };
+
+const BRIEF_KEYS = ["changed", "risks", "check", "recommendation"] as const;
+
+function parseBrief(v: unknown, errors: string[]): Brief | null {
+  if (!isRecord(v)) {
+    errors.push(`"brief" must be an object with ${BRIEF_KEYS.map((k) => `"${k}"`).join(", ")}`);
+    return null;
+  }
+  for (const k of Object.keys(v)) if (!(BRIEF_KEYS as readonly string[]).includes(k)) errors.push(`unknown field "brief.${k}"`);
+  for (const k of BRIEF_KEYS) {
+    if (!text(v[k])) errors.push(`"brief.${k}" must be a non-empty string`);
+    else if (v[k].length > MAX_SUMMARY) errors.push(`"brief.${k}" must be at most ${MAX_SUMMARY} characters`);
+  }
+  return { changed: String(v.changed ?? "").trim(), risks: String(v.risks ?? "").trim(), check: String(v.check ?? "").trim(), recommendation: String(v.recommendation ?? "").trim() };
+}
 
 function parseEpics(v: unknown, errors: string[]): PlannedEpic[] {
   if (v === undefined || v === null) return [];

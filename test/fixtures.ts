@@ -79,7 +79,7 @@ export interface ToyOptions {
   /** More manifest lines, appended as written. */
   manifestExtra?: string;
   /** Review stages to run; none unless a test asks, so other tests see one agent run per ticket. */
-  reviews?: ("plan" | "code")[];
+  reviews?: ("plan" | "code" | "brief")[];
 }
 
 /** A Forge home with a "toy" project over a local origin, and one claimed ticket. */
@@ -131,6 +131,7 @@ const STAGE_HEADINGS: Record<StageName, string> = {
   implement: "# Implement a ticket",
   code_review: "# Review a change",
   job: "# Run a scheduled job",
+  brief: "# Brief the owner on a change",
 };
 
 /**
