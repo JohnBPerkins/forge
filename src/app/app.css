@@ -504,3 +504,33 @@ input.narrow { width: 4em; }
 .window.phone .job-line, .window.phone .key-line { flex-wrap: wrap; }
 .window.phone .focus-line { flex-direction: column; align-items: flex-start; }
 .window.phone textarea, .window.phone input, .window.phone select { font-size: 16px; }
+
+/* The diff viewer (Phase 4 task 6). Green and red only for added and removed, as in the design rules. */
+.diff-view { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.diff-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.diff-modes { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.btn.on { background: var(--nav-on); color: var(--accent-icon); }
+.diff-pager { display: flex; gap: 6px; align-items: center; }
+.diff-pager select { flex: 1; min-width: 0; }
+.diff-file { border-radius: 8px; background: var(--log-bg); box-shadow: 0 0 0 1px var(--group-ring); overflow: hidden; }
+.diff-file.viewed .diff-path { color: var(--text-2); }
+.diff-file-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--group); flex-wrap: wrap; position: sticky; top: 0; }
+.diff-path { font-family: var(--mono); font-size: 12px; min-width: 0; overflow-wrap: anywhere; flex: 1 1 200px; }
+.diff-count { font-variant-numeric: tabular-nums; font-size: 12px; }
+.badge { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--nav-on); color: var(--text); }
+.diff-note { margin: 0; padding: 10px 12px; }
+.diff { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; line-height: 1.5; table-layout: fixed; }
+.diff .ln-col { width: 44px; }
+.diff .ln { padding: 0 6px; text-align: right; color: var(--log-time); user-select: none; vertical-align: top; }
+.diff .code { padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff .sign { display: inline-block; width: 1.2em; color: var(--text-3); user-select: none; }
+.diff tr.add .code, .diff td.code.add { background: rgba(95, 194, 126, 0.1); }
+.diff tr.del .code, .diff td.code.del { background: rgba(255, 142, 132, 0.1); }
+.diff td.code.empty { background: rgba(255, 255, 255, 0.02); }
+.diff tr.hunk td { padding: 2px 8px; color: var(--text-3); background: rgba(255, 255, 255, 0.03); }
+.diff mark.wd-add { background: rgba(95, 194, 126, 0.3); color: inherit; border-radius: 2px; }
+.diff mark.wd-del { background: rgba(255, 142, 132, 0.3); color: inherit; border-radius: 2px; }
+.hl-kw { color: #c792ea; }
+.hl-str { color: #c3e88d; }
+.hl-com { color: #6f6f6f; font-style: italic; }
+.hl-num { color: #f78c6c; }

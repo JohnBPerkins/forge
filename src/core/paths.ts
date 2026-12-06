@@ -19,6 +19,8 @@ export interface Paths {
   secrets: string;
   /** Forge's trusted copies of each run's repos; never mounted. */
   repos: string;
+  /** Forge's copies of PR branches for the diff viewer (Phase 4 task 6); never mounted. */
+  review: string;
 }
 
 export function paths(home: string): Paths {
@@ -32,6 +34,7 @@ export function paths(home: string): Paths {
     state: join(home, "state.db"),
     secrets: join(home, "secrets"),
     repos: join(home, "repos"),
+    review: join(home, "review"),
   };
 }
 

@@ -444,4 +444,26 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    id: 22,
+    name: "review",
+    sql: `
+      -- The diff viewer (Phase 4 task 6): each PR's head when the owner last reviewed it, and files marked viewed (by blob, so a changed file is unmarked).
+      CREATE TABLE review_marks (
+        ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+        repo      TEXT NOT NULL,
+        sha       TEXT NOT NULL,
+        at        TEXT NOT NULL,
+        PRIMARY KEY (ticket_id, repo)
+      );
+      CREATE TABLE diff_viewed (
+        ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+        repo      TEXT NOT NULL,
+        path      TEXT NOT NULL,
+        blob      TEXT NOT NULL,
+        at        TEXT NOT NULL,
+        PRIMARY KEY (ticket_id, repo, path)
+      );
+    `,
+  },
 ];
