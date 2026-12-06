@@ -52,6 +52,11 @@ describe("admin API: a ticket that may change CI", () => {
     server = startAdminServer({ db: s.db, home: s.home, owners: ["o@example.com"], sandboxes: 1 }, 0);
     const add = (body: object) =>
       fetch(`${server!.url}/api/tickets`, { method: "POST", headers: { [OWNER_HEADER]: "o@example.com", [WRITE_HEADER]: "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    // Letting a ticket change CI loosens a permission: sign in again first.
+    expect((await add({ project: "toy", title: "Add a lint job", ci: "the job lives in a workflow" })).status).toBe(428);
+    const h = { [OWNER_HEADER]: "o@example.com", [WRITE_HEADER]: "1", "Content-Type": "application/json" };
+    await fetch(`${server!.url}/api/access/passphrase`, { method: "PUT", headers: h, body: JSON.stringify({ next: "correct horse battery" }) });
+    expect((await fetch(`${server!.url}/api/access/sign-in`, { method: "POST", headers: h, body: JSON.stringify({ passphrase: "correct horse battery" }) })).status).toBe(200);
     const r = await add({ project: "toy", title: "Add a lint job", ci: "the job lives in a workflow" });
     expect(r.status).toBe(201);
     expect(((await r.json()) as { ticket: { ci: string | null } }).ticket.ci).toBe("the job lives in a workflow");
