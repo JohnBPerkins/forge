@@ -37,9 +37,16 @@ Out:
   A responsive layout installable as a home-screen app over the tailnet's HTTPS. Web Push notifications, quiet by default: only a decision that blocks work notifies at once, everything else waits for the next daily brief (task 5), and quiet hours are respected.
   *Done when:* an approval from the phone reaches the server, a blocking decision notifies within a minute, and a non-blocking one doesn't notify.
 
-- [ ] **4. Focus queue**
+- [x] **4. Focus queue**
   A focus mode that shows one decision at a time with Approve, Send back, Defer and Next; it's the default way through Needs you, and the list stays. Decisions are ordered by what they unblock (agents idle, tickets queued behind them), then risk (always-needs-you paths first), then age, and each shows the reason for its place. Decisions are grouped by project and kind, so one project's PRs come together, then its proposed tickets. Each gets an estimated review time from its diff size and past review times, and the queue shows the total. Defer takes a reason and a date; a deferred item returns on its date and can be deferred at most twice before it must be decided or dropped.
   *Done when:* tests show the ordering with its reasons, the grouping, a deferred item returning on its date, and the third defer refused.
+  *Changed:*
+  - Focus mode is the default for Needs you, with a List toggle. The list pane shows the queue in order, with group headings, each decision's reason and estimate, and a Later section. A bar above the open decision shows its place, the time left, Next and Defer.
+  - The kinds are pull requests, plans, proposed tickets and stopped work.
+  - "Unblocks" counts unfinished tickets that depend on a decision, plus the tickets a plan would queue. When agents are idle and nothing is queued, decisions that make work get a point, so they come before pull requests.
+  - Risk means the latest checks flagged always-needs-you paths or a CI change.
+  - Review time is measured in focus mode, from when a decision is shown until it leaves the queue, and the median of the last 20 of that kind is used. Until there are any, there's a default per kind. A pull request adds a minute per 80 changed lines, and publish now records each PR's diff size.
+  - Defers are stored on the ticket (migration 18) and cleared when the decision ends.
 
 - [ ] **5. Briefs, back-pressure and daily summaries**
   Each decision comes with a brief written by a read-only stage: what changed and why, what could break, what to check, and the agent's recommendation, citing files and lines; it never replaces the diff. The owner sets a daily review budget in minutes; when waiting work exceeds a set number of days of that budget, Forge stops starting new epics (running work continues) and says why. A morning brief (what happened overnight, what needs you, what's stuck) and an evening summary (what shipped, what's still open) are pushed to the phone.

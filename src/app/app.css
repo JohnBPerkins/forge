@@ -400,3 +400,13 @@ input.narrow { width: 4em; }
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 .usage-readout { font-weight: 600; }
+
+/* Focus mode (Phase 4 task 4): group headings in the queue, and the bar above a decision. */
+.group-head { padding: 12px 16px 4px; font-size: 11px; font-weight: 600; color: var(--text-2); text-transform: none; }
+.focus-bar { flex: 0 0 auto; padding: 10px 14px; border-bottom: 1px solid var(--divider); background: var(--group); display: flex; flex-direction: column; gap: 6px; }
+.focus-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.focus-actions { display: flex; gap: 6px; }
+.focus-why { margin: 0; font-size: 12px; }
+.focus-defer { display: flex; gap: 6px; flex-wrap: wrap; }
+.focus-defer input { padding: 4px 8px; border: 1px solid var(--group-ring); border-radius: 6px; background: var(--entry); color: var(--text); }
+.focus-defer input:not([type="date"]) { flex: 1 1 200px; }

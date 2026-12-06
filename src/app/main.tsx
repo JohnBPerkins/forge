@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { checkLine, type CheckResult } from "../checks/types";
 import * as api from "./api";
 import { Usage } from "./usage";
-import type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
+import type { Board, Decision, DecisionKind, DiffLine, FocusQueue, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
 
 type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | "usage" | `p:${string}`;
 /** A ticket id, or "rules" for a project's rules. */
@@ -99,6 +99,11 @@ function App() {
   const [tick, setTick] = useState(0);
   const [entry, setEntry] = useState(false);
   const [newProject, setNewProject] = useState(false);
+  // Focus mode is the default way through Needs you (Phase 4 task 4); the plain list is a click away.
+  const [focusMode, setFocusMode] = useState(true);
+  const [queue, setQueue] = useState<FocusQueue | null>(null);
+  /** The decision on screen in focus mode, and since when: its review time once it's decided. */
+  const shown = useRef<{ id: number; kind: DecisionKind; at: number } | null>(null);
 
   const load = useCallback(() => {
     api.board().then(
@@ -110,6 +115,7 @@ function App() {
         if (e instanceof api.ApiError && e.status === 403) setRefused(e.message);
       },
     );
+    api.focus().then(setQueue, () => {});
   }, []);
 
   useEffect(() => {
@@ -128,11 +134,32 @@ function App() {
     };
   }, [load]);
 
-  const list = useMemo(() => (b === null ? [] : listFor(b, view)), [b, view]);
+  const focusing = view === "needs_you" && focusMode && queue !== null;
+  const list = useMemo(() => {
+    if (b === null) return [];
+    if (!focusing) return listFor(b, view);
+    // The queue's order: its decisions, then what's deferred.
+    const byId = new Map(b.items.map((i) => [i.id, i]));
+    return [...queue!.decisions.map((d) => d.id), ...queue!.later.map((l) => l.id)].map((id) => byId.get(id)).filter((i): i is Item => i !== undefined);
+  }, [b, view, focusing, queue]);
   const isProject = view.startsWith("p:");
 
   // Keep a selection: the picked item if it's still in the list, else the first.
   const current: Pick = isProject && pick === "rules" ? "rules" : list.some((i) => i.id === pick) ? pick : isProject ? "rules" : (list[0]?.id ?? null);
+
+  // Review times: from when a decision is on screen in focus mode until it leaves the queue.
+  const decision = focusing && typeof current === "number" ? (queue!.decisions.find((d) => d.id === current) ?? null) : null;
+  useEffect(() => {
+    if (decision !== null && shown.current?.id !== decision.id) shown.current = { id: decision.id, kind: decision.kind, at: Date.now() };
+  }, [decision]);
+  useEffect(() => {
+    const s = shown.current;
+    if (s === null || queue === null) return;
+    if (!queue.decisions.some((d) => d.id === s.id) && !queue.later.some((l) => l.id === s.id)) {
+      void api.reviewed(s.id, s.kind, Date.now() - s.at).catch(() => {});
+      shown.current = null;
+    }
+  }, [queue]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -172,7 +199,9 @@ function App() {
       ? "Loading…"
       : isProject
         ? `${n} open ${n === 1 ? "item" : "items"}`
-        : view === "needs_you"
+        : focusing
+          ? `${queue!.decisions.length} ${queue!.decisions.length === 1 ? "decision" : "decisions"}, about ${queue!.total_min} min in all`
+          : view === "needs_you"
           ? `${n} ${n === 1 ? "decision" : "decisions"}, oldest at the bottom`
           : view === "running"
             ? `${n} of ${b.machine.sandboxes} sandboxes busy`
@@ -213,6 +242,11 @@ function App() {
               <h1>{title}</h1>
               <span class="sub">{sub}</span>
             </div>
+            {view === "needs_you" && (
+              <button type="button" class="link-button" title={focusMode ? "Newest first, as a plain list" : "One decision at a time, in the order that unblocks most"} onClick={() => setFocusMode(!focusMode)}>
+                {focusMode ? "List" : "Focus"}
+              </button>
+            )}
             <button type="button" class="icon-button hov" aria-expanded={entry} aria-label="New ticket" title="New ticket (⌘N)" onClick={() => setEntry(!entry)}>
               <Icon d={ICONS.compose} size={17} />
             </button>
@@ -233,19 +267,40 @@ function App() {
             {isProject && (
               <Row on={current === "rules"} next={list[0]?.id === current} onClick={() => setPick("rules")} title="Rules and limits" time="" sub="Repos, limits, what agents can do" />
             )}
-            {list.map((i, k) => (
-              <Row
-                key={i.id}
-                on={i.id === current}
-                next={list[k + 1]?.id === current}
-                onClick={() => setPick(i.id)}
-                title={i.title}
-                time={timeOf(i)}
-                sub={subline(i)}
-                {...(i.kind === "needs_you" && i.reason !== null && { preview: i.reason })}
-                {...(i.kind === "running" && { running: true, pct: spendPct(i) })}
-              />
-            ))}
+            {focusing
+              ? list.map((i, k) => {
+                  const d = queue!.decisions.find((x) => x.id === i.id);
+                  const later = queue!.later.find((x) => x.id === i.id);
+                  const prev = list[k - 1];
+                  const head = d !== undefined ? (queue!.decisions.find((x) => x.id === prev?.id)?.group === d.group ? null : d.group) : prev === undefined || queue!.later.every((x) => x.id !== prev.id) ? "Later" : null;
+                  return (
+                    <>
+                      {head !== null && <div class="group-head">{head}</div>}
+                      <Row
+                        key={i.id}
+                        on={i.id === current}
+                        next={list[k + 1]?.id === current}
+                        onClick={() => setPick(i.id)}
+                        title={i.title}
+                        time={d !== undefined ? `${d.estimate_min} min` : (later?.until ?? "")}
+                        sub={d !== undefined ? d.why : `${later?.reason ?? ""}`}
+                      />
+                    </>
+                  );
+                })
+              : list.map((i, k) => (
+                  <Row
+                    key={i.id}
+                    on={i.id === current}
+                    next={list[k + 1]?.id === current}
+                    onClick={() => setPick(i.id)}
+                    title={i.title}
+                    time={timeOf(i)}
+                    sub={subline(i)}
+                    {...(i.kind === "needs_you" && i.reason !== null && { preview: i.reason })}
+                    {...(i.kind === "running" && { running: true, pct: spendPct(i) })}
+                  />
+                ))}
             {b !== null && n === 0 && !isProject && <p class="empty">{EMPTY[view]}</p>}
           </div>
         </section>
@@ -253,7 +308,19 @@ function App() {
           {current === "rules" && projectName !== null ? (
             <Rules key={projectName} name={projectName} reload={load} control={b?.machine.control ?? "local"} />
           ) : selected !== null ? (
-            <Detail key={selected.id} item={selected} tick={tick} reload={load} />
+            <>
+              {decision !== null && (
+                <FocusBar
+                  d={decision}
+                  place={queue!.decisions.indexOf(decision) + 1}
+                  count={queue!.decisions.length}
+                  totalMin={queue!.total_min}
+                  next={() => setPick(queue!.decisions[(queue!.decisions.indexOf(decision) + 1) % queue!.decisions.length]!.id)}
+                  reload={load}
+                />
+              )}
+              <Detail key={selected.id} item={selected} tick={tick} reload={load} />
+            </>
           ) : (
             <div class="detail-empty">{b === null ? "" : "Nothing selected"}</div>
           )}
@@ -261,6 +328,64 @@ function App() {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Tomorrow, as YYYY-MM-DD in local time. */
+function tomorrow(): string {
+  const d = new Date(Date.now() + 24 * 3600_000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Above a decision in focus mode: its place and why, the time left, Next and Defer. */
+function FocusBar(p: { d: Decision; place: number; count: number; totalMin: number; next: () => void; reload: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [until, setUntil] = useState(tomorrow());
+  const [reason, setReason] = useState("");
+  const [error, busy, act] = useAction(() => {
+    setOpen(false);
+    setReason("");
+    p.reload();
+  });
+  const left = 2 - p.d.deferred;
+  return (
+    <div class="focus-bar">
+      <div class="focus-line">
+        <span>
+          <strong>
+            {p.place} of {p.count}
+          </strong>{" "}
+          <span class="dim">
+            · about {p.totalMin} min in all · {p.d.group}
+          </span>
+        </span>
+        <span class="focus-actions">
+          <button type="button" class="btn" disabled={busy || left <= 0} title={left <= 0 ? "Deferred twice already: decide it or drop it" : `Put it off to a later day (${left} left)`} onClick={() => setOpen(!open)}>
+            Defer
+          </button>
+          <button type="button" class="btn" disabled={p.count < 2} title="The next decision; this one stays where it is" onClick={p.next}>
+            Next
+          </button>
+        </span>
+      </div>
+      <p class="dim focus-why">Here because: {p.d.why}</p>
+      {open && (
+        <form
+          class="focus-defer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            act(() => api.defer(p.d.id, until, reason));
+          }}
+        >
+          <input type="date" aria-label="Until" value={until} min={tomorrow()} onInput={(e) => setUntil((e.target as HTMLInputElement).value)} />
+          <input aria-label="Why it can wait" placeholder="Why it can wait" value={reason} onInput={(e) => setReason((e.target as HTMLInputElement).value)} />
+          <button type="submit" class="btn primary" disabled={busy || reason.trim() === ""}>
+            Defer
+          </button>
+        </form>
+      )}
+      {error !== null && <p class="error">{error}</p>}
     </div>
   );
 }

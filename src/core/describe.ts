@@ -23,6 +23,10 @@ export function describe(e: ForgeEvent): string[] {
       return [d.done === true ? "you did the step it asked for; it's back in the queue" : "you couldn't do the step it asked for; it's back in the queue"];
     case "network.granted":
       return [`its sandboxes may also reach ${(d.hosts as string[]).join(", ")}, granted with its plan`];
+    case "ticket.deferred":
+      return [`deferred until ${s(d.until)}: ${s(d.reason)}`];
+    case "focus.reviewed":
+      return [`you took ${Math.max(1, Math.round(Number(d.ms) / 60_000))} min over it in focus mode`];
     case "ticket.run_next":
       return ["moved to the front of the queue"];
     case "ticket.stop":
