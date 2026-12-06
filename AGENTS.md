@@ -33,7 +33,8 @@ bun test             # unit and contract tests (fast, no network, no sandboxes)
 bun run typecheck    # tsc --noEmit
 bun run build        # compile ./dist/forge
 bun run forge -- help
-FORGE_INTEGRATION=1 bun test test/integration   # real Docker Sandboxes, on validator only
+FORGE_INTEGRATION=1 bun test test/integration   # real Docker Sandboxes (validator, and CI's security-sandboxes job)
+FORGE_BROWSER=1 bun test test/browser           # the app in Chromium; once: bunx playwright install chromium
 FORGE_INTEGRATION=1 bun test --timeout 300000 test/security   # the security suite on real sandboxes; CI runs it on every PR
 ```
 
