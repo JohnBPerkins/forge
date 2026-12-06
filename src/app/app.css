@@ -530,6 +530,17 @@ input.narrow { width: 4em; }
 .diff tr.hunk td { padding: 2px 8px; color: var(--text-3); background: rgba(255, 255, 255, 0.03); }
 .diff mark.wd-add { background: rgba(95, 194, 126, 0.3); color: inherit; border-radius: 2px; }
 .diff mark.wd-del { background: rgba(255, 142, 132, 0.3); color: inherit; border-radius: 2px; }
+.diff td.ln.pick { cursor: pointer; }
+.diff td.ln.pick:hover { color: var(--accent-icon); }
+.diff tr.picked td, .diff td.code.picked { box-shadow: inset 2px 0 0 var(--accent); }
+.diff tr.comment-row td { padding: 6px 10px; background: var(--group); font-family: var(--font); white-space: normal; }
+.comment { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; }
+.comment p { margin: 0; flex: 1; }
+.comment-box { display: flex; flex-direction: column; gap: 6px; }
+.comment-box textarea { width: 100%; }
+.comment-actions { display: flex; gap: 6px; }
+.diff-file.current { box-shadow: 0 0 0 1px var(--accent); }
+.mono { font-family: var(--mono); letter-spacing: 0.05em; }
 .hl-kw { color: #c792ea; }
 .hl-str { color: #c3e88d; }
 .hl-com { color: #6f6f6f; font-style: italic; }

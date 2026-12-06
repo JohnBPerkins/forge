@@ -25,6 +25,7 @@ import app from "../../src/app/index.html";
 import { adminHandler, OWNER_HEADER } from "../../src/server/admin";
 import { git } from "../../src/git/git";
 import { FakeGitHubClient } from "../../src/git/github";
+import { GitHubUserAuth } from "../../src/git/github-user";
 
 const OWNER = "owner@example.com";
 const home = join(realpathSync(mkdtempSync(join(tmpdir(), "forge-demo-"))), ".forge");
@@ -196,7 +197,14 @@ suggestJob(db, { name: "lint-sweep", yaml: 'schedule: "0 5 * * 2"\nproject: forg
 
 const github = new FakeGitHubClient();
 github.responses.set("/repos/you/site/pulls/31", { head: { ref: `agent/${shipped}` }, base: { ref: "main" } });
-const handle = adminHandler({ db, home, owners: [OWNER], sandboxes: 3, github });
+// A stand-in github.com for signing in: the code is accepted on the first poll.
+const fakeSignIn: Record<string, unknown> = {
+  "/login/device/code": { device_code: "demo", user_code: "DEMO-CODE", verification_uri: "https://github.com/login/device", expires_in: 900, interval: 2 },
+  "/login/oauth/access_token": { access_token: "ghu_demo", expires_in: 28800, refresh_token: "ghr_demo", refresh_token_expires_in: 15897600 },
+  "/user": { login: "you" },
+};
+const user = new GitHubUserAuth(home, "IvDemoClient", async (url) => Response.json(fakeSignIn[new URL(url).pathname] ?? {}));
+const handle = adminHandler({ db, home, owners: [OWNER], sandboxes: 3, github, user });
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: Number(process.argv[2] ?? 7499),
