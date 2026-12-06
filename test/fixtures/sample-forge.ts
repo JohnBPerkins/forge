@@ -226,7 +226,23 @@ egress: [api.anthropic.com, github.com, registry.npmjs.org]
       for (const t of listTickets(db, "running")) stop(t.id);
     },
   };
-  const handle = adminHandler({ db, home, owners: [OWNER], sandboxes: 3, github, user, control });
+  // Phase 4 task 9: new projects' repos, made by a stand-in instead of GitHub.
+  const madeRepos: string[] = [];
+  const handle = adminHandler({
+    db,
+    home,
+    owners: [OWNER],
+    sandboxes: 3,
+    github,
+    user,
+    control,
+    github_app_id: 42,
+    new_repos: { template: "you/forge-template", check: "bun test", status_checks: ["test"], private: true },
+    createRepo: async (input) => {
+      madeRepos.push(`${input.owner}/${input.name}`);
+      return { full_name: `${input.owner}/${input.name}`, url: `https://github.com/${input.owner}/${input.name}.git`, default_branch: "main" };
+    },
+  });
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port,
@@ -238,5 +254,5 @@ egress: [api.anthropic.com, github.com, registry.npmjs.org]
       return handle(new Request(req, { headers: h }), srv);
     },
   });
-  return { server, url: `http://127.0.0.1:${server.port}`, home, db, github, ids: { failing, shipped, running, queued: q, idea, epic, big, stepped } };
+  return { server, url: `http://127.0.0.1:${server.port}`, home, db, github, madeRepos, ids: { failing, shipped, running, queued: q, idea, epic, big, stepped } };
 }

@@ -151,4 +151,33 @@ describe.skipIf(!BROWSER)("the owner's actions in the browser", () => {
     },
     T,
   );
+
+  test(
+    "create a project for an idea: name it, Forge makes the repo, and the idea goes to planning",
+    async () => {
+      const app = await openApp();
+      try {
+        await signedIn(app);
+        const { page } = app;
+        // The stand-in sign-in: the repo is made as you.
+        await page.getByRole("button", { name: /^Settings/ }).click();
+        await page.getByRole("tab", { name: "Access" }).click();
+        await page.getByRole("button", { name: "Connect" }).click();
+        await page.getByText("Connected as you").waitFor({ timeout: 10_000 });
+        await openItem(app, "Needs you", "Email each new post");
+        await page.getByRole("button", { name: "Create project…" }).click();
+        const name = page.getByLabel("New repo and project");
+        expect(await name.inputValue()).toBe("newsletter");
+        await name.fill("news-letter");
+        await page.keyboard.press("Enter");
+        await until(app, () => stateOf(app, app.forge.ids.idea) === "queued");
+        expect(app.forge.madeRepos).toEqual(["you/news-letter"]);
+        expect(getTicket(app.forge.db, app.forge.ids.idea)).toMatchObject({ type: "epic", project: "news-letter" });
+        await checkPage(app);
+      } finally {
+        await app.close();
+      }
+    },
+    T,
+  );
 });
