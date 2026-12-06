@@ -23,6 +23,7 @@ import { approveEpic, EpicError } from "../core/epics";
 import { listProblems, noteProblem, occurrences, ProblemError, setProblemStatus, type ProblemStatus } from "../core/problems";
 import { checkPassphrase, hasPassphrase, MAX_SANDBOXES, sandboxesAtOnce, setPassphrase, setSandboxesAtOnce, SettingsError } from "../core/settings";
 import { KeyError, listKeys, replaceKey } from "../core/keys";
+import { ArtifactError, getArtifact, gradeQuiz, quizResults, quizView, versionsOf, type Quiz, type Report } from "../core/artifacts";
 import { hostname } from "node:os";
 import { loosens, StepUp, StepUpRequired } from "./step-up";
 import { DeferError, deferDecision, focusQueue, isDecisionKind, recordReview } from "../core/focus";
@@ -386,6 +387,29 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         return json({ ok: true });
       },
     ],
+    // Typed artifacts (Phase 4 task 7): a quiz arrives shuffled and without its key; answering grades it.
+    [
+      "GET",
+      /^\/api\/artifacts\/(\d+)$/,
+      (_r, _u, _l, m) => {
+        const a = getArtifact(db, Number(m[1]));
+        if (a === null) throw new HttpError(404, `no artifact ${m[1]}`);
+        const { content, ...meta } = a;
+        const view = a.type === "quiz" ? quizView(JSON.parse(content) as Quiz) : (JSON.parse(content) as Report);
+        return json({ artifact: meta, view, versions: versionsOf(db, a), results: a.type === "quiz" ? quizResults(db, a.id) : [] });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/artifacts\/(\d+)\/answers$/,
+      async (req, _u, login, m) => {
+        const b = await body(req);
+        const a = getArtifact(db, Number(m[1]));
+        if (a === null) throw new HttpError(404, `no artifact ${m[1]}`);
+        if (typeof b.answers !== "object" || b.answers === null || Array.isArray(b.answers)) throw new HttpError(400, `"answers" maps each question's id to an option's id`);
+        return json(gradeQuiz(db, a, b.answers as Record<string, unknown>, login, now()));
+      },
+    ],
     ["GET", /^\/api\/problems$/, () => json({ problems: listProblems(db) })],
     [
       "GET",
@@ -528,6 +552,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       if (e instanceof SettingsError) return refuse(400, e.message);
       if (e instanceof StepUpRequired) return Response.json({ error: e.message, sign_in_again: true }, { status: 428 });
       if (e instanceof KeyError) return refuse(400, e.message);
+      if (e instanceof ArtifactError) return refuse(400, e.message);
       if (e instanceof DeferError) return refuse(e.message.includes("deferred") ? 409 : 400, e.message);
       if (e instanceof ProjectEditError) return refuse(e.status, e.message, e.problems);
       if (e instanceof TransitionError || e instanceof EpicError) return refuse(409, e.message);

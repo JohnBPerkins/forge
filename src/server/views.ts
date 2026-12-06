@@ -7,6 +7,7 @@ import type { CheckResult } from "../checks/types";
 import { MACHINE, pauseOf, pauses, projectScope, type Pause } from "../core/caps";
 import type { Db } from "../core/db";
 import { describe } from "../core/describe";
+import { ticketArtifacts, type ArtifactRow } from "../core/artifacts";
 import { ticketEvents } from "../core/events";
 import { loadManifest, type Manifest } from "../core/manifest";
 import { allPrs, ticketPrs, type PrRow } from "../core/prs";
@@ -63,6 +64,8 @@ export interface TicketDetail {
   result: { outcome: string; summary: string; notes: string | null } | null;
   /** The audit log, oldest first, as lines. */
   history: { id: number; at: string; run_id: number | null; kind: string; text: string[] }[];
+  /** What its agents published (Phase 4 task 7): the latest version of each. */
+  artifacts: Omit<ArtifactRow, "content">[];
 }
 
 /** Loads each project's manifest once per request; null when it won't load. */
@@ -173,5 +176,6 @@ export function ticketDetail(db: Db, home: string, id: number): TicketDetail | n
     checks,
     result,
     history: events.map((e) => ({ id: e.id, at: e.at, run_id: e.run_id, kind: e.kind, text: describe(e) })),
+    artifacts: ticketArtifacts(db, id),
   };
 }

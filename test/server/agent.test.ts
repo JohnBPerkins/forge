@@ -108,7 +108,7 @@ describe("the agent API", () => {
     const init = await s.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "x" } });
     expect(init.body?.result).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: {} } });
     const tools = (await s.rpc("tools/list")).body?.result?.tools as { name: string }[];
-    expect(tools.map((t) => t.name)).toEqual(["report", "propose_ticket"]);
+    expect(tools.map((t) => t.name)).toEqual(["report", "propose_ticket", "publish_artifact"]);
     expect((await s.rpc("nope")).body?.error?.message).toBe("method not found: nope");
   });
 
@@ -160,8 +160,8 @@ describe("external MCP servers", () => {
       const s = await setup({ manifestExtra: "mcp:\n  tracker:\n    url: https://tracker.example/mcp\n    secret: mcp-tracker\n    stages: [implement]\n    tools: [a]\n", fetchFn: (_u, init) => fetch(up.url, init) });
       writeFileSync(join(paths(s.home).secrets, "mcp-tracker"), "tracker-token\n", { mode: 0o600 });
       const tools = (await s.rpc("tools/list")).body?.result?.tools as { name: string; description: string }[];
-      expect(tools.map((t) => t.name)).toEqual(["report", "propose_ticket", "tracker__a"]);
-      expect(tools[2]!.description).toBe("Tool a");
+      expect(tools.map((t) => t.name)).toEqual(["report", "propose_ticket", "publish_artifact", "tracker__a"]);
+      expect(tools[3]!.description).toBe("Tool a");
       expect((await s.call("tracker__a", {})).content[0]!.text).toBe("called a with Bearer tracker-token");
       // b exists upstream but isn't listed: refused, and never sent upstream.
       const refused = await s.call("tracker__b", {});
@@ -178,7 +178,7 @@ describe("external MCP servers", () => {
 
   test("a server listed for other stages isn't offered", async () => {
     const s = await setup({ manifestExtra: "mcp:\n  tracker:\n    url: https://tracker.example/mcp\n    stages: [plan]\n    tools: [a]\n" });
-    expect(((await s.rpc("tools/list")).body?.result?.tools as { name: string }[]).map((t) => t.name)).toEqual(["report", "propose_ticket"]);
+    expect(((await s.rpc("tools/list")).body?.result?.tools as { name: string }[]).map((t) => t.name)).toEqual(["report", "propose_ticket", "publish_artifact"]);
     expect((await s.call("tracker__a", {})).isError).toBe(true);
   });
 });
