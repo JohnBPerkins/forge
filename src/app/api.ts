@@ -11,7 +11,7 @@ import type { ArtifactRow, QuizResult, QuizView, Report } from "../core/artifact
 import type { JobView, Suggestion } from "../core/schedules";
 import type { Summary } from "../core/summaries";
 import type { TicketDiff } from "../core/review";
-import type { OwnerComment } from "../core/pr-review";
+import type { Draft, OwnerComment } from "../core/pr-review";
 import type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, TopTicket, UsageReport, UsageSums, UsageTotals } from "../core/usage-report";
 import type { Period } from "../core/usage-time";
 import type { PlanPriceResponse, UsageResponse } from "../server/usage";
@@ -115,9 +115,13 @@ export const diff = (id: number, mode: "all" | "since") => get<TicketDiff>(`/api
 export const setViewed = (id: number, repo: string, path: string, blob: string | null) => post(`/api/tickets/${id}/viewed`, { repo, path, blob });
 /** A comment on a line or range of the diff, as the viewer collects it. */
 export type LineComment = OwnerComment;
-/** Approve, Send back or Reject a ticket's PR, with line comments and the heads the owner saw. */
-export const review = (id: number, action: "approve" | "send_back" | "reject", note: string, comments: LineComment[], heads: Record<string, string>) =>
-  post<{ ticket: Ticket }>(`/api/tickets/${id}/review`, { action, note, comments, heads });
+export type { Draft };
+/** Your comments not sent yet, kept on the server so they survive a reload and show on every device. */
+export const drafts = async (id: number) => (await get<{ drafts: Draft[] }>(`/api/tickets/${id}/drafts`)).drafts;
+export const addDraft = async (id: number, c: LineComment) => (await post<{ draft: Draft }>(`/api/tickets/${id}/drafts`, c)).draft;
+export const removeDraft = (id: number, draft: number) => call("DELETE", `/api/tickets/${id}/drafts/${draft}`);
+/** Approve, Send back or Reject a ticket's PR: it sends your saved comments with it, for the heads you saw. */
+export const review = (id: number, action: "approve" | "send_back" | "reject", note: string, heads: Record<string, string>) => post<{ ticket: Ticket }>(`/api/tickets/${id}/review`, { action, note, heads });
 /** The owner's own GitHub sign-in, through GitHub's device flow. */
 export const githubUser = () => get<{ available: boolean; user: { login: string; until: string | null } | null }>("/api/github/user");
 export const githubStart = () => post<{ user_code: string; verification_uri: string; interval: number; expires_at: string }>("/api/github/user/start");

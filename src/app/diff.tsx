@@ -158,9 +158,74 @@ type Picked = { side: "LEFT" | "RIGHT"; start: number; end: number } | null;
 
 /** The review's comments, kept by the screen that sends them. */
 export interface Commenting {
-  comments: api.LineComment[];
+  /** Your comments not sent yet, kept on the server. */
+  comments: api.Draft[];
   add: (c: api.LineComment) => void;
-  remove: (c: api.LineComment) => void;
+  remove: (c: api.Draft) => void;
+}
+
+type GhComment = api.TicketDiff["repos"][number]["github"]["comments"][number];
+type GhNote = api.TicketDiff["repos"][number]["github"]["notes"][number];
+
+const when = (iso: string) => (iso === "" ? "" : new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }));
+
+/** A comment from GitHub: who, when, what, and a link to it there. */
+function GhItem({ author, at, body, url, extra }: { author: string; at: string; body: string; url: string; extra?: string }) {
+  return (
+    <div class="gh-comment">
+      <div class="gh-head">
+        <strong>{author}</strong>
+        {extra !== undefined && <span class="badge">{extra}</span>}
+        <span class="dim">{when(at)}</span>
+        {url !== "" && (
+          <a href={url} target="_blank" rel="noreferrer" class="dim">
+            on GitHub
+          </a>
+        )}
+      </div>
+      <p class="pre">{body}</p>
+    </div>
+  );
+}
+
+/** A thread from GitHub: its first comment and the replies to it. */
+function GhThread({ root, all }: { root: GhComment; all: GhComment[] }) {
+  return (
+    <div class="gh-thread">
+      <GhItem author={root.author} at={root.at} body={root.body} url={root.url} />
+      {all
+        .filter((c) => c.reply_to === root.id)
+        .map((c) => (
+          <GhItem author={c.author} at={c.at} body={c.body} url={c.url} />
+        ))}
+    </div>
+  );
+}
+
+const VERDICT: Record<string, string> = { APPROVED: "approved", CHANGES_REQUESTED: "changes requested", DISMISSED: "dismissed" };
+
+/** What's been said on a PR on GitHub that isn't on a line shown here: review summaries, the conversation, and outdated comments. */
+function OnGitHub({ notes, loose, label }: { notes: GhNote[]; loose: GhComment[]; label: string }) {
+  if (notes.length === 0 && loose.length === 0) return null;
+  return (
+    <section class="block gh-block">
+      <h3>On GitHub{label}</h3>
+      {notes.map((n) => (
+        <GhItem author={n.author} at={n.at} body={n.body} url={n.url} {...(n.state !== null && VERDICT[n.state] !== undefined && { extra: VERDICT[n.state] })} />
+      ))}
+      {loose
+        .filter((c) => c.reply_to === null)
+        .map((c) => (
+          <div>
+            <span class="dim">
+              {c.path}
+              {c.line === null ? " · outdated" : `, line ${c.line}`}
+            </span>
+            <GhThread root={c} all={loose} />
+          </div>
+        ))}
+    </section>
+  );
 }
 
 /** What each table row needs to take part in commenting. */
@@ -347,7 +412,7 @@ function Split({ f, rows: cm }: { f: File; rows: Rows }) {
   );
 }
 
-function FileView(p: { ticket: number; repo: string; label: string; f: File; split: boolean; reload: () => void; cm: Commenting | undefined; current: boolean }) {
+function FileView(p: { ticket: number; repo: string; label: string; f: File; split: boolean; reload: () => void; cm: Commenting | undefined; current: boolean; gh: GhComment[] }) {
   const { f } = p;
   // Folded to begin with: lockfiles and generated files, and files already viewed.
   const [open, setOpen] = useState(!f.collapsed && !f.viewed);
@@ -368,14 +433,19 @@ function FileView(p: { ticket: number; repo: string; label: string; f: File; spl
     },
     after: (k, cols) => {
       const here = mine.filter((c) => c.side === k.side && c.line === k.line);
+      const threads = p.gh.filter((c) => c.reply_to === null && c.side === k.side && c.line === k.line);
       const box = picked !== null && picked.side === k.side && picked.end === k.line;
-      if (here.length === 0 && !box) return null;
+      if (here.length === 0 && threads.length === 0 && !box) return null;
       const where = (s: number, e: number) => `${s === e ? `line ${e}` : `lines ${s}–${e}`}${k.side === "LEFT" ? " (old)" : ""}`;
       return (
         <tr class="comment-row">
           <td colSpan={cols}>
+            {threads.map((c) => (
+              <GhThread root={c} all={p.gh} />
+            ))}
             {here.map((c) => (
               <div class="comment">
+                <span class="badge">Not sent</span>
                 <span class="dim">{where(c.start_line ?? c.line, c.line)}</span>
                 <p class="pre">{c.body}</p>
                 <button type="button" class="link-button" onClick={() => p.cm!.remove(c)}>
@@ -412,7 +482,8 @@ function FileView(p: { ticket: number; repo: string; label: string; f: File; spl
         {f.important === "always" && <span class="badge">always needs you</span>}
         {f.important === "brief" && <span class="badge">in the brief</span>}
         {f.collapsed && <span class="dim">generated or lockfile</span>}
-        {mine.length > 0 && <span class="badge">{mine.length === 1 ? "1 comment" : `${mine.length} comments`}</span>}
+        {p.gh.length > 0 && <span class="badge">{p.gh.length === 1 ? "1 on GitHub" : `${p.gh.length} on GitHub`}</span>}
+        {mine.length > 0 && <span class="badge">{mine.length} not sent</span>}
         <span class="dim diff-count">
           {f.status === "added" ? "new · " : f.status === "deleted" ? "deleted · " : ""}+{f.additions} −{f.deletions}
         </span>
@@ -435,6 +506,18 @@ const readSplit = () => {
     return false;
   }
 };
+
+/**
+ * GitHub comments with no line shown here: outdated ones, ones on files or
+ * lines this view leaves out (since your last review, say), and replies to
+ * those. They're listed under "On GitHub" instead.
+ */
+function looseComments(r: Diff["repos"][number]): GhComment[] {
+  const shown = new Set<string>();
+  for (const f of r.files) for (const h of f.hunks) for (const l of h.lines) shown.add(`${f.path} ${l.kind === "-" ? "LEFT" : "RIGHT"} ${l.kind === "-" ? l.old : l.new}`);
+  const loose = new Set(r.github.comments.filter((c) => c.reply_to === null && (c.line === null || !shown.has(`${c.path} ${c.side} ${c.line}`))).map((c) => c.id));
+  return r.github.comments.filter((c) => loose.has(c.id) || (c.reply_to !== null && loose.has(c.reply_to)));
+}
 
 const typing = (e: KeyboardEvent) => {
   const t = e.target as HTMLElement | null;
@@ -518,6 +601,9 @@ export function DiffView({ ticket, phone, cm, onHeads }: { ticket: number; phone
         </span>
       </div>
       {d.problems.length > 0 && <p class="error">{d.problems.join("; ")}</p>}
+      {d.repos.map((r) => (
+        <OnGitHub notes={r.github.notes} loose={looseComments(r)} label={many ? ` (${r.dir} #${r.number})` : ""} />
+      ))}
       {files.length === 0 && <p class="dim">{mode === "since" ? "Nothing changed since your last review." : "No changes."}</p>}
       {phone && files.length > 1 && (
         <div class="diff-pager">
@@ -538,7 +624,7 @@ export function DiffView({ ticket, phone, cm, onHeads }: { ticket: number; phone
         </div>
       )}
       {shown.map(({ r, f }) => (
-        <FileView key={`${r.repo} ${f.path} ${f.blob}`} ticket={ticket} repo={r.repo} label={many ? `${r.dir}/` : ""} f={f} split={split && !phone} reload={load} cm={cm} current={!phone && files[at]?.f === f} />
+        <FileView key={`${r.repo} ${f.path} ${f.blob}`} ticket={ticket} repo={r.repo} label={many ? `${r.dir}/` : ""} f={f} split={split && !phone} reload={load} cm={cm} current={!phone && files[at]?.f === f} gh={r.github.comments.filter((c) => c.path === f.path)} />
       ))}
       {!phone && files.length > 1 && <p class="hint">j and k move between files; v marks one viewed. Click a line number to comment.</p>}
     </section>

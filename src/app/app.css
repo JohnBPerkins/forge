@@ -547,6 +547,13 @@ input.narrow { width: 4em; }
 .comment { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; }
 .comment p { margin: 0; flex: 1; }
 .comment-box { display: flex; flex-direction: column; gap: 6px; }
+/* Comments from GitHub, read-only: a thread is its first comment and the replies, indented. */
+.gh-thread { display: flex; flex-direction: column; gap: 6px; padding: 6px 0; }
+.gh-thread .gh-comment + .gh-comment { margin-left: 16px; padding-left: 10px; border-left: 2px solid var(--group-ring); }
+.gh-comment p { margin: 2px 0 0; }
+.gh-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 12px; }
+.gh-head a { text-decoration: underline; }
+.gh-block { display: flex; flex-direction: column; gap: 8px; }
 .comment-box textarea { width: 100%; }
 .comment-actions { display: flex; gap: 6px; }
 .diff-file.current { box-shadow: 0 0 0 1px var(--accent); }
