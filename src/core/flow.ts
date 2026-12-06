@@ -41,7 +41,8 @@ import { RunLog } from "./runlog";
 import { recordLimits, setReportedCost, SpendRecorder } from "./usage";
 
 /** Per sandbox, from the plan's sizing; tune from real runs. */
-export const SANDBOX_CAPS = { cpus: 2, memoryGb: 4 };
+/** Each sandbox's CPUs and memory, from config.yaml (Phase 4 task 10). */
+export const sandboxCaps = (config: Pick<Config, "sandbox_cpus" | "sandbox_memory_gb">) => ({ cpus: config.sandbox_cpus, memoryGb: config.sandbox_memory_gb });
 /** Each check command's time limit. */
 export const CHECK_TIMEOUT_MS = 15 * 60_000;
 export const PROMPT_PATH = ".forge/prompt.md";
@@ -308,7 +309,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       ciAllowed: allowCi,
       paths: { never_touch: manifest.never_touch, always_needs_you: manifest.always_needs_you },
       accept: ticket.accept,
-      ...SANDBOX_CAPS,
+      ...sandboxCaps(deps.config),
       timeoutMs: CHECK_TIMEOUT_MS,
       ...(deps.gitleaks !== undefined && { gitleaks: deps.gitleaks }),
     });
@@ -448,7 +449,7 @@ async function runAgentIn(deps: FlowDeps, run: Run, plan: AgentPlan, mcp: { port
     name,
     mount: plan.root,
     egress: mcp === null ? plan.egress : [...plan.egress, `localhost:${mcp.port}`],
-    ...SANDBOX_CAPS,
+    ...sandboxCaps(deps.config),
     env: {},
     kind: deps.agent.sandboxKind,
   });

@@ -54,7 +54,7 @@ export class JobError extends Error {
 const NAME = /^[a-z][a-z0-9-]{0,40}$/;
 const KEYS = new Set(["schedule", "project", "prompt", "access", "output", "missed", "budget", "wait_for_window"]);
 /** Forge's own jobs; an owner's job can't take their names. */
-export const BUILT_IN = { "nightly-sweep": "0 3 * * *", "backlog-revisit": "* * * * *" } as const;
+export const BUILT_IN = { "nightly-sweep": "0 3 * * *", "backlog-revisit": "* * * * *", "daily-backup": "30 3 * * *", "cache-check": "*/5 * * * *" } as const;
 export type BuiltIn = keyof typeof BUILT_IN;
 /** A job's tickets go behind ticket work (Run next raises tickets above 0). */
 export const JOB_PRIORITY = -1;

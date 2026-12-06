@@ -17,7 +17,7 @@ import { recordEvent } from "./events";
 export type ProblemStatus = "open" | "watching" | "resolved" | "wont_fix";
 export const PROBLEM_STATUSES: readonly ProblemStatus[] = ["open", "watching", "resolved", "wont_fix"];
 
-export type ProblemKind = "check" | "blocker" | "limit" | "review" | "sent_back" | "conflict" | "stuck" | "interrupted" | "job" | "noted";
+export type ProblemKind = "check" | "blocker" | "limit" | "review" | "sent_back" | "conflict" | "stuck" | "interrupted" | "job" | "noted" | "setup";
 
 export interface Problem {
   id: number;

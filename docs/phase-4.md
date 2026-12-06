@@ -74,9 +74,14 @@ Out:
   Forge creates a new repo from a template with branch protection on, for projects that come from ideas. The App becomes the only token source on the server. The control repo pull uses a read-only token: `control-token`, or an installation token minted with Contents: read only, never the App's write token.
   *Done when:* the personal token is removed from the server and everything still works, a test repo is created with its ruleset, and the control pull's token is shown to be read-only.
 
-- [ ] **10. Server hardening**
+- [x] **10. Server hardening**
   Run as a dedicated user with systemd's sandboxing options, back up `state.db` daily (keep the last 14), and give each sandbox CPU and memory caps that leave room for the other services on validator. A health check notices the Docker Hub cache being down and says so, since sandboxes can't start without it.
   *Done when:* backups appear daily and restore cleanly in a test, and a stopped cache shows as a problem in the app.
+  *Changed:*
+  - **Backups** are a built-in job at 03:30 (`daily-backup`), using `VACUUM INTO` to write `backups/state-<day>.db` (mode 600) and keeping the newest 14.
+  - **The cache** is config.yaml's `registry_mirror`. A built-in job (`cache-check`) tries to connect every five minutes, and a cache that doesn't answer is a `setup` problem. It counts up while it stays down, rather than piling up.
+  - **Caps:** each sandbox's caps are config.yaml's `sandbox_cpus` and `sandbox_memory_gb` (default 2 and 4). `forge up` reports a problem when sandboxes at once times those leaves less than 4 GB free or uses more CPUs than the machine has. It says so rather than refusing.
+  - **The unit** already ran as a dedicated user. It now adds the systemd sandboxing options that leave sbx's KVM, daemon and network alone; `docs/validator.md` says what to do if one trips sbx up.
 
 - [ ] **11. Staging and updates**
   A staging instance on validator with its own port, data folder and test project. `forge update` installs only releases tagged `stable`: it drains running work (up to 30 minutes), backs up `state.db`, installs beside the old binary, health-checks (app up, a sandbox starts, GitHub and the model reachable), and rolls back on its own if the check fails. Releases that change policy, credential or sandbox code are never promoted automatically.
