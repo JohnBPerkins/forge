@@ -1,6 +1,7 @@
 /**
  * `config.yaml`: the only per-machine settings file.
  */
+import type { Instance } from "../runner/runner";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -38,6 +39,8 @@ export interface Config {
   time_zone: string;
   /** The nightly sweep flags tickets waiting on the owner longer than this many days. */
   flag_waiting_days: number;
+  /** "staging" for a second Forge on this machine (Phase 4 task 11): its sandboxes are named apart. */
+  instance: Instance;
   /** The Docker Hub cache sbx pulls through, as host:port, or null for none; watched every five minutes. */
   registry_mirror: string | null;
   /** Each sandbox's CPUs and memory, sized to leave room for the machine's other services. */
@@ -55,7 +58,7 @@ export class ConfigError extends Error {
   }
 }
 
-const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd", "intake_agent", "time_zone", "flag_waiting_days", "registry_mirror", "sandbox_cpus", "sandbox_memory_gb"]);
+const ALLOWED_KEYS = new Set(["control", "token_source", "github_app_id", "sandboxes", "runs_dir", "admin_port", "owners", "spend_per_month_usd", "intake_agent", "time_zone", "flag_waiting_days", "instance", "registry_mirror", "sandbox_cpus", "sandbox_memory_gb"]);
 
 export const DEFAULT_SANDBOXES = 3;
 export const DEFAULT_ADMIN_PORT = 7420;
@@ -146,6 +149,8 @@ export function parseConfig(text: string, file: string, home: string): Config {
   const flagDays = data.flag_waiting_days ?? 3;
   if (typeof flagDays !== "number" || !Number.isInteger(flagDays) || flagDays < 1) problems.push(`"flag_waiting_days": must be a whole number of days, at least 1`);
 
+  const instance = data.instance ?? "production";
+  if (instance !== "production" && instance !== "staging") problems.push(`"instance": must be "production" or "staging"`);
   const mirror = data.registry_mirror ?? null;
   if (mirror !== null && !(typeof mirror === "string" && /^[A-Za-z0-9.-]+:\d{1,5}$/.test(mirror))) problems.push(`"registry_mirror": must be host:port, such as 127.0.0.1:5000`);
   const cpus = data.sandbox_cpus ?? DEFAULT_SANDBOX_CPUS;
@@ -166,6 +171,7 @@ export function parseConfig(text: string, file: string, home: string): Config {
     intake_agent: { tool: "claude-code", model: intakeModel as string },
     time_zone: tz as string,
     flag_waiting_days: flagDays as number,
+    instance: instance as Instance,
     registry_mirror: mirror as string | null,
     sandbox_cpus: cpus as number,
     sandbox_memory_gb: memory as number,

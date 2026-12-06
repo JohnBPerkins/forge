@@ -197,7 +197,30 @@ It downloads the Linux binary and `SHA256SUMS` (with `secrets/github-token` if t
 
 It then waits up to 6 minutes for the new Forge's health check: the app answers, a sandbox starts, and GitHub and the model API can be reached. `curl -s 127.0.0.1:7420/healthz` on validator shows the same thing. If the check fails or never passes, `forge update` rolls back by itself: it puts the old binary back, restores `state.db` from the backup (the new release may have changed it), starts the old Forge and says why.
 
-Only full releases are installed. A release that changes sandbox, credential or policy code is drafted as a **pre-release** (its title ends "(try it first)"), and `forge update` refuses it until you've tried it and edited the release on GitHub to untick "Set as a pre-release". Nothing promotes it for you.
+Only full releases are installed. A release that changes sandbox, credential or policy code is drafted as a **pre-release** (its title ends "(try it first)"), and `forge update` refuses it until you've tried it on staging and edited the release on GitHub to untick "Set as a pre-release". Nothing promotes it for you.
+
+### Staging
+
+A second Forge on validator, for trying a release before the main one gets it. It has its own unit (`forge-staging`), its own copy of the binary (`/usr/local/bin/forge-staging`), its own data folder (`~/.forge-staging`) and port, and a test project. It runs as the same `forge` user, so it shares the sbx and Docker Hub logins. Its sandboxes are named `forge-staging-…`, and each Forge only ever recovers or stops its own.
+
+Set it up once, as `forge`:
+
+```bash
+FORGE_HOME=~/.forge-staging forge init
+nano ~/.forge-staging/config.yaml        # add "instance: staging", set admin_port: 7421, and copy token_source, github_app_id and owners from ~/.forge/config.yaml
+install -m 700 -d ~/.forge-staging/secrets
+install -m 600 ~/.forge/secrets/github-app.pem ~/.forge-staging/secrets/   # or github-token
+nano ~/.forge-staging/control/projects/test.yaml   # a test project, on a throwaway repo the App can reach
+```
+
+Then, as `nodeadmin`:
+
+```bash
+sudo /usr/local/bin/forge install --staging            # refuses unless config.yaml says instance: staging and has its own port
+sudo tailscale serve --bg --https=8444 http://127.0.0.1:7421
+```
+
+To try a release: `sudo forge update vX.Y.Z --staging` (it takes pre-releases, with the same health check and rollback), use staging at `https://<validator>:8444/`, then mark the release a full release on GitHub and run `sudo forge update vX.Y.Z` for the main Forge. `sudo forge uninstall --staging` removes it.
 
 **Backups.** Every day at 03:30 (or when Forge starts, if it missed one) Forge copies `state.db` to `~/.forge/backups/state-<day>.db` and keeps the newest 14. To restore one: `sudo systemctl stop forge`, then as `forge` copy it over `~/.forge/state.db` and delete `state.db-wal` and `state.db-shm`, then `sudo systemctl start forge`.
 

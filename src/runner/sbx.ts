@@ -20,10 +20,11 @@ import { TEMPLATES, templateFile, type Template } from "./templates";
 import { execHandle } from "./process";
 import {
   assertSpecAllowed,
+  ownsSandbox,
   RunnerBusyError,
-  SANDBOX_PREFIX,
   type ExecHandle,
   type ExecOptions,
+  type Instance,
   type Runner,
   type Sandbox,
   type SandboxSpec,
@@ -79,6 +80,8 @@ export class SbxRunner implements Runner {
     private readonly forbidden: readonly string[],
     private readonly sbx = "sbx",
     private readonly templates?: TemplateSource,
+    /** Only this instance's sandboxes are listed (and so recovered and stopped). */
+    private readonly instance: Instance = "production",
   ) {}
 
   private async run(args: string[]): Promise<Ran> {
@@ -208,16 +211,20 @@ export class SbxRunner implements Runner {
     const handles = this.live.get(name);
     this.live.delete(name);
     for (const h of handles ?? []) h.kill();
-    if (!(await this.list()).includes(name)) return;
+    if (!(await this.names()).includes(name)) return;
     await this.must(["rm", "--force", name]);
     await Promise.all([...(handles ?? [])].map((h) => h.exited));
   }
 
+  /** This instance's sandboxes, which crash recovery stops: never the other instance's, nor one made by hand. */
   async list(): Promise<string[]> {
+    return (await this.names()).filter((n) => ownsSandbox(this.instance, n));
+  }
+
+  /** Every sandbox sbx knows, by name. */
+  private async names(): Promise<string[]> {
     const rows = JSON.parse(await this.must(["ls", "--json"])) as unknown;
     if (!Array.isArray(rows)) throw new SbxError("sbx ls --json didn't return a list");
-    return rows
-      .map((r) => (r as { name?: unknown }).name)
-      .filter((n): n is string => typeof n === "string" && n.startsWith(SANDBOX_PREFIX));
+    return rows.map((r) => (r as { name?: unknown }).name).filter((n): n is string => typeof n === "string");
   }
 }

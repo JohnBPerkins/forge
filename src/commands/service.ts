@@ -3,14 +3,32 @@
  * as a dedicated user. Run with sudo; everything else Forge does runs as that
  * user.
  */
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { Io } from "../cli";
+import { ConfigError, loadConfig } from "../core/config";
 import { defaultRunsDir } from "../core/paths";
 
 export const UNIT_NAME = "forge.service";
 const UNIT_DIR = "/etc/systemd/system";
+
+/**
+ * Which Forge on this machine a command means (Phase 4 task 11): the main one,
+ * or with --staging a second one with its own unit, binary and data folder,
+ * for trying a release before the main one gets it. Both run as the same user;
+ * staging's config.yaml says `instance: staging` and has its own admin_port.
+ */
+export interface Target {
+  unit: string;
+  /** Under the user's home. */
+  dir: ".forge" | ".forge-staging";
+  /** Its binary, from the main one's path. */
+  binary: (main: string) => string;
+}
+
+export const MAIN: Target = { unit: UNIT_NAME, dir: ".forge", binary: (b) => b };
+export const STAGING: Target = { unit: "forge-staging.service", dir: ".forge-staging", binary: (b) => `${b}-staging` };
 
 export interface UnitOptions {
   user: string;
@@ -19,16 +37,19 @@ export interface UnitOptions {
   home: string;
   /** The command that runs Forge, without the `up`. */
   exec: string[];
+  /** Its data folder under `home`; the main instance's by default. */
+  dir?: Target["dir"];
 }
 
 const quote = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `"${s.replace(/(["\\])/g, "\\$1")}"`);
 
 export function unitText(o: UnitOptions): string {
-  const forgeHome = join(o.home, ".forge");
+  const forgeHome = join(o.home, o.dir ?? ".forge");
   const path = [...new Set([dirname(o.exec[0] as string), join(o.home, ".bun", "bin"), join(o.home, ".local", "bin"), "/usr/local/bin", "/usr/bin", "/bin"])];
-  return `# Written by "forge install". Remove with "forge uninstall".
+  const staging = o.dir === ".forge-staging";
+  return `# Written by "forge install${staging ? " --staging" : ""}". Remove with "forge uninstall${staging ? " --staging" : ""}".
 [Unit]
-Description=Forge: tickets in, sandboxed agent runs, pull requests out
+Description=Forge${staging ? " (staging)" : ""}: tickets in, sandboxed agent runs, pull requests out
 Wants=network-online.target
 After=network-online.target
 
@@ -118,13 +139,17 @@ export const realServiceDeps = (): ServiceDeps => ({
 });
 
 export async function install(args: string[], io: Io, deps: ServiceDeps = realServiceDeps()): Promise<number> {
-  let values: { user?: string | undefined; "dry-run"?: boolean | undefined };
+  let values: { user?: string | undefined; "dry-run"?: boolean | undefined; staging?: boolean | undefined };
   try {
-    ({ values } = parseArgs({ args, options: { user: { type: "string" }, "dry-run": { type: "boolean" } } }));
+    ({ values } = parseArgs({ args, options: { user: { type: "string" }, "dry-run": { type: "boolean" }, staging: { type: "boolean" } } }));
   } catch (e) {
-    io.err(`forge install: ${(e as Error).message}\nUsage: forge install [--user forge] [--dry-run]`);
+    io.err(`forge install: ${(e as Error).message}\nUsage: forge install [--user forge] [--staging] [--dry-run]`);
     return 1;
   }
+  const t = values.staging === true ? STAGING : MAIN;
+  // An installed Forge gives staging its own copy of the binary, so updating one never changes the other.
+  const installedBinary = deps.command.length === 1 ? deps.command[0]! : null;
+  const exec = installedBinary === null ? deps.command : [t.binary(installedBinary)];
   const user = values.user ?? "forge";
   const account = deps.lookup(user);
   if (account === null) {
@@ -135,7 +160,7 @@ export async function install(args: string[], io: Io, deps: ServiceDeps = realSe
     io.err("forge install: refusing to run Forge as root; use a dedicated user");
     return 1;
   }
-  const text = unitText({ user, group: account.group, uid: account.uid, home: account.home, exec: deps.command });
+  const text = unitText({ user, group: account.group, uid: account.uid, home: account.home, exec, dir: t.dir });
   if (values["dry-run"] === true) {
     io.out(text.trimEnd());
     return 0;
@@ -144,51 +169,83 @@ export async function install(args: string[], io: Io, deps: ServiceDeps = realSe
     io.err('forge install: writing the systemd unit needs root; run it with sudo (or use --dry-run to see the unit)');
     return 1;
   }
-  const forgeHome = join(account.home, ".forge");
+  const forgeHome = join(account.home, t.dir);
   if (!existsSync(join(forgeHome, "config.yaml"))) {
-    io.err(`forge install: ${forgeHome} isn't set up; run "forge init" as ${user} first`);
+    io.err(`forge install: ${forgeHome} isn't set up; run "${t === STAGING ? `FORGE_HOME=${forgeHome} ` : ""}forge init" as ${user} first`);
     return 1;
   }
-  const file = join(deps.unitDir, UNIT_NAME);
+  if (t === STAGING) {
+    const problem = stagingProblem(account.home);
+    if (problem !== null) {
+      io.err(`forge install --staging: ${problem}`);
+      return 1;
+    }
+    if (installedBinary !== null && !existsSync(exec[0]!)) {
+      copyFileSync(installedBinary, exec[0]!);
+      chmodSync(exec[0]!, 0o755);
+      io.out(`copied ${installedBinary} to ${exec[0]} for staging`);
+    }
+  }
+  const file = join(deps.unitDir, t.unit);
   writeFileSync(file, text, { mode: 0o644 });
   io.out(`wrote ${file}`);
-  for (const step of [["daemon-reload"], ["enable", "--now", UNIT_NAME]]) {
+  for (const step of [["daemon-reload"], ["enable", "--now", t.unit]]) {
     const r = deps.systemctl(step);
     if (r.code !== 0) {
       io.err(`forge install: systemctl ${step.join(" ")} failed: ${r.out}`);
       return 1;
     }
   }
-  io.out(`enabled and started ${UNIT_NAME}, running "forge up" as ${user}`);
-  io.out(`  logs:   journalctl -u forge -f`);
-  io.out(`  status: systemctl status forge, or the app (docs/validator.md)`);
+  const short = t.unit.replace(/\.service$/, "");
+  io.out(`enabled and started ${t.unit}, running "forge up" as ${user}`);
+  io.out(`  logs:   journalctl -u ${short} -f`);
+  io.out(`  status: systemctl status ${short}, or the app (docs/validator.md)`);
   io.out(`  runs:   ${defaultRunsDir(forgeHome)} (unless config.yaml sets runs_dir)`);
   return 0;
 }
 
+/**
+ * Why staging's config.yaml can't be used yet, or null: it must say
+ * `instance: staging` (so its sandboxes are named apart from the main one's)
+ * and listen on a port of its own.
+ */
+export function stagingProblem(home: string): string | null {
+  try {
+    const staging = loadConfig(join(home, STAGING.dir));
+    if (staging.instance !== "staging") return `${join(home, STAGING.dir, "config.yaml")} must say "instance: staging", so its sandboxes are named apart from the main Forge's`;
+    const main = existsSync(join(home, MAIN.dir, "config.yaml")) ? loadConfig(join(home, MAIN.dir)) : null;
+    if (main !== null && main.admin_port === staging.admin_port) return `staging's admin_port is ${staging.admin_port}, the same as the main Forge's; give it its own, e.g. 7421`;
+    return null;
+  } catch (e) {
+    if (e instanceof ConfigError) return e.message;
+    throw e;
+  }
+}
+
 export async function uninstall(args: string[], io: Io, deps: ServiceDeps = realServiceDeps()): Promise<number> {
-  if (args.length > 0) {
-    io.err("Usage: forge uninstall");
+  if (args.length > 1 || (args.length === 1 && args[0] !== "--staging")) {
+    io.err("Usage: forge uninstall [--staging]");
     return 1;
   }
+  const t = args[0] === "--staging" ? STAGING : MAIN;
   if (!deps.isRoot()) {
     io.err("forge uninstall: removing the systemd unit needs root; run it with sudo");
     return 1;
   }
-  const file = join(deps.unitDir, UNIT_NAME);
+  const file = join(deps.unitDir, t.unit);
   if (!existsSync(file)) {
-    io.out(`${UNIT_NAME} isn't installed`);
+    io.out(`${t.unit} isn't installed`);
     return 0;
   }
   // Stopping drains running tickets for up to 30 minutes, as on any stop.
-  io.out(`stopping ${UNIT_NAME} (running tickets get up to 30 minutes to finish)`);
-  const stop = deps.systemctl(["disable", "--now", UNIT_NAME]);
+  io.out(`stopping ${t.unit} (running tickets get up to 30 minutes to finish)`);
+  const stop = deps.systemctl(["disable", "--now", t.unit]);
   if (stop.code !== 0) {
     io.err(`forge uninstall: systemctl disable --now failed: ${stop.out}`);
     return 1;
   }
   rmSync(file);
   deps.systemctl(["daemon-reload"]);
-  io.out(`removed ${file}. Forge's files (~/.forge, the run folders) are untouched.`);
+  io.out(`removed ${file}. Forge's files (~/${t.dir}, the run folders) are untouched.`);
   return 0;
 }

@@ -32,7 +32,8 @@ async function run(h: ExecHandle): Promise<{ code: number; out: string }> {
 
 describe.skipIf(!ON)("SbxRunner on validator", () => {
   const runner = new SbxRunner([forgeHome()]);
-  const name = `forge-itest-${process.pid}`;
+  // A name the runner owns, so list() reports it; large enough not to meet a real run's id.
+  const name = `forge-run-${process.pid}9999`;
   const mount = join(tempDir(), "run");
   // Stands in for ~/.forge in case it doesn't exist yet on this machine.
   const probe = join(homedir(), `.forge-probe-${process.pid}`);
