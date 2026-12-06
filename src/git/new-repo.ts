@@ -9,7 +9,8 @@
  *    so Forge can mint tokens for it.
  * 4. Add the ruleset Forge's repo check asks for: on the default branch, a
  *    pull request with an approval and the template's CI jobs passing, no
- *    force pushes or deletion, and nobody can bypass it.
+ *    force pushes or deletion; only the repo's admins may bypass it, for
+ *    their own pull requests.
  *
  * The App needs Administration: write for the user token to do this. Forge's
  * per-repo tokens never carry it (credentials.ts).
@@ -48,8 +49,8 @@ export function forgeRuleset(statusChecks: string[]) {
     target: "branch",
     enforcement: "active",
     conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
-    // Nobody bypasses it: not the owner, and not Forge's App.
-    bypass_actors: [],
+    // As docs/validator.md's ruleset: the repo's admins (you) may merge your own PRs; Forge's App never bypasses it.
+    bypass_actors: [{ actor_type: "RepositoryRole", actor_id: 5, bypass_mode: "pull_request" }],
     rules: [
       { type: "deletion" },
       { type: "non_fast_forward" },
