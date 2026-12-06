@@ -35,6 +35,8 @@ import { addIdea, addTicket, answerOwnerStep, getTicket, listTickets, ownerStepO
 import { scanText } from "../checks/secret-scan";
 import { checkProject } from "../checks/repo-check";
 import type { GitHubClient } from "../git/github";
+import type { Credentials } from "../git/credentials";
+import { ReviewError, setViewed, ticketDiff } from "../core/review";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
 import { savePlanPrice, UsageRequestError, usageResponse } from "./usage";
 import { board, ticketDetail } from "./views";
@@ -71,6 +73,8 @@ export interface AdminDeps {
   time_zone?: string;
   /** For the GitHub repo check on a project's page. */
   github?: GitHubClient;
+  /** For fetching PR branches into the diff viewer's copy (Phase 4 task 6). */
+  credentials?: Credentials;
   /** How often the event stream looks for new events. */
   pollMs?: number;
   /** The clock, for the Usage screen; tests fix it. */
@@ -495,6 +499,29 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         return json({ suggestion: await decideSuggestion(db, deps.home, deps.control_source ?? "local", Number(m[1]), approve, login, now()) });
       },
     ],
+    // The diff viewer (Phase 4 task 6): a ticket's PRs as one diff, all of it or since your last review; viewed marks.
+    [
+      "GET",
+      /^\/api\/tickets\/(\d+)\/diff$/,
+      async (_r, url, _l, m) => {
+        if (deps.github === undefined) throw new HttpError(503, "this Forge has no GitHub client to read pull requests with");
+        const t = ticketOr404(m[1]!);
+        return json(await ticketDiff({ db, home: deps.home, github: deps.github, credentials: deps.credentials, now }, t.id, url.searchParams.get("since") === "review" ? "since" : "all"));
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/tickets\/(\d+)\/viewed$/,
+      async (req, _u, _l, m) => {
+        const b = await body(req);
+        const t = ticketOr404(m[1]!);
+        const repo = str(b, "repo", true)!;
+        const path = str(b, "path", true)!;
+        if (b.blob !== null && typeof b.blob !== "string") throw new HttpError(400, `"blob" is the file's blob id, or null to clear the mark`);
+        setViewed(db, t.id, repo, path, b.blob as string | null, now());
+        return json({ viewed: b.blob !== null });
+      },
+    ],
     ["GET", /^\/api\/problems$/, () => json({ problems: listProblems(db) })],
     [
       "GET",
@@ -643,6 +670,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       if (e instanceof KeyError) return refuse(400, e.message);
       if (e instanceof ArtifactError) return refuse(400, e.message);
       if (e instanceof ScheduleError) return refuse(e.status, e.message);
+      if (e instanceof ReviewError) return refuse(400, e.message);
       if (e instanceof DeferError) return refuse(e.message.includes("deferred") ? 409 : 400, e.message);
       if (e instanceof ProjectEditError) return refuse(e.status, e.message, e.problems);
       if (e instanceof TransitionError || e instanceof EpicError) return refuse(409, e.message);
