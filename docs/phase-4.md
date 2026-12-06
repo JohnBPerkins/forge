@@ -28,7 +28,7 @@ Out:
 - [x] **2. Usage screen**
   Totals for today, the week and the month, for each project and for the machine; charts over time; breakdowns by project, stage and model; the most expensive tickets; limit gauges with reset countdowns from the `limits` table; API-equivalent cost beside the plan price the owner enters, with a break-even line. Update the pricing table with its date.
   *Done when:* numbers on screen match the `spend` and `limits` tables for the same period, and Phase 1's stopgap `forge usage` command is removed.
-  *Changed:* the pricing table (`src/core/pricing.ts`) is left alone, since prices are updated separately. Gauges show the 5-hour and 7-day windows from the latest `limits` reading. Times are local, and weeks start on Monday.
+  *Changed:* the pricing table (`src/core/pricing.ts`) was checked separately on 2026-12-05 and every price still matched, so only its date moved. Gauges show the 5-hour and 7-day windows from the latest `limits` reading. Times are local, and weeks start on Monday.
 
 - [ ] **3. Phone view and notifications**
   A responsive layout installable as a home-screen app over the tailnet's HTTPS. Web Push notifications, quiet by default: only a decision that blocks work notifies at once, everything else waits for the next daily brief (task 5), and quiet hours are respected.
