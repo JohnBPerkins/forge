@@ -96,9 +96,23 @@ Out:
   - **Agent suggestions:** agents suggest jobs with a `suggest_job` tool. A suggestion must be for the agent's own project and pass the secret scan. It waits in a `job_suggestions` table, so it's shown on the Schedules screen rather than in Needs you (ticket types are fixed by a CHECK constraint). Approving one adds the job; approving one that changes code asks you to sign in again.
   - The app bundle's size test went from 100 KB to 150 KB for Phase 4's screens, with no new dependency.
 
-- [ ] **9. GitHub App, the rest**
+- [x] **9. GitHub App, the rest**
   Forge creates a new repo from a template with branch protection on, for projects that come from ideas. The App becomes the only token source on the server. The control repo pull uses a read-only token: `control-token`, or an installation token minted with Contents: read only, never the App's write token.
   *Done when:* the personal token is removed from the server and everything still works, a test repo is created with its ruleset, and the control pull's token is shown to be read-only.
+  *Changed:*
+  - **Repos are made with your own GitHub sign-in** (task 6's device flow): an App can't create repos in a personal account on its own token. The idea's **Create project…** asks you to sign in again. It then:
+    1. generates the repo from config.yaml's `new_repos.template`;
+    2. adds it to the App's installation when that covers selected repos;
+    3. adds a ruleset that Forge's own repo check passes (a test checks this). Admins may bypass it for their own PRs, as in docs/validator.md;
+    4. writes the project's manifest, in local control mode only;
+    5. sends the idea to planning as an epic.
+  - **Administration write:** making repos this way needs it on the App. Forge's per-repo tokens now ask for the installation's permissions with Administration lowered to read.
+  - **The control pull** uses `control-token`, or an App token minted with `{contents: read}`. If GitHub grants more, Forge refuses the token. It never falls back to the personal token or the App's write token.
+  - **Personal token:** `forge update` needs none, since the repo is public, so nothing else reads it once `token_source: github-app` is set.
+  - **Still to do on validator** (the "Done when"):
+    - remove `secrets/github-token`;
+    - make a test repo;
+    - check the control token is read-only.
 
 - [x] **10. Server hardening**
   Run as a dedicated user with systemd's sandboxing options, back up `state.db` daily (keep the last 14), and give each sandbox CPU and memory caps that leave room for the other services on validator. A health check notices the Docker Hub cache being down and says so, since sandboxes can't start without it.
