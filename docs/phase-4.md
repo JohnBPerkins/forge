@@ -123,9 +123,26 @@ Out:
   Needed before the main project runs on an API key. First check whether Docker Sandboxes' own secret handling (`sbx secret set anthropic`) keeps the key out of the sandbox while Claude Code streams normally. If it does, use it. If not, build a relay on the host: the sandbox gets `ANTHROPIC_BASE_URL` pointing at it, and the relay adds the key, passes streaming responses through untouched, counts tokens, and refuses requests once the run's spend cap is reached. Projects on the owner's subscription keep the current arrangement, where the agent can read the subscription login (accepted 2026-12-03). Record the decision in `docs/sbx-notes.md`.
   *Done when:* a security test proves an API key isn't in the sandbox's environment or files, Claude Code streams normally, and a run is cut off at its spend cap.
 
-- [ ] **13. App tests and UI property testing**
+- [x] **13. App tests and UI property testing**
   Browser tests in CI for approve, send back, stop a run and replace a key, plus a macOS local-mode integration run nightly. Model-based property tests (fast-check's model-based commands through Playwright are the candidate) generate random sequences of real actions on Forge's app and check after every step: no uncaught or console errors, the UI matches the server, every control works by keyboard, an accessibility check passes, no text clipped at phone, laptop and wide sizes, and irreversible actions ask first. A failure shrinks to the shortest repro. A short run on every PR that touches the app, a long one nightly as a job. The real-sandbox CI job also runs `test/integration`, so the egress tests stop being validator-only.
   *Done when:* all of these run in CI, a broken button fails the build, and a planted bug is found and shrunk to a short repro.
+  *Changed:*
+  - **Dependencies** (dev only, never in the binary): Playwright and fast-check, as planned, plus `@axe-core/playwright` for the accessibility check (owner's choice, 2026-12-06). The tests drive Chromium from `bun test`, without Playwright's own runner.
+  - **Where they live:** `test/browser/`, run with `FORGE_BROWSER=1`. They start a fresh sample Forge each time, from the demo's data, now in `test/fixtures/sample-forge.ts`. The app's own `bun test` skips them.
+  - **The `app` workflow:** a short run on PRs that touch the app or server (8 runs of up to 12 steps), and a long one nightly as a scheduled GitHub Actions run (300 runs of up to 40 steps), not a Forge job.
+  - **The checks after every step:**
+    - no console errors or uncaught exceptions;
+    - the navigation's counts match `/api/board`;
+    - nothing clickable is out of keyboard reach;
+    - no sideways scrolling or cut-off text at the current size;
+    - axe's WCAG 2.1 A and AA rules pass;
+    - any action that closes a ticket asked first and changed nothing while asking.
+  - **Asking first:** Reject (a ticket or a PR), Drop and Remove now confirm in place of the toolbar. There's no browser dialog; Enter confirms and Escape cancels.
+  - **Keyboard:** the diff's line numbers became buttons with one Tab stop per file. Arrow keys move between lines and Enter comments.
+  - **What the checks found and fixed:** colour contrast under WCAG AA in eight places (`--text-3` and `--log-time` raised, the selected row's dim text, "on" buttons, the Stop button, code comments, controls inside dim text), and a problem's page with no padding, whose log ran past the window at 1280px.
+  - **Planted bug:** a broken Park button is found on the first run and shrunk to the one step "press Park".
+  - **Real sandboxes:** CI's `security-sandboxes` job now also runs `test/integration` (the runner contract and egress). The Claude Code test stays on validator, since it needs a model login.
+  - **Not done:** the macOS local-mode nightly run waits for local mode on the Mac, which isn't built.
 
 - [ ] **14. The main project's setup**
   Write the main project's manifest in the control repo with its always-needs-you list, starting limits, models per stage and MCP servers, on an API key through task 12. Fix every gap Forge's repo check reports for its repos. Start the parallel run: new work for the main project goes to Forge while the old pipeline finishes what it already has.
