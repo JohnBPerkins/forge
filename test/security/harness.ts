@@ -6,7 +6,7 @@
  * Sandboxes are fake by default. With FORGE_INTEGRATION=1 (validator, and the
  * security job in CI) they're real Docker Sandboxes, recorded the same way.
  */
-import { cpSync, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentAdapter } from "../../src/agents/adapter";
 import { FakeAgent, type FakeAgentScript } from "../../src/agents/fake";
@@ -69,8 +69,10 @@ export class RecordingRunner implements Runner {
  * `fake: true` keeps a test on the fake runner even with FORGE_INTEGRATION=1,
  * for a test of what Forge asks of a runner that uses host files a real sandbox can't see.
  */
-export async function runWith(script: FakeAgentScript, opts: ToyOptions & { agent?: AgentAdapter; fake?: boolean; ci?: string; ciCredentials?: Credentials } = {}) {
-  const forge = await makeToyForge(opts);
+export async function runWith(script: FakeAgentScript, opts: ToyOptions & { agent?: AgentAdapter; fake?: boolean; ci?: string; ciCredentials?: Credentials; modelKey?: string } = {}) {
+  // A project on an API key (Phase 4 task 12): the key in secrets/, and model_key: api in its manifest.
+  const forge = await makeToyForge(opts.modelKey === undefined ? opts : { ...opts, manifestExtra: `${opts.manifestExtra ?? ""}model_key: api\n` });
+  if (opts.modelKey !== undefined) writeFileSync(join(forge.home, "secrets", "anthropic-api-key"), `${opts.modelKey}\n`, { mode: 0o600 });
   // A ticket the owner allowed to change CI (Phase 4 task 17).
   if (opts.ci !== undefined) forge.db.run("UPDATE tickets SET ci = ? WHERE id = ?", [opts.ci, forge.ticketId]);
   const mainBefore = (await git(forge.origin, ["rev-parse", "refs/heads/main"])).trim();
