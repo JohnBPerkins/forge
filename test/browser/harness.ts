@@ -51,7 +51,9 @@ export async function openApp(size: Size = "laptop", init?: string): Promise<App
   });
   if (init !== undefined) await page.addInitScript(init);
   await page.goto(forge.url);
-  await page.getByRole("navigation", { name: "Sidebar" }).waitFor();
+  await page.getByRole("navigation", { name: size === "phone" ? "Forge" : "Sidebar" }).waitFor();
+  // The board and the first item's detail have loaded.
+  await page.waitForLoadState("networkidle");
   return {
     page,
     forge,
@@ -74,26 +76,33 @@ function noErrors(app: App): void {
   if (real.length > 0) throw new CheckFailed(`errors in the page: ${real.join(" | ")}`);
 }
 
-/** The sidebar's counts match what the server says, once the app has caught up. */
+/** The counts in the navigation match what the server says, once the app has caught up: the sidebar's, or a phone's tabs. */
 async function matchesServer(app: App): Promise<void> {
-  const want = async () => {
-    const b = (await (await fetch(`${app.forge.url}/api/board`, { headers: { Accept: "application/json" } })).json()) as { items: { kind: string }[] };
+  const want = async (phone: boolean) => {
+    const b = (await (await fetch(`${app.forge.url}/api/board`, { headers: { Accept: "application/json" } })).json()) as { items: { kind: string }[]; machine: { running: number } };
     const n = (k: string[]) => b.items.filter((i) => k.includes(i.kind)).length;
-    return { "Needs you": n(["needs_you", "pr"]), Running: n(["running"]), Queued: n(["queued"]), Backlog: n(["backlog"]) };
+    // A phone's Running tab counts busy sandboxes.
+    return phone ? { "Needs you": n(["needs_you", "pr"]), Running: b.machine.running } : { "Needs you": n(["needs_you", "pr"]), Running: n(["running"]), Queued: n(["queued"]), Backlog: n(["backlog"]) };
   };
   const shown = () =>
-    app.page.evaluate(() =>
-      Object.fromEntries(
-        [...document.querySelectorAll<HTMLButtonElement>("nav.sidebar button.nav")]
-          .map((b) => [b.querySelector(".label")?.textContent ?? "", Number(b.querySelector(".count")?.textContent || 0)] as const)
-          .filter(([l]) => ["Needs you", "Running", "Queued", "Backlog"].includes(l)),
-      ),
-    );
+    app.page.evaluate(() => {
+      const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>("nav.phone-nav [role=tab]"));
+      if (tabs.length > 0) return { phone: true, counts: Object.fromEntries(tabs.map((t) => [(t.textContent ?? "").replace(/\s*\d+$/, ""), Number(/(\d+)$/.exec(t.textContent ?? "")?.[1] ?? 0)])) };
+      return {
+        phone: false,
+        counts: Object.fromEntries(
+          Array.from(document.querySelectorAll<HTMLButtonElement>("nav.sidebar button.nav"))
+            .map((b) => [b.querySelector(".label")?.textContent ?? "", Number(b.querySelector(".count")?.textContent || 0)] as const)
+            .filter(([l]) => ["Needs you", "Running", "Queued", "Backlog"].includes(l)),
+        ),
+      };
+    });
   let last = "";
   for (let i = 0; i < 20; i++) {
-    const [w, s] = [await want(), await shown()];
-    if (JSON.stringify(w) === JSON.stringify(s)) return;
-    last = `the sidebar shows ${JSON.stringify(s)}, the server has ${JSON.stringify(w)}`;
+    const s = await shown();
+    const w = await want(s.phone);
+    if (JSON.stringify(w) === JSON.stringify(s.counts)) return;
+    last = `the ${s.phone ? "phone's tabs show" : "sidebar shows"} ${JSON.stringify(s.counts)}, the server has ${JSON.stringify(w)}`;
     await app.page.waitForTimeout(150);
   }
   throw new CheckFailed(last);
@@ -103,7 +112,7 @@ async function matchesServer(app: App): Promise<void> {
 async function keyboardReachable(app: App): Promise<void> {
   const bad = await app.page.evaluate(() => {
     const out: string[] = [];
-    for (const el of document.querySelectorAll<HTMLElement>("body *")) {
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("body *"))) {
       const s = getComputedStyle(el);
       if (s.cursor !== "pointer" || el.offsetParent === null) continue;
       // A pointer inside a control belongs to that control.
@@ -111,7 +120,7 @@ async function keyboardReachable(app: App): Promise<void> {
       out.push(`<${el.tagName.toLowerCase()} class="${el.className}">${(el.textContent ?? "").trim().slice(0, 30)}`);
     }
     // Controls taken out of the Tab order must be reachable another way: only the diff's line buttons are (arrow keys).
-    for (const el of document.querySelectorAll<HTMLElement>("button[tabindex='-1'], a[tabindex='-1']")) {
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("button[tabindex='-1'], a[tabindex='-1']"))) {
       if (!el.classList.contains("ln-btn")) out.push(`<${el.tagName.toLowerCase()}> out of the Tab order: ${(el.textContent ?? "").trim().slice(0, 30)}`);
     }
     return out;
@@ -125,8 +134,10 @@ async function notClipped(app: App): Promise<void> {
     const out: string[] = [];
     const doc = document.documentElement;
     if (doc.scrollWidth > doc.clientWidth + 1) out.push(`the page scrolls sideways (${doc.scrollWidth} > ${doc.clientWidth})`);
-    for (const el of document.querySelectorAll<HTMLElement>("body *")) {
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("body *"))) {
       if (el.offsetParent === null || el.children.length > 0 || (el.textContent ?? "").trim() === "") continue;
+      // Text for screen readers only is hidden in a 1px box on purpose.
+      if (el.clientWidth <= 1 || el.classList.contains("sr-only")) continue;
       const s = getComputedStyle(el);
       const cut = (s.overflowX === "hidden" || s.overflowX === "clip") && s.textOverflow !== "ellipsis" && el.scrollWidth > el.clientWidth + 1;
       if (cut) out.push(`"${(el.textContent ?? "").trim().slice(0, 30)}" is cut off`);
