@@ -433,7 +433,7 @@ input.narrow { width: 4em; }
 .key-text .dim { font-size: 12px; }
 .key-tail { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .key-form { display: flex; gap: 8px; padding: 0 0 12px 40px; align-items: flex-start; }
-.key-form input, .key-form textarea, .passphrase input, .modal input { flex: 1; min-width: 0; padding: 5px 9px; border-radius: 6px; border: 1px solid var(--group-ring); background: var(--entry); color: var(--text); }
+.key-form input, .key-form textarea, .passphrase input, .modal input[type="password"] { flex: 1; min-width: 0; padding: 5px 9px; border-radius: 6px; border: 1px solid var(--group-ring); background: var(--entry); color: var(--text); }
 .passphrase { display: flex; gap: 8px; padding: 10px 12px; flex-wrap: wrap; }
 .modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 16px; }
 .modal { width: min(420px, 100%); padding: 18px; border-radius: 10px; background: var(--sidebar); box-shadow: 0 0 0 1px var(--group-ring), 0 12px 40px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; gap: 10px; }
@@ -441,3 +441,25 @@ input.narrow { width: 4em; }
 .modal p { margin: 0; line-height: 1.45; }
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
 .modal-foot .link-button { margin-right: auto; align-self: center; }
+
+.block.artifacts { margin-top: 16px; }
+
+/* Typed artifacts (Phase 4 task 7): Forge's own templates for a quiz and a report. */
+.modal.artifact { width: min(680px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; }
+.artifact-head { display: flex; align-items: center; gap: 8px; }
+.artifact-head h2 { flex: 1; }
+.quiz { display: flex; flex-direction: column; gap: 14px; }
+.quiz fieldset { margin: 0; padding: 10px 12px; border: 0; border-radius: 8px; background: var(--group); box-shadow: 0 0 0 1px var(--group-ring); display: flex; flex-direction: column; gap: 6px; }
+.quiz legend { padding: 0; font-weight: 600; float: left; width: 100%; margin-bottom: 4px; }
+.quiz label { display: flex; gap: 8px; align-items: baseline; }
+.quiz input[type="radio"] { flex: 0 0 auto; margin: 0; }
+.quiz label.right { color: var(--pass); }
+.quiz label.wrong { color: var(--stop); }
+.quiz .btn { align-self: flex-start; }
+.report { display: flex; flex-direction: column; gap: 16px; }
+.report h3 { margin: 0 0 6px; font-size: 13px; }
+.report table { border-collapse: collapse; width: 100%; font-size: 12px; }
+.report th, .report td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--rule); }
+.report td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.chart { margin: 0; }
+.chart svg { width: 100%; height: auto; }
