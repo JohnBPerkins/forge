@@ -21,6 +21,8 @@ export interface Paths {
   repos: string;
   /** Forge's copies of PR branches for the diff viewer (Phase 4 task 6); never mounted. */
   review: string;
+  /** Forge's read-only mirrors of project repos for the code viewer; never mounted. */
+  code: string;
 }
 
 export function paths(home: string): Paths {
@@ -35,6 +37,7 @@ export function paths(home: string): Paths {
     secrets: join(home, "secrets"),
     repos: join(home, "repos"),
     review: join(home, "review"),
+    code: join(home, "code"),
   };
 }
 
