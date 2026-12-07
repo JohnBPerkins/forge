@@ -13,7 +13,7 @@ import { tokenForUrl, type Credentials } from "./credentials";
 import type { GitHubClient, PullRequest } from "./github";
 import { git } from "./git";
 import { pushBranch } from "./push";
-import type { Commit, Workspace } from "./workspace";
+import type { Commit, Workspace, WorkspaceRepo } from "./workspace";
 
 export interface PublishInput {
   db: Db;
@@ -30,6 +30,8 @@ export interface PublishInput {
   github: GitHubClient;
   /** The owner's brief (Phase 4 task 5), at the top of the PR body. */
   brief?: Brief | null;
+  /** Called once a repo's branch is pushed, before its PR is opened: Forge records the pushed commits' origins here. */
+  onPushed?: (repo: WorkspaceRepo) => void;
 }
 
 export interface Published {
@@ -50,6 +52,7 @@ export async function publish(input: PublishInput): Promise<Published[]> {
     const changesCi = ci.includes(repo.dir);
     await pushBranch(repo, ws.branch, await tokenForUrl(changesCi ? input.ciCredentials : input.credentials, repo.url));
     recordEvent(db, { kind: "push", ticketId: ticket.id, runId: ws.runId, data: { repo: repo.name, branch: ws.branch, ...(changesCi && { ci: true }) } });
+    input.onPushed?.(repo);
 
     const pr = await input.github.createPullRequest({
       repo: repo.name,
