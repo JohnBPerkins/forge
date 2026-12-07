@@ -391,8 +391,6 @@ input.narrow { width: 4em; }
 .usage-meter { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
 .usage-meter > div { height: 6px; background: rgba(255, 255, 255, 0.62); }
 .usage-meter.high > div { background: var(--stop); }
-.usage-gauge.stale .usage-meter > div { background: rgba(255, 255, 255, 0.25); }
-.usage-stale { margin: 0; font-size: 12px; color: var(--stop); }
 
 .usage-plan { display: flex; flex-wrap: wrap; gap: 14px 40px; align-items: flex-start; margin: 0 0 12px; }
 .usage-plan .usage-figure { margin: 0; }

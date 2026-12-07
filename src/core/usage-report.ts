@@ -77,14 +77,23 @@ export type LimitWindow = "five_hour" | "seven_day";
 export interface LimitGauge {
   window: LimitWindow;
   label: string;
-  /** Used against a limit of 1.0. */
+  /**
+   * Used now against a limit of 1.0: the reading's, or 0 when the window has
+   * reset since the reading (a new window starts empty).
+   */
   utilization: number;
   percent: number;
+  /** What the latest reading said, before any reset. */
+  readingUtilization: number;
   readingAt: string;
   resetsAt: string | null;
   countdown: { nextReset: string; msLeft: number; rolledOver: boolean } | null;
-  /** The window has reset since the reading, so the utilisation is out of date. */
-  outOfDate: boolean;
+  /**
+   * The window has reset since the reading, so `utilization` is the new
+   * window's 0, not the reading's figure. The gauge never expires: it rolls
+   * forward to each next reset until a new reading comes in.
+   */
+  resetSinceReading: boolean;
 }
 
 export interface LimitStatus {
@@ -240,7 +249,8 @@ const WINDOWS: Array<{ window: LimitWindow; label: string; ms: number }> = [
 /**
  * One gauge per limit window, each from the latest reading (at or before
  * `now`) that has that window. [] when there are no readings with windows, as
- * on an API key.
+ * on an API key. A window that has reset since its reading shows the new
+ * window's 0% and counts down to the next reset, rather than going stale.
  */
 export function limitGauges(db: Db, now: Date): LimitGauge[] {
   const nowIso = now.toISOString();
@@ -255,15 +265,18 @@ export function limitGauges(db: Db, now: Date): LimitGauge[] {
       .get(nowIso);
     if (row === null) continue;
     const countdown = resetCountdown(row.resetsAt, w.ms, now);
+    const reset = countdown?.rolledOver ?? false;
+    const u = reset ? 0 : row.u;
     gauges.push({
       window: w.window,
       label: w.label,
-      utilization: row.u,
-      percent: row.u * 100,
+      utilization: u,
+      percent: u * 100,
+      readingUtilization: row.u,
       readingAt: row.at,
       resetsAt: row.resetsAt,
       countdown,
-      outOfDate: countdown?.rolledOver ?? false,
+      resetSinceReading: reset,
     });
   }
   return gauges;

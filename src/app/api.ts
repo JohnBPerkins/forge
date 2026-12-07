@@ -14,12 +14,13 @@ import type { TicketDiff } from "../core/review";
 import type { Draft, OwnerComment } from "../core/pr-review";
 import type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, TopTicket, UsageReport, UsageSums, UsageTotals } from "../core/usage-report";
 import type { Period } from "../core/usage-time";
-import type { PlanPriceResponse, UsageResponse } from "../server/usage";
+import type { LimitsResponse, PlanPriceResponse, UsageResponse } from "../server/usage";
 
 export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedEpic, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
 export type { Decision, DecisionKind, FocusQueue };
 export type { ArtifactRow, QuizResult, QuizView, Report };
 export type { JobView, Suggestion, Summary, TicketDiff };
+export type { LimitsResponse };
 export type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, Period, PlanPriceResponse, TopTicket, UsageReport, UsageResponse, UsageSums, UsageTotals };
 export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
@@ -165,6 +166,7 @@ export const previewProject = (name: string, text: string) =>
 export const saveProject = (name: string, text: string, base: string) =>
   call<{ hash: string }>("PUT", `/api/projects/${encodeURIComponent(name)}`, { text, base });
 
+export const limits = () => get<LimitsResponse>("/api/usage/limits");
 export const usage = (period: Period, project?: string) =>
   get<UsageResponse>(`/api/usage?period=${period}${project !== undefined && project !== "" ? `&project=${encodeURIComponent(project)}` : ""}`);
 export const setPlanPrice = (usd: number | null) => call<PlanPriceResponse>("PUT", "/api/settings/plan-price", { usd });
