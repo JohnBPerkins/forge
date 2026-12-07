@@ -2,6 +2,7 @@
 import type { GitHubClient, PrState } from "../git/github";
 import type { Db } from "./db";
 import { recordEvent } from "./events";
+import { hasOrigin, recordOrigins } from "./provenance";
 
 export interface PrRow {
   id: number;
@@ -36,6 +37,11 @@ export const PR_POLL_MS = 5 * 60_000;
 /**
  * Ask GitHub about each open PR and record any that were merged or closed.
  * A PR GitHub won't answer for stays open and is tried again next time.
+ *
+ * For a merged PR, its merge commit (for a squash merge, the only sha on the
+ * default branch) is recorded as a `pr_merge` origin for blame. If GitHub
+ * won't say what it is, the state change stands and the lookup is tried again
+ * on the next poll, for every merged PR that has no pr_merge row yet.
  */
 export async function refreshPrs(db: Db, github: GitHubClient, at: Date = new Date()): Promise<{ changed: number; errors: string[] }> {
   const open = db.query<PrRow, []>("SELECT * FROM prs WHERE state = 'open' ORDER BY id").all();
@@ -56,6 +62,19 @@ export async function refreshPrs(db: Db, github: GitHubClient, at: Date = new Da
         recordEvent(db, { kind: "pr.state", ticketId: pr.ticket_id, runId: pr.run_id, data: { repo: pr.repo, number: pr.number, state } }, at);
       }
     })();
+  }
+  const merged = db.query<PrRow, []>("SELECT * FROM prs WHERE state = 'merged' ORDER BY id").all();
+  for (const pr of merged) {
+    if (hasOrigin(db, { repo: pr.repo, ticketId: pr.ticket_id, runId: pr.run_id, kind: "pr_merge" })) continue;
+    try {
+      const sha = await github.mergeCommit(pr.repo, pr.number);
+      // Not known yet: asked again next time.
+      if (sha === null) continue;
+      // An epic's PR is recorded against the epic ticket, so its merge commit maps to the epic.
+      recordOrigins(db, { repo: pr.repo, shas: [sha], ticketId: pr.ticket_id, runId: pr.run_id, kind: "pr_merge" }, at);
+    } catch (e) {
+      errors.push(`${pr.repo}#${pr.number}: merge commit: ${(e as Error).message}`);
+    }
   }
   return { changed, errors };
 }
