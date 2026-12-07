@@ -1,10 +1,11 @@
 /**
- * The Usage screen: spend totals, per-day and month-to-date charts,
- * breakdowns, the most expensive tickets, rate-limit gauges and plan price
- * against API cost. Everything comes from `api.usage`; the only write is
+ * The Usage screen: rate-limit gauges first (kept live), then spend totals,
+ * per-day and month-to-date charts, breakdowns, the most expensive tickets and plan price
+ * against API cost. Everything comes from `api.usage`, and the gauges then
+ * refresh from `api.limits`; the only write is
  * `api.setPlanPrice`. Charts are inline SVG.
  */
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { FIVE_HOURS_MS, formatCountdown, resetCountdown, SEVEN_DAYS_MS } from "../core/usage-time";
 import * as api from "./api";
 import type { BreakdownEntry, DailyEntry, LimitGauge, Period, TopTicket, UsageResponse, UsageSums } from "./api";
@@ -122,8 +123,10 @@ function Report(p: {
 }) {
   const d = p.data;
   const noSpend = d.totals.projects.length === 0 && d.totals.machine.month.calls === 0;
+  const limits = useMemo(() => ({ ...d.limits, now: d.now }), [d]);
   return (
     <div class="usage-sections">
+      <Limits initial={limits} base={p.base} />
       {noSpend ? (
         <section class="usage-section">
           <p class="empty">No model use recorded yet</p>
@@ -156,7 +159,6 @@ function Report(p: {
           <TopTickets rows={d.topTickets} phrase={p.phrase} isOpen={p.isOpen} openTicket={p.openTicket} />
         </>
       )}
-      <Limits gauges={d.limits.gauges} base={p.base} />
       <Plan data={d} phrase={p.phrase} scopeName={p.scopeName} saved={p.saved} />
     </div>
   );
@@ -371,13 +373,49 @@ function TopTickets(p: { rows: TopTicket[]; phrase: string; isOpen: (project: st
 
 const WINDOW_MS: Record<LimitGauge["window"], number> = { five_hour: FIVE_HOURS_MS, seven_day: SEVEN_DAYS_MS };
 
-function Limits({ gauges, base }: { gauges: LimitGauge[]; base: { server: number; local: number } }) {
+/** How often the gauges ask the server for the latest reading. */
+export const LIMITS_POLL_MS = 15_000;
+
+/** "just now", "4 min ago", "2 h 5 min ago". */
+function ago(ms: number): string {
+  return ms < 60_000 ? "just now" : `${formatCountdown(Math.floor(ms / 60_000) * 60_000)} ago`;
+}
+
+/**
+ * The 5-hour and 7-day gauges. They start from the report, then poll
+ * `api.limits` so readings from running agents show up as they come. A
+ * window never expires: once it resets past its reading it shows the new
+ * window's 0% and counts down to the next reset.
+ */
+function Limits(p: { initial: api.LimitsResponse; base: { server: number; local: number } }) {
+  const [data, setData] = useState(p.initial);
+  const [base, setBase] = useState(p.base);
   const [, setTick] = useState(0);
   useEffect(() => {
-    if (gauges.length === 0) return;
-    const t = setInterval(() => setTick((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, [gauges.length]);
+    setData(p.initial);
+    setBase(p.base);
+  }, [p.initial, p.base]);
+  useEffect(() => {
+    let live = true;
+    const tick = setInterval(() => setTick((n) => n + 1), 1000);
+    const poll = setInterval(() => {
+      api.limits().then(
+        (r) => {
+          if (!live) return;
+          setBase({ server: Date.parse(r.now), local: Date.now() });
+          setData(r);
+        },
+        // Keep showing the last gauges; the next poll tries again.
+        () => {},
+      );
+    }, LIMITS_POLL_MS);
+    return () => {
+      live = false;
+      clearInterval(tick);
+      clearInterval(poll);
+    };
+  }, []);
+  const gauges = data.gauges;
   const now = new Date(base.server + (Date.now() - base.local));
   return (
     <section class="usage-section" aria-labelledby="u-limits">
@@ -388,11 +426,12 @@ function Limits({ gauges, base }: { gauges: LimitGauge[]; base: { server: number
         <div class="usage-gauges">
           {gauges.map((g) => {
             const cd = resetCountdown(g.resetsAt, WINDOW_MS[g.window], now);
-            const stale = g.outOfDate || (cd?.rolledOver ?? false);
-            const pct = Math.round(g.percent);
-            const fill = Math.max(0, Math.min(100, g.percent));
+            const reset = g.resetSinceReading || (cd?.rolledOver ?? false);
+            const percent = reset ? 0 : g.readingUtilization * 100;
+            const pct = Math.round(percent);
+            const fill = Math.max(0, Math.min(100, percent));
             return (
-              <div class={`usage-gauge${stale ? " stale" : ""}`}>
+              <div class="usage-gauge">
                 <div class="usage-gauge-top">
                   <span class="strong">{g.label} window</span>
                   <span>
@@ -400,13 +439,13 @@ function Limits({ gauges, base }: { gauges: LimitGauge[]; base: { server: number
                   </span>
                 </div>
                 <div
-                  class={`usage-meter${g.percent >= 90 ? " high" : ""}`}
+                  class={`usage-meter${percent >= 90 ? " high" : ""}`}
                   role="meter"
                   aria-label={`${g.label} window used`}
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={Math.min(100, Math.max(0, pct))}
-                  aria-valuetext={`${pct}% of the limit${stale ? ", out of date" : ""}`}
+                  aria-valuetext={`${pct}% of the limit`}
                 >
                   <div style={{ width: `${fill}%` }} />
                 </div>
@@ -418,9 +457,10 @@ function Limits({ gauges, base }: { gauges: LimitGauge[]; base: { server: number
                       Resets in {formatCountdown(cd.msLeft)} <span class="dim">({hhmm(cd.nextReset)})</span>
                     </span>
                   )}
-                  <span class="dim">Read {hhmm(g.readingAt)}</span>
+                  <span class="dim" title={hhmm(g.readingAt)}>
+                    {reset ? "Reset since the last reading" : `Read ${ago(Math.max(0, now.getTime() - Date.parse(g.readingAt)))}`}
+                  </span>
                 </div>
-                {stale && <p class="usage-stale">Out of date: the window has reset since this reading.</p>}
               </div>
             );
           })}
