@@ -485,4 +485,21 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX review_drafts_ticket ON review_drafts (ticket_id, id);
     `,
   },
+  {
+    id: 24,
+    name: "commit_origins",
+    sql: `
+      -- Which ticket and run produced each commit Forge pushed or merged, for Forge-aware blame (src/core/provenance.ts).
+      CREATE TABLE commit_origins (
+        repo      TEXT NOT NULL,
+        sha       TEXT NOT NULL,
+        ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+        run_id    INTEGER REFERENCES runs(id),
+        kind      TEXT NOT NULL CHECK (kind IN ('agent', 'epic_merge', 'pr_merge')),
+        at        TEXT NOT NULL,
+        PRIMARY KEY (repo, sha, kind)
+      );
+      CREATE INDEX commit_origins_ticket ON commit_origins (ticket_id);
+    `,
+  },
 ];
