@@ -5,7 +5,7 @@ import { planPriceUsd, setPlanPriceUsd } from "../../src/core/settings";
 import { addTicket } from "../../src/core/tickets";
 import { usageReport } from "../../src/core/usage-report";
 import { OWNER_HEADER, startAdminServer, WRITE_HEADER, type AdminServer } from "../../src/server/admin";
-import type { UsageResponse } from "../../src/server/usage";
+import type { LimitsResponse, UsageResponse } from "../../src/server/usage";
 import { tempDir } from "../helpers";
 
 const OWNER = "owner@example.com";
@@ -54,6 +54,7 @@ describe("admin API: the Usage screen", () => {
   test("is refused without an owner", async () => {
     const a = start(tempDir());
     expect((await a.get("/api/usage", {})).status).toBe(403);
+    expect((await a.get("/api/usage/limits", {})).status).toBe(403);
     expect((await a.get("/api/usage", { [OWNER_HEADER]: "someone@example.com" })).status).toBe(403);
     expect((await a.put({ usd: 20 }, { [WRITE_HEADER]: "1", "Content-Type": "application/json" })).status).toBe(403);
     expect(planPriceUsd(a.db)).toBeNull();
@@ -104,6 +105,33 @@ describe("admin API: the Usage screen", () => {
     expect(none.byProject).toEqual([]);
     expect(none.byStage).toEqual([]);
     expect(none.topTickets).toEqual([]);
+  });
+
+  test("GET /api/usage/limits is the report's gauges and status, with server time", async () => {
+    const a = start(tempDir());
+    seed(a.db);
+    const r = await a.get("/api/usage/limits");
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as LimitsResponse;
+    expect(body).toEqual({ ...usageReport(a.db, { period: "month" }, null, NOW).limits, now: NOW.toISOString() });
+    expect(body.gauges.map((g) => [g.window, g.utilization])).toEqual([
+      ["five_hour", 0.4],
+      ["seven_day", 0.1],
+    ]);
+  });
+
+  test("a new reading shows up in the next poll of the limits", async () => {
+    const a = start(tempDir());
+    seed(a.db);
+    a.db.run(
+      `INSERT INTO limits (at, status, five_hour_utilization, five_hour_resets_at, raw) VALUES (?, 'allowed', 0.65, ?, '{}')`,
+      [new Date(NOW.getTime() - 60_000).toISOString(), new Date(NOW.getTime() + AN_HOUR).toISOString()],
+    );
+    const body = (await (await a.get("/api/usage/limits")).json()) as LimitsResponse;
+    expect(body.gauges.map((g) => [g.window, g.utilization])).toEqual([
+      ["five_hour", 0.65],
+      ["seven_day", 0.1],
+    ]);
   });
 
   test("an unknown period is 400", async () => {

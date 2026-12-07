@@ -279,21 +279,23 @@ describe("limitGauges", () => {
         )
         .get()!;
       expect(gauge.readingAt).toBe(exp.at);
-      expect(gauge.utilization).toBe(exp.u);
-      expect(gauge.percent).toBeCloseTo(exp.u * 100, 9);
+      expect(gauge.readingUtilization).toBe(exp.u);
+      expect(gauge.utilization).toBe(gauge.resetSinceReading ? 0 : exp.u);
+      expect(gauge.percent).toBeCloseTo(gauge.utilization * 100, 9);
       expect(gauge.resetsAt).toBe(exp.r);
     }
   });
 
-  test("a current window counts down; a passed one rolls over and is out of date", () => {
+  test("a current window counts down; a passed one rolls over to a new, empty window", () => {
     const [fh, sd] = limitGauges(db, NOW);
     expect(fh).toMatchObject({
       label: "5-hour",
       utilization: 0.82,
-      outOfDate: false,
+      readingUtilization: 0.82,
+      resetSinceReading: false,
       countdown: { nextReset: "2026-12-08T21:30:00.000Z", msLeft: 90 * 60_000, rolledOver: false },
     });
-    expect(sd).toMatchObject({ label: "7-day", utilization: 0.55, outOfDate: true });
+    expect(sd).toMatchObject({ label: "7-day", utilization: 0, percent: 0, readingUtilization: 0.55, resetSinceReading: true });
     expect(sd!.countdown).toEqual({
       nextReset: new Date(Date.parse("2026-12-01T00:00:00.000Z") + SEVEN_DAYS_MS * 2).toISOString(),
       msLeft: Date.parse("2026-12-15T00:00:00.000Z") - NOW.getTime(),

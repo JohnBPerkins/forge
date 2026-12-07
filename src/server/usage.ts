@@ -4,7 +4,7 @@
  */
 import type { Db } from "../core/db";
 import { planPriceUsd, setPlanPriceUsd } from "../core/settings";
-import { usageReport, type UsageReport } from "../core/usage-report";
+import { latestLimitStatus, limitGauges, usageReport, type LimitGauge, type LimitStatus, type UsageReport } from "../core/usage-report";
 import { localTimeZone, type Period } from "../core/usage-time";
 
 const PERIODS: readonly Period[] = ["today", "week", "month"];
@@ -32,6 +32,21 @@ export interface UsageResponse extends UsageReport {
   end: string;
   /** Server time when the report was made (UTC ISO). */
   now: string;
+}
+
+/**
+ * GET /api/usage/limits: just the rate-limit gauges, cheap enough for the
+ * Usage screen to poll so readings from running agents show up as they come.
+ */
+export interface LimitsResponse {
+  status: LimitStatus | null;
+  gauges: LimitGauge[];
+  /** Server time when the gauges were made (UTC ISO). */
+  now: string;
+}
+
+export function limitsResponse(db: Db, now: Date): LimitsResponse {
+  return { status: latestLimitStatus(db, now), gauges: limitGauges(db, now), now: now.toISOString() };
 }
 
 export interface PlanPriceResponse {

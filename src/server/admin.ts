@@ -44,7 +44,7 @@ import { createProjectFromIdea, type NewProjectDeps } from "./new-project";
 import { NewRepoError } from "../git/new-repo";
 import type { NewRepos } from "../core/config";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
-import { savePlanPrice, UsageRequestError, usageResponse } from "./usage";
+import { limitsResponse, savePlanPrice, UsageRequestError, usageResponse } from "./usage";
 import { board, ticketDetail } from "./views";
 
 /** The header `tailscale serve` sets to the caller's login. */
@@ -420,6 +420,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       },
     ],
     ["GET", /^\/api\/usage$/, (_r, url) => json(usageResponse(db, url, now()))],
+    ["GET", /^\/api\/usage\/limits$/, () => json(limitsResponse(db, now()))],
     ["PUT", /^\/api\/settings\/plan-price$/, async (req) => json(savePlanPrice(db, await body(req), now()))],
     // The focus queue (Phase 4 task 4): Needs you in order, with why, estimates and what's deferred.
     ["GET", /^\/api\/focus$/, () => json(focusQueue(db, now(), sandboxesAtOnce(db, deps.sandboxes)))],
