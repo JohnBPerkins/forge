@@ -24,6 +24,15 @@ export interface QuizQuestion {
   /** Index into options. */
   answer: number;
   explanation: string;
+  /** Code the question is about, which a missed answer offers to reread in the code viewer. */
+  cites?: QuizCite[];
+}
+/** Lines of a repo of the project: `repo` is the manifest's `owner/name`, `path` from its root, `lines` 1-based and inclusive, `rev` a branch, tag or sha (the default branch when left out). */
+export interface QuizCite {
+  repo: string;
+  path: string;
+  lines?: [number, number];
+  rev?: string;
 }
 export interface Quiz {
   questions: QuizQuestion[];
@@ -61,8 +70,34 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,59}$/;
 const str = (v: unknown, max = 4000): v is string => typeof v === "string" && v.trim() !== "" && v.length <= max;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Check a quiz's shape; throws ArtifactError naming the first problem. */
-export function parseQuiz(v: unknown): Quiz {
+export const MAX_CITES = 10;
+const REV = /^[A-Za-z0-9._\/-]{1,200}$/;
+const line = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 9_999_999;
+
+/** Check a question's `cites`: at most MAX_CITES, each in one of the project's repos, at a relative path with no `..`. */
+function parseCites(v: unknown, at: string, repos: readonly string[]): QuizCite[] {
+  if (!Array.isArray(v) || v.length > MAX_CITES) throw new ArtifactError(`${at}.cites must be a list of at most ${MAX_CITES}`);
+  return v.map((c, j): QuizCite => {
+    const ca = `${at}.cites[${j}]`;
+    if (!isObj(c) || typeof c.repo !== "string" || !repos.includes(c.repo)) throw new ArtifactError(`${ca}.repo must be one of the project's repos${repos.length > 0 ? `: ${repos.join(", ")}` : ""}`);
+    const p = c.path;
+    if (!str(p, 500) || p.startsWith("/") || p.includes("\\") || p.split("/").some((s) => s === "" || s === "." || s === "..")) throw new ArtifactError(`${ca}.path must be a path from the repo's root, without ..`);
+    const out: QuizCite = { repo: c.repo, path: p };
+    if (c.lines !== undefined) {
+      const l = c.lines;
+      if (!Array.isArray(l) || l.length !== 2 || !line(l[0]) || !line(l[1]) || l[0] > l[1]) throw new ArtifactError(`${ca}.lines must be [first, last], line numbers from 1`);
+      out.lines = [l[0], l[1]];
+    }
+    if (c.rev !== undefined) {
+      if (typeof c.rev !== "string" || !REV.test(c.rev) || c.rev.split("/").includes("..")) throw new ArtifactError(`${ca}.rev must be a branch, tag or commit`);
+      out.rev = c.rev;
+    }
+    return out;
+  });
+}
+
+/** Check a quiz's shape; throws ArtifactError naming the first problem. `repos` are the project's (its manifest's `owner/name`s), which `cites` must be in. */
+export function parseQuiz(v: unknown, repos: readonly string[] = []): Quiz {
   if (!isObj(v) || !Array.isArray(v.questions) || v.questions.length < 1 || v.questions.length > 30) throw new ArtifactError(`a quiz needs "questions": 1 to 30 of them`);
   const questions = v.questions.map((q, i): QuizQuestion => {
     const at = `questions[${i}]`;
@@ -71,7 +106,9 @@ export function parseQuiz(v: unknown): Quiz {
     if (new Set(q.options).size !== q.options.length) throw new ArtifactError(`${at} has the same option twice`);
     if (typeof q.answer !== "number" || !Number.isInteger(q.answer) || q.answer < 0 || q.answer >= q.options.length) throw new ArtifactError(`${at}.answer must be the index of the right option`);
     if (!str(q.explanation)) throw new ArtifactError(`${at} needs an "explanation" of the right answer`);
-    return { prompt: q.prompt, options: q.options as string[], answer: q.answer, explanation: q.explanation };
+    const out: QuizQuestion = { prompt: q.prompt, options: q.options as string[], answer: q.answer, explanation: q.explanation };
+    if (q.cites !== undefined) out.cites = parseCites(q.cites, at, repos);
+    return out;
   });
   return { questions };
 }
@@ -116,12 +153,12 @@ export function parseReport(v: unknown): Report {
   return { sections };
 }
 
-/** Validate an artifact before it's stored. Returns its content as JSON. */
-export function checkArtifact(name: unknown, type: unknown, title: unknown, content: unknown): { name: string; type: ArtifactType; title: string; json: string } {
+/** Validate an artifact before it's stored. Returns its content as JSON. `repos` are the project's, which a quiz's `cites` must be in. */
+export function checkArtifact(name: unknown, type: unknown, title: unknown, content: unknown, repos: readonly string[] = []): { name: string; type: ArtifactType; title: string; json: string } {
   if (typeof name !== "string" || !NAME.test(name)) throw new ArtifactError(`"name" must be lowercase letters, digits and dashes, such as "auth-quiz"`);
   if (type !== "quiz" && type !== "report") throw new ArtifactError(`"type" must be "quiz" or "report"`);
   if (!str(title, 200)) throw new ArtifactError(`"title" must be text`);
-  const parsed = type === "quiz" ? parseQuiz(content) : parseReport(content);
+  const parsed = type === "quiz" ? parseQuiz(content, repos) : parseReport(content);
   const json = JSON.stringify(parsed);
   if (json.length > MAX_ARTIFACT_BYTES) throw new ArtifactError(`it's ${json.length} bytes; the most is ${MAX_ARTIFACT_BYTES}`);
   return { name, type, title: title.trim(), json };
@@ -166,13 +203,15 @@ function shuffled<T>(xs: T[]): T[] {
   return out;
 }
 
-/** What the app gets for a quiz: shuffled, with no answers and no explanations. Options keep their stored index as `id`. */
+/** What the app gets for a quiz: shuffled, with no answers and no explanations. Options keep their stored index as `id`; `cites` pass through. */
 export interface QuizView {
-  questions: { id: number; prompt: string; options: { id: number; text: string }[] }[];
+  questions: { id: number; prompt: string; options: { id: number; text: string }[]; cites?: QuizCite[] }[];
 }
 
 export function quizView(q: Quiz): QuizView {
-  return { questions: shuffled(q.questions.map((x, id) => ({ id, prompt: x.prompt, options: shuffled(x.options.map((text, oid) => ({ id: oid, text }))) }))) };
+  return {
+    questions: shuffled(q.questions.map((x, id) => ({ id, prompt: x.prompt, options: shuffled(x.options.map((text, oid) => ({ id: oid, text }))), ...(x.cites !== undefined && x.cites.length > 0 && { cites: x.cites }) }))),
+  };
 }
 
 export interface QuizResult {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { FakeAgent } from "../../src/agents/fake";
-import { checkArtifact, getArtifact, gradeQuiz, quizView, storeArtifact, ticketArtifacts, type Quiz } from "../../src/core/artifacts";
+import { checkArtifact, getArtifact, gradeQuiz, MAX_CITES, parseQuiz, quizView, storeArtifact, ticketArtifacts, type Quiz } from "../../src/core/artifacts";
 import { runTicket } from "../../src/core/flow";
 import { FakeGitHubClient } from "../../src/git/github";
 import { FakeRunner } from "../../src/runner/fake";
@@ -117,6 +117,47 @@ describe("typed artifacts", () => {
     expect(() => checkArtifact("q", "quiz", "t", { questions: [{ prompt: "p", options: ["a", "b"], answer: 2, explanation: "e" }] })).toThrow("index of the right option");
     expect(() => checkArtifact("r", "report", "t", { sections: [{ heading: "h" }] })).toThrow("needs text, a table or a chart");
     expect(() => checkArtifact("r", "report", "t", { sections: [{ heading: "h", chart: { kind: "bar", labels: ["a"], series: [{ name: "s", values: [1, 2] }] } }] })).toThrow("1 number");
+  });
+
+  test("a question's cites are kept and passed through to the app", () => {
+    const cites = [{ repo: "you/site", path: "src/feed.ts", lines: [12, 30], rev: "main" }, { repo: "you/api", path: "README.md" }];
+    const q = parseQuiz({ questions: [{ ...QUIZ.questions[0], cites }, QUIZ.questions[1]] }, ["you/site", "you/api"]);
+    expect(q.questions[0]!.cites).toEqual(cites as typeof q.questions[0]["cites"]);
+    expect(q.questions[1]!.cites).toBeUndefined();
+    const v = quizView(q);
+    expect(v.questions.find((x) => x.id === 0)!.cites).toEqual(q.questions[0]!.cites!);
+    expect(v.questions.find((x) => x.id === 1)!.cites).toBeUndefined();
+    // Unknown fields on a cite are dropped.
+    expect(parseQuiz({ questions: [{ ...QUIZ.questions[0], cites: [{ repo: "you/site", path: "a.ts", extra: 1 }] }] }, ["you/site"]).questions[0]!.cites).toEqual([{ repo: "you/site", path: "a.ts" }]);
+  });
+
+  test("bad cites are refused: too many, a repo outside the manifest, an absolute path or ..", () => {
+    const quiz = (cites: unknown) => ({ questions: [{ ...QUIZ.questions[0], cites }] });
+    const repos = ["you/site"];
+    const ok = { repo: "you/site", path: "src/a.ts" };
+    expect(() => parseQuiz(quiz(Array.from({ length: MAX_CITES }, () => ok)), repos)).not.toThrow();
+    expect(() => parseQuiz(quiz(Array.from({ length: MAX_CITES + 1 }, () => ok)), repos)).toThrow("at most 10");
+    expect(() => parseQuiz(quiz({ repo: "you/site" }), repos)).toThrow("a list");
+    expect(() => parseQuiz(quiz([{ repo: "them/other", path: "a.ts" }]), repos)).toThrow("questions[0].cites[0].repo must be one of the project's repos: you/site");
+    // With no manifest, no repo is the project's.
+    expect(() => parseQuiz(quiz([ok]))).toThrow("one of the project's repos");
+    for (const path of ["/etc/passwd", "../secrets", "src/../../x", "src//a.ts", "./a.ts", "a\\..\\b", "", 7]) {
+      expect(() => parseQuiz(quiz([{ repo: "you/site", path }]), repos)).toThrow("without ..");
+    }
+    for (const lines of [[0, 3], [5, 2], [1], [1.5, 2], "1-2"]) expect(() => parseQuiz(quiz([{ ...ok, lines }]), repos)).toThrow("[first, last]");
+    for (const rev of ["", "a b", "x/../y", 3]) expect(() => parseQuiz(quiz([{ ...ok, rev }]), repos)).toThrow("branch, tag or commit");
+  });
+
+  test("an agent's quiz cites are checked against its project's manifest", async () => {
+    const good = { questions: [{ ...QUIZ.questions[0], cites: [{ repo: "you/site", path: "hello.txt", lines: [1, 1] }] }] };
+    const bad = { questions: [{ ...QUIZ.questions[0], cites: [{ repo: "you/elsewhere", path: "hello.txt" }] }] };
+    const s = await published([
+      { name: "good-quiz", type: "quiz", title: "Good", content: good },
+      { name: "bad-quiz", type: "quiz", title: "Bad", content: bad },
+    ]);
+    expect(ticketArtifacts(s.db, s.ticketId).map((a) => a.name)).toEqual(["good-quiz"]);
+    const id = ticketArtifacts(s.db, s.ticketId)[0]!.id;
+    expect(((await s.call("GET", `/api/artifacts/${id}`)).body.view as { questions: { cites: unknown }[] }).questions[0]!.cites).toEqual(good.questions[0]!.cites);
   });
 
   test("an unanswered question counts as wrong", async () => {
