@@ -60,7 +60,8 @@ describe("the app", () => {
       console.log(`app bundle: ${assets.map((a) => `${a.path} ${a.size} B`).join(", ")}; ${total} B in all`);
       // Keep the bundle small: Preact and the app, not a framework the size of the server.
       // Raised from 100 KB in Phase 4 task 8, for the app's own new screens (Settings, focus mode, artifacts, Schedules), with no new dependency.
-      expect(total).toBeLessThan(150_000);
+      // Raised from 150 KB for Work, Epics, History, ⌘K and routing (docs/ui-audit.md), again with no new dependency.
+      expect(total).toBeLessThan(160_000);
     } finally {
       proc.kill();
       await proc.exited;

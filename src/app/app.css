@@ -191,13 +191,24 @@ a:hover { color: #7db5ff; }
 .link-button.more { align-self: center; margin: 10px 0; }
 .counts { list-style: none; margin: 4px 16px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .extra { margin-bottom: 18px; }
+.nav.go-to { margin-top: -30px; box-shadow: 0 0 0 1px var(--group-ring); color: var(--text-2); }
+/* ⌘K: go to a ticket, a project or a page. */
+.modal.jump { width: min(560px, 100%); align-self: flex-start; margin-top: 12vh; }
+.modal.jump input { padding: 7px 10px; border-radius: 6px; border: 1px solid var(--group-ring); background: var(--entry); color: var(--text); }
+.jump-results { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; max-height: 50vh; overflow-y: auto; }
+.jump-results a { display: flex; gap: 8px; align-items: baseline; padding: 6px 8px; border-radius: 6px; color: var(--text); text-decoration: none; }
+.jump-results a.on, .jump-results a:hover { background: var(--accent); color: #ffffff; }
+.jump-results a.on .dim, .jump-results a:hover .dim { color: rgba(255, 255, 255, 0.9); }
+.jump-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runs { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.note-box.edit input { width: 100%; padding: 4px 6px; border: 0; border-radius: 5px; background: var(--entry); color: var(--text); }
+.note-box.edit textarea { padding: 4px 6px; border-radius: 5px; background: var(--entry); resize: vertical; }
+.note-box.edit textarea:focus-visible { outline: 3px solid var(--focus); }
 /* An epic's waves: each wave's tickets, with where each one is. */
 .waves { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .waves ul { margin: 2px 0 0; padding-left: 16px; }
 .waves li li { margin: 2px 0; color: var(--text-soft); }
 .state { font-size: 11px; color: var(--text-2); }
-.state.running, .state.needs_you, .state.pr { color: var(--accent-icon); }
-.state.done { color: var(--pass); }
 
 /* Quick entry */
 .entry {

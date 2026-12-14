@@ -70,6 +70,13 @@ export function toHash(r: Route): string {
 /** The link to a ticket, wherever it is. */
 export const ticketHref = (id: number) => `#/t/${id}`;
 
+/** Ticket numbers typed as "#12, 14 #15": the numbers, or null if anything else is there. */
+export function ticketList(text: string): number[] | null {
+  const parts = text.split(/[\s,]+/).filter((p) => p !== "");
+  const ids = parts.map((p) => /^#?(\d+)$/.exec(p)?.[1]);
+  return ids.every((n) => n !== undefined && Number(n) > 0) ? ids.map(Number) : null;
+}
+
 /** Text split into strings and ticket references (`#12`), for showing each reference as a link. */
 export function ticketRefs(text: string): (string | { id: number })[] {
   const out: (string | { id: number })[] = [];

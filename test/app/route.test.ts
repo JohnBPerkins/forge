@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { HOME, parseHash, ticketRefs, toHash, type Route } from "../../src/app/route";
+import { HOME, parseHash, ticketList, ticketRefs, toHash, type Route } from "../../src/app/route";
 
 describe("the app's routes", () => {
   test("a route survives the round trip through its hash, defaults left out", () => {
@@ -27,6 +27,13 @@ describe("the app's routes", () => {
 
   test("#/t/33 is a link to ticket 33", () => {
     expect(parseHash("#/t/33")).toEqual({ ticket: 33 });
+  });
+
+  test("ticket numbers typed as a list, with or without #, commas or spaces", () => {
+    expect(ticketList("#12, 14 #15")).toEqual([12, 14, 15]);
+    expect(ticketList("  ")).toEqual([]);
+    expect(ticketList("12, twelve")).toBeNull();
+    expect(ticketList("#0")).toBeNull();
   });
 
   test("ticket references in text, but not inside words, URLs or anchors", () => {

@@ -10,7 +10,7 @@ import * as api from "./api";
 import { Usage } from "./usage";
 import { DiffView, type Commenting } from "./diff";
 import type { Board, Decision, DecisionKind, DiffLine, EpicPhase, EpicView, FocusQueue, HistoryRow, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
-import { HOME, parseHash, ticketHref, ticketRefs, toHash, type Route, type Section, type Show } from "./route";
+import { HOME, parseHash, ticketHref, ticketList, ticketRefs, toHash, type Route, type Section, type Show } from "./route";
 
 const ICONS = {
   needs_you: "M2 9.5l1.8-5.6c.1-.4.5-.7 1-.7h6.4c.5 0 .9.3 1 .7L14 9.5v3.3c0 .5-.4.9-.9.9H2.9c-.5 0-.9-.4-.9-.9zM2 9.5h3.6l.8 1.6h3.2l.8-1.6H14",
@@ -210,6 +210,8 @@ function App() {
   const setPick = (id: number | null) => go({ pick: id }, true);
   const [tick, setTick] = useState(0);
   const [entry, setEntry] = useState(false);
+  // ⌘K's box for going to a ticket, a project or a page.
+  const [jumping, setJumping] = useState(false);
   const [newProject, setNewProject] = useState(false);
   // Focus mode is the default way through Needs you (Phase 4 task 4); the plain list is a click away.
   const [focusMode, setFocusMode] = useState(true);
@@ -340,6 +342,10 @@ function App() {
         e.preventDefault();
         setEntry(true);
       }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setJumping(true);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -409,6 +415,7 @@ function App() {
   return (
     <div class={phone ? "window phone" : "window"}>
       {asking !== null && <SignInAgain why={asking.why} done={asking.done} openSettings={() => (asking.done(false), choose("settings"))} />}
+      {jumping && <Jump board={b} close={() => setJumping(false)} />}
       {phone ? (
         <PhoneNav board={b} route={route} choose={choose} />
       ) : (
@@ -423,6 +430,7 @@ function App() {
             choose("rules", name);
             setNewProject(false);
           }}
+          jump={() => setJumping(true)}
         />
       )}
       <div class={phone ? (showDetail ? "panes detail-open" : "panes list-open") : "panes"}>
@@ -1406,6 +1414,7 @@ function Sidebar(p: {
   newProject: boolean;
   setNewProject: (on: boolean) => void;
   create: (name: string) => void;
+  jump: () => void;
 }) {
   const b = p.board;
   const counts: Partial<Record<Section, number>> = { needs_you: b?.items.filter(needsYou).length ?? 0, work: inFlight(b), problems: b?.problems_open ?? 0 };
@@ -1425,6 +1434,10 @@ function Sidebar(p: {
     });
   return (
     <nav class="sidebar" aria-label="Sidebar">
+      <button type="button" class="nav go-to" onClick={p.jump} title="Go to a ticket, a project or a page (⌘K)">
+        <span class="label">Go to…</span>
+        <span class="count">⌘K</span>
+      </button>
       <div class="nav-group">{group(0, 4)}</div>
       <div class="nav-group">{group(4, SECTIONS.length)}</div>
       <div class="nav-group">
@@ -1552,6 +1565,73 @@ function Search({ q, set }: { q: string; set: (q: string) => void }) {
       onInput={(e) => setText((e.target as HTMLInputElement).value)}
       onKeyDown={(e) => e.key === "Escape" && setText("")}
     />
+  );
+}
+
+/**
+ * ⌘K: go to a ticket by its number or title, open or finished, or to a
+ * project or a page. Arrow keys move, Enter goes, Escape closes.
+ */
+function Jump({ board, close }: { board: Board | null; close: () => void }) {
+  const [q, setQ] = useState("");
+  const [finished, setFinished] = useState<HistoryRow[]>([]);
+  const [at, setAt] = useState(0);
+  useEffect(() => {
+    setAt(0);
+    if (q.trim() === "") return setFinished([]);
+    let alive = true;
+    const t = setTimeout(() => api.history(null, q, 0).then((r) => alive && setFinished(r.rows.slice(0, 8)), () => {}), 150);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [q]);
+  const s = q.trim().toLowerCase();
+  const results: { label: string; hint: string; href: string }[] =
+    s === ""
+      ? []
+      : [
+          ...(board?.items ?? []).filter((i) => matches(i, q)).slice(0, 8).map((i) => ({ label: `#${i.id} ${i.title}`, hint: `${KIND[i.kind]}${i.project === "" ? "" : `, ${i.project}`}`, href: ticketHref(i.id) })),
+          ...finished.map((h) => ({ label: `#${h.id} ${h.title}`, hint: `${h.outcome}, ${h.project}`, href: ticketHref(h.id) })),
+          ...(board?.projects ?? []).filter((p) => p.name.includes(s)).map((p) => ({ label: p.name, hint: "project", href: toHash({ ...HOME, section: "work", project: p.name }) })),
+          ...SECTIONS.filter((x) => x.label.toLowerCase().includes(s)).map((x) => ({ label: x.label, hint: "page", href: toHash({ ...HOME, section: x.id }) })),
+        ];
+  const go = (href: string) => {
+    close();
+    location.hash = href;
+  };
+  return (
+    <div class="modal-back" role="presentation" onClick={(e) => e.target === e.currentTarget && close()}>
+      <div class="modal jump" role="dialog" aria-modal="true" aria-label="Go to">
+        <input
+          ref={(el) => el?.focus()}
+          aria-label="Go to a ticket, project or page"
+          placeholder="#12, words in a title, a project or a page"
+          value={q}
+          onInput={(e) => setQ((e.target as HTMLInputElement).value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") close();
+            else if (e.key === "ArrowDown") setAt((n) => Math.min(n + 1, results.length - 1));
+            else if (e.key === "ArrowUp") setAt((n) => Math.max(n - 1, 0));
+            else if (e.key === "Enter" && results[at] !== undefined) go(results[at]!.href);
+            else return;
+            e.preventDefault();
+          }}
+        />
+        {results.length > 0 && (
+          <ul class="jump-results">
+            {results.map((r, k) => (
+              <li>
+                <a href={r.href} class={k === at ? "on" : ""} onClick={close}>
+                  <span class="jump-label">{r.label}</span> <span class="dim">{r.hint}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+        {s !== "" && results.length === 0 && <p class="dim">Nothing matches.</p>}
+      </div>
+    </div>
   );
 }
 
@@ -1697,17 +1777,26 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
   const [title = "", ...rest] = text.split("\n");
   // No project chosen: an idea, which intake places in a project and specs.
   const idea = project === IDEA;
-  // Not for now: straight into the project's backlog (or the ideas backlog).
-  const [later, setLater] = useState(false);
+  // A ticket for an agent; an epic, which the planner splits into tickets; or not for now, into the backlog.
+  const [as, setAs] = useState<"ticket" | "epic" | "backlog">("ticket");
+  const kind = idea && as === "epic" ? "ticket" : as;
+  const ticket = !idea && kind === "ticket";
+  const later = kind === "backlog";
+  const [after, setAfter] = useState("");
   const submit = () => {
     if (title.trim() === "" || busy) return;
-    if (ci !== null && ci.trim() === "") return setError("Say why it may change CI, or untick it.");
+    if (ticket && ci !== null && ci.trim() === "") return setError("Say why it may change CI, or untick it.");
+    const deps = ticketList(after);
+    if (ticket && deps === null) return setError("Starts after: ticket numbers only, like #31, #34");
     setBusy(true);
     (later
       ? api.addToBacklog(project, text)
       : idea
         ? api.addIdea(text)
-        : api.addTicket({ project, title: title.trim(), body: rest.join("\n").trim(), accept: accept.trim(), ...(ci !== null && { ci: ci.trim() }) })
+        : kind === "epic"
+          ? // Planned as a backlog item is: the planner reads its text and splits it into tickets for you to approve.
+            api.addToBacklog(project, text).then((r) => api.promote(r.ticket.id).then(() => r))
+          : api.addTicket({ project, title: title.trim(), body: rest.join("\n").trim(), accept: accept.trim(), ...(ci !== null && { ci: ci.trim() }), ...(deps !== null && deps.length > 0 && { after: deps }) })
     ).then(
       (r) => p.added(r.ticket.id, project),
       (e: unknown) => {
@@ -1741,13 +1830,15 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
         placeholder={
           idea
             ? "An idea, in a sentence or a few. Forge picks the project and writes a spec for you to look at."
-            : "What should get built? The first line is the title; anything below is the detail the agent reads."
+            : kind === "epic"
+              ? "What should get built? The first line is the title; below it, what the planner reads to split it into tickets for you to approve."
+              : "What should get built? The first line is the title; anything below is the detail the agent reads."
         }
         value={text}
         onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
         onKeyDown={keys}
       />
-      {!idea && !later && (
+      {ticket && (
         <input
           class="mono-input"
           aria-label="Acceptance command"
@@ -1757,7 +1848,16 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
           onKeyDown={keys}
         />
       )}
-      {!idea && !later && ci !== null && (
+      {ticket && (
+        <input
+          aria-label="Starts after"
+          placeholder="Starts after (optional): ticket numbers, e.g. #31, #34"
+          value={after}
+          onInput={(e) => setAfter((e.target as HTMLInputElement).value)}
+          onKeyDown={keys}
+        />
+      )}
+      {ticket && ci !== null && (
         <input
           aria-label="Why it may change CI"
           placeholder="Why it may change .github/workflows/ (its PR always waits for you)"
@@ -1774,17 +1874,19 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
           ))}
           <option value={IDEA}>An idea: Forge picks the project</option>
         </select>
-        <label class="hint">
-          <input type="checkbox" checked={later} onChange={(e) => setLater((e.target as HTMLInputElement).checked)} /> Park in the backlog
-        </label>
-        {!idea && !later && (
+        <select aria-label="Add as" value={kind} onChange={(e) => setAs((e.target as HTMLSelectElement).value as typeof as)}>
+          <option value="ticket">{idea ? "Now" : "A ticket"}</option>
+          {!idea && <option value="epic">An epic: Forge plans it</option>}
+          <option value="backlog">The backlog, for later</option>
+        </select>
+        {ticket && (
           <label class="hint" title="Let this ticket change .github/workflows/; its PR always waits for you">
             <input type="checkbox" checked={ci !== null} onChange={(e) => setCi((e.target as HTMLInputElement).checked ? "" : null)} /> May change CI
           </label>
         )}
         <span class="hint">⌘↩ to add, Esc to cancel</span>
         <button type="submit" class="btn primary" disabled={title.trim() === "" || busy}>
-          {later ? "Add to backlog" : idea ? "Add idea" : "Add ticket"}
+          {later ? "Add to backlog" : idea ? "Add idea" : kind === "epic" ? "Plan it" : "Add ticket"}
         </button>
       </div>
     </form>
@@ -1862,9 +1964,12 @@ function Detail({ item, tick, reload, extra }: { item: Item; tick: number; reloa
   const ask = (what: string, run: () => void) => setConfirming({ what, run });
   // The name for a new project's repo, while you're choosing it.
   const [naming, setNaming] = useState<string | null>(null);
+  // Editing a queued ticket, in place of what it shows.
+  const [editing, setEditing] = useState(false);
   useEffect(() => {
     setConfirming(null);
     setNaming(null);
+    setEditing(false);
   }, [item.id]);
   useEffect(() => {
     api.ticket(item.id).then(setDetail, () => {});
@@ -2039,6 +2144,11 @@ function Detail({ item, tick, reload, extra }: { item: Item; tick: number; reloa
   } else if (item.kind === "queued") {
     actions = (
       <>
+        {item.type === "ticket" && (
+          <button type="button" class="btn" disabled={busy || editing} title="Change its title, what the agent reads, its acceptance command, or what it starts after" onClick={() => setEditing(true)}>
+            Edit
+          </button>
+        )}
         <button type="button" class="btn" disabled={busy || item.position === 1} onClick={() => act(() => api.runNext(item.id))}>
           Run next
         </button>
@@ -2103,8 +2213,15 @@ function Detail({ item, tick, reload, extra }: { item: Item; tick: number; reloa
   }
   if (item.kind === "running" && item.run !== null) meta.push(["Started", clock(item.run.started_at)]);
   if (item.kind === "queued") meta.push(["Position", item.position === 1 ? "Next" : String(item.position)]);
-  const runs = d?.runs.length ?? 0;
-  if (runs > 0 && item.kind !== "running") meta.push(["Runs", String(runs)]);
+  const others = (xs: TicketDetail["after"]) =>
+    xs.map((x, i) => (
+      <>
+        {i > 0 && ", "}
+        <a href={ticketHref(x.id)}>#{x.id}</a> <span class="dim">{x.state.replace("_", " ")}</span>
+      </>
+    ));
+  if (d !== null && d.after.length > 0) meta.push(["After", others(d.after)]);
+  if (d !== null && d.unblocks.length > 0) meta.push(["Unblocks", others(d.unblocks)]);
 
   return (
     <>
@@ -2122,10 +2239,22 @@ function Detail({ item, tick, reload, extra }: { item: Item; tick: number; reloa
         {item.kind === "needs_you" && <NeedsYou item={item} d={d} note={note} setNote={setNote} />}
         {item.kind === "pr" && <PullRequest item={item} d={d} cm={cm} onHeads={setHeads} note={note} setNote={setNote} />}
         {item.kind === "running" && <Running item={item} />}
-        {item.kind === "queued" && <Queued item={item} />}
+        {item.kind === "queued" &&
+          (editing ? (
+            <EditQueued
+              item={item}
+              done={(saved) => {
+                setEditing(false);
+                if (saved) reload();
+              }}
+            />
+          ) : (
+            <Queued item={item} />
+          ))}
         {item.kind === "backlog" && <BacklogItem item={item} reload={reload} />}
         {(item.kind === "done" || item.kind === "closed") && <Finished item={item} d={d} />}
         {d !== null && d.artifacts.length > 0 && <Artifacts list={d.artifacts} />}
+        {d !== null && d.runs.length > 0 && <Runs runs={d.runs} />}
         {d !== null && <History d={d} />}
       </div>
     </>
@@ -2724,6 +2853,75 @@ function Queued({ item }: { item: Item }) {
         </section>
       )}
     </div>
+  );
+}
+
+/** Each run: its stage, how it ended, how long it took, what it spent, on which model. */
+function Runs({ runs }: { runs: TicketDetail["runs"] }) {
+  const total = runs.reduce((n, r) => n + r.spend_usd, 0);
+  return (
+    <details class="history">
+      <summary>
+        Runs ({runs.length}, {money(total)} in all)
+      </summary>
+      <ul class="runs">
+        {runs.map((r) => (
+          <li>
+            <strong>{r.stage}</strong> <span class={r.state === "succeeded" ? "pass" : r.state === "failed" ? "fail" : "dim"}>{r.state}</span>
+            <span class="dim">
+              {" "}
+              · {dayAndTime(r.started_at)} · {r.ended_at === null ? "still running" : `${Math.max(1, Math.round((Date.parse(r.ended_at) - Date.parse(r.started_at)) / 60_000))} min`} · {money(r.spend_usd)}
+              {r.model !== null && ` · ${r.model}`}
+            </span>
+            {r.reason !== null && <div class="dim">{r.reason}</div>}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** A queued ticket's text, edited before an agent picks it up. */
+function EditQueued({ item, done }: { item: Item; done: (saved: boolean) => void }) {
+  const [title, setTitle] = useState(item.title);
+  const [body, setBody] = useState(item.body);
+  const [accept, setAccept] = useState(item.accept ?? "");
+  const [after, setAfter] = useState((JSON.parse(item.depends_on) as number[]).map((n) => `#${n}`).join(", "));
+  const [bad, setBad] = useState<string | null>(null);
+  const [error, busy, act] = useAction(() => done(true));
+  const save = () => {
+    const ids = ticketList(after);
+    if (ids === null) return setBad("Starts after: ticket numbers only, like #31, #34");
+    setBad(null);
+    act(() => api.editTicket(item.id, { title, body, accept: accept.trim() === "" ? null : accept, after: ids }));
+  };
+  return (
+    <form
+      class="note-box edit"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+      onKeyDown={(e) => e.key === "Escape" && done(false)}
+    >
+      <label for="edit-title">Title</label>
+      <input id="edit-title" ref={(el) => el?.focus()} value={title} onInput={(e) => setTitle((e.target as HTMLInputElement).value)} />
+      <label for="edit-body">What the agent reads</label>
+      <textarea id="edit-body" rows={8} value={body} onInput={(e) => setBody((e.target as HTMLTextAreaElement).value)} />
+      <label for="edit-accept">Acceptance command</label>
+      <input id="edit-accept" class="mono" placeholder="Optional, e.g. bun test feed" value={accept} onInput={(e) => setAccept((e.target as HTMLInputElement).value)} />
+      <label for="edit-after">Starts after</label>
+      <input id="edit-after" placeholder="Optional: ticket numbers, e.g. #31, #34" value={after} onInput={(e) => setAfter((e.target as HTMLInputElement).value)} />
+      {(bad ?? error) !== null && <span class="field-problem">{bad ?? error}</span>}
+      <div class="entry-foot">
+        <button type="button" class="btn" onClick={() => done(false)}>
+          Cancel
+        </button>
+        <button type="submit" class="btn primary" disabled={busy || title.trim() === ""}>
+          Save
+        </button>
+      </div>
+    </form>
   );
 }
 

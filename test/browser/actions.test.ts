@@ -167,6 +167,42 @@ describe.skipIf(!BROWSER)("the owner's actions in the browser", () => {
   );
 
   test(
+    "plan an epic from quick entry, and edit a queued ticket: what it reads and what it starts after",
+    async () => {
+      const app = await openApp();
+      try {
+        const { page, forge } = app;
+        const row = (title: string) => forge.db.query<{ id: number; type: string; state: string; depends_on: string; body: string }, [string]>("SELECT * FROM tickets WHERE title = ?").get(title);
+        await page.getByRole("navigation", { name: "Sidebar" }).getByRole("button", { name: /^Work/ }).click();
+        await page.getByRole("button", { name: "New ticket" }).click();
+        await page.getByRole("textbox", { name: "New ticket" }).fill("Dark mode for the docs\nEvery docs page, following the reader's setting.");
+        await page.getByLabel("Project").selectOption("site");
+        await page.getByLabel("Add as").selectOption("epic");
+        await page.getByRole("button", { name: "Plan it" }).click();
+        await until(app, () => row("Dark mode for the docs")?.type === "epic" && row("Dark mode for the docs")?.state === "queued");
+
+        const ticket = forge.ids.queued[0]!;
+        await page.getByRole("button", { name: /^Remove the stopgap CLI commands/ }).click();
+        await page.locator(".toolbar").getByRole("button", { name: "Edit", exact: true }).click();
+        await page.getByLabel("What the agent reads").fill("Delete forge tickets and forge stop; the app does both.");
+        await page.getByLabel("Starts after").fill("#abc");
+        await page.getByRole("button", { name: "Save" }).click();
+        await page.getByText("ticket numbers only").waitFor();
+        await page.getByLabel("Starts after").fill(`#${forge.ids.running}`);
+        await page.getByRole("button", { name: "Save" }).click();
+        await until(app, () => row("Remove the stopgap CLI commands")?.depends_on === `[${forge.ids.running}]`);
+        expect(row("Remove the stopgap CLI commands")?.body).toBe("Delete forge tickets and forge stop; the app does both.");
+        await page.getByText(`Waiting for #${forge.ids.running}`).waitFor();
+        expect(ticket).toBe(row("Remove the stopgap CLI commands")!.id);
+        await checkPage(app);
+      } finally {
+        await app.close();
+      }
+    },
+    T,
+  );
+
+  test(
     "replace a key: it asks you to sign in again, saves the key, and never shows it",
     async () => {
       const app = await openApp();

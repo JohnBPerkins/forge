@@ -76,7 +76,9 @@ export const history = (project: string | null, q: string, offset: number) =>
 export const runLog = async (runId: number, after: number) => (await get<{ lines: LogLine[] }>(`/api/runs/${runId}/log?after=${after}`)).lines;
 export const project = (name: string) => get<ProjectDetail>(`/api/projects/${encodeURIComponent(name)}`);
 
-export const addTicket = (t: { project: string; title: string; body?: string; accept?: string; ci?: string }) => post<{ ticket: Ticket }>("/api/tickets", t);
+export const addTicket = (t: { project: string; title: string; body?: string; accept?: string; ci?: string; after?: number[] }) => post<{ ticket: Ticket }>("/api/tickets", t);
+/** Change a queued ticket: its title, what the agent reads, its acceptance command, what it starts after. */
+export const editTicket = (id: number, f: { title?: string; body?: string; accept?: string | null; after?: number[] }) => call<{ ticket: Ticket }>("PUT", `/api/tickets/${id}`, f);
 export const addIdea = (text: string) => post<{ ticket: Ticket }>("/api/ideas", { text });
 export const sendBack = (id: number, note: string) => post(`/api/tickets/${id}/send-back`, { note });
 /** Typed artifacts (Phase 4 task 7): a quiz comes shuffled and without its key. */
