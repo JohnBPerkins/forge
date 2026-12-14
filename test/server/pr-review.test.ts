@@ -71,6 +71,39 @@ describe("signing in to GitHub as the owner", () => {
   });
 });
 
+describe("merging and checking GitHub from the app", () => {
+  test("GET /merge says why Merge is off; POST /merge merges as the owner once signed in", async () => {
+    const f = await forge();
+    const n = f.pr.number;
+    f.github.responses.set(`/repos/you/site/pulls/${n}`, { state: "open", merged: false, mergeable: true, head: { sha: "abc123" } });
+    f.github.responses.set(`/repos/you/site/pulls/${n}/reviews?per_page=100`, []);
+    f.github.responses.set("/repos/you/site/commits/abc123/check-runs?per_page=100", { check_runs: [{ name: "test", status: "completed", conclusion: "success" }] });
+    expect((await f.call("GET", `/api/tickets/${f.ticketId}/merge`)).body).toEqual({ ready: false, why: `#${n} isn't approved at its latest commit` });
+    f.github.responses.set(`/repos/you/site/pulls/${n}/reviews?per_page=100`, [{ id: 1, state: "APPROVED", submitted_at: "2026-12-14T10:00:00Z", commit_id: "abc123", user: { login: "owner-gh" } }]);
+    expect((await f.call("GET", `/api/tickets/${f.ticketId}/merge`)).body).toEqual({ ready: true, why: "approved, and every check passed" });
+    const refused = await f.call("POST", `/api/tickets/${f.ticketId}/merge`, {});
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain("Settings → Access");
+    await f.signIn();
+    await f.call("POST", "/api/github/user/start", {});
+    await f.call("POST", "/api/github/user/poll", {});
+    expect((await f.call("POST", `/api/tickets/${f.ticketId}/merge`, {})).status).toBe(200);
+    expect(f.github.merged).toEqual([{ repo: "you/site", number: n, sha: "abc123" }]);
+    expect(ticketPrs(f.db, f.ticketId)[0]!.state).toBe("merged");
+  });
+
+  test("POST /api/prs/refresh asks GitHub now, but not again within a few seconds", async () => {
+    const f = await forge();
+    f.github.states.set(`you/site#${f.pr.number}`, "merged");
+    expect((await f.call("POST", "/api/prs/refresh", {})).body).toEqual({ changed: 1 });
+    expect(ticketPrs(f.db, f.ticketId)[0]!.state).toBe("merged");
+    // Open again, as if another PR changed: the second ask comes too soon to look.
+    f.db.run("UPDATE prs SET state = 'open'");
+    expect((await f.call("POST", "/api/prs/refresh", {})).body).toEqual({ changed: 0 });
+    expect(ticketPrs(f.db, f.ticketId)[0]!.state).toBe("open");
+  });
+});
+
 describe("POST /api/tickets/:id/review", () => {
   test("approve needs the owner's sign-in; once signed in it's submitted as them", async () => {
     const f = await forge();

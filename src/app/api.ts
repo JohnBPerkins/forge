@@ -123,6 +123,10 @@ export const addDraft = async (id: number, c: LineComment) => (await post<{ draf
 export const removeDraft = (id: number, draft: number) => call("DELETE", `/api/tickets/${id}/drafts/${draft}`);
 /** Approve, Send back or Reject a ticket's PR: it sends your saved comments with it, for the heads you saw. */
 export const review = (id: number, action: "approve" | "send_back" | "reject", note: string, heads: Record<string, string>) => post<{ ticket: Ticket }>(`/api/tickets/${id}/review`, { action, note, heads });
+export const mergeReady = (id: number) => get<{ ready: boolean; why: string }>(`/api/tickets/${id}/merge`);
+export const merge = (id: number) => post<{ ticket: Ticket }>(`/api/tickets/${id}/merge`, {});
+/** Ask Forge to check GitHub now; anything that changed arrives through the event stream. */
+export const refreshPrs = () => post<{ changed: number }>("/api/prs/refresh", {});
 /** The owner's own GitHub sign-in, through GitHub's device flow. */
 export const githubUser = () => get<{ available: boolean; user: { login: string; until: string | null } | null }>("/api/github/user");
 export const githubStart = () => post<{ user_code: string; verification_uri: string; interval: number; expires_at: string }>("/api/github/user/start");

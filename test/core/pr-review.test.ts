@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { FakeAgent } from "../../src/agents/fake";
 import { ticketEvents } from "../../src/core/events";
 import { runTicket } from "../../src/core/flow";
-import { addDraft, decidePr, listDrafts, removeDraft, reviewNote, type PrDecision } from "../../src/core/pr-review";
+import { addDraft, decidePr, listDrafts, mergePrs, mergeReadiness, removeDraft, reviewNote, type PrDecision } from "../../src/core/pr-review";
 import { ticketPrs } from "../../src/core/prs";
 import { ticketDiff } from "../../src/core/review";
 import { getTicket, transition } from "../../src/core/tickets";
@@ -29,6 +29,14 @@ async function shipped() {
   github.responses.set(`/repos/you/site/pulls/${pr.number}`, { head: { ref: `agent/${s.ticketId}` }, base: { ref: "main" } });
   const decide = (d: Partial<PrDecision>, signedIn = true) => decidePr({ db: s.db, home: s.home, github, user: owner(signedIn) }, s.ticketId, { action: "approve", note: "", comments: [], ...d }, "owner@example.com");
   return { ...s, github, runner, pr, decide };
+}
+
+/** What GitHub says about the shipped PR: by default open, mergeable, approved at its head `abc123`, with its check passed. */
+function onGitHub(r: Awaited<ReturnType<typeof shipped>>, over: { pr?: Record<string, unknown>; reviews?: unknown[]; checks?: unknown[] } = {}) {
+  const n = r.pr.number;
+  r.github.responses.set(`/repos/you/site/pulls/${n}`, { state: "open", merged: false, draft: false, mergeable: true, head: { sha: "abc123", ref: `agent/${r.ticketId}` }, base: { ref: "main" }, ...over.pr });
+  r.github.responses.set(`/repos/you/site/pulls/${n}/reviews?per_page=100`, over.reviews ?? [{ id: 1, state: "APPROVED", submitted_at: "2026-12-14T10:00:00Z", commit_id: "abc123", user: { login: "owner-gh" } }]);
+  r.github.responses.set("/repos/you/site/commits/abc123/check-runs?per_page=100", { check_runs: over.checks ?? [{ name: "test", status: "completed", conclusion: "success" }] });
 }
 
 describe("reviewNote", () => {
@@ -135,6 +143,49 @@ describe("decidePr", () => {
       // Recorded, so it leaves Needs you now rather than at the next poll.
       expect(ticketPrs(r.db, r.ticketId)[0]!.state).toBe("merged");
     }
+  });
+
+  test("merge: as the owner, of the head Forge checked; the PR leaves Needs you at once", async () => {
+    const r = await shipped();
+    onGitHub(r);
+    const t = await mergePrs({ db: r.db, home: r.home, github: r.github, user: owner(true) }, r.ticketId, "owner@example.com");
+    expect(t.state).toBe("done");
+    expect(r.github.merged).toEqual([{ repo: "you/site", number: r.pr.number, sha: "abc123" }]);
+    expect(ticketPrs(r.db, r.ticketId)[0]!.state).toBe("merged");
+    expect(ticketEvents(r.db, r.ticketId).at(-1)).toMatchObject({ kind: "pr.state", data: { state: "merged", by: "owner@example.com" } });
+  });
+
+  test("merge waits for an approval at the head, no changes asked for, no conflicts and every check passed", async () => {
+    let id = 0;
+    const approved = (commit_id: string, state = "APPROVED", login = "owner-gh") => ({ id: ++id, state, submitted_at: "2026-12-14T10:00:00Z", commit_id, user: { login } });
+    const check = (status: string, conclusion: string | null, name = "test") => ({ name, status, conclusion });
+    const cases: [Parameters<typeof onGitHub>[1], string][] = [
+      [{ reviews: [] }, "isn't approved at its latest commit"],
+      [{ reviews: [approved("old456")] }, "isn't approved at its latest commit"],
+      [{ reviews: [approved("abc123"), approved("abc123", "CHANGES_REQUESTED", "other")] }, "other asked for changes"],
+      [{ checks: [] }, "no checks have reported"],
+      [{ checks: [check("completed", "success"), check("in_progress", null, "security-sandboxes")] }, "waiting for security-sandboxes"],
+      [{ checks: [check("completed", "failure")] }, "test failed"],
+      [{ pr: { mergeable: false } }, "conflicts with its base branch"],
+      [{ pr: { mergeable: null } }, "still working out whether"],
+      [{ pr: { draft: true } }, "is a draft"],
+    ];
+    for (const [over, why] of cases) {
+      const r = await shipped();
+      onGitHub(r, over);
+      await expect(mergePrs({ db: r.db, home: r.home, github: r.github, user: owner(true) }, r.ticketId, "owner@example.com")).rejects.toThrow(why);
+      expect((await mergeReadiness(r.github, ticketPrs(r.db, r.ticketId))).ready).toBe(false);
+      expect(r.github.merged).toEqual([]);
+      expect(ticketPrs(r.db, r.ticketId)[0]!.state).toBe("open");
+    }
+  });
+
+  test("merge needs the owner's own GitHub sign-in; the App never merges", async () => {
+    const r = await shipped();
+    onGitHub(r);
+    await expect(mergePrs({ db: r.db, home: r.home, github: r.github, user: owner(false) }, r.ticketId, "owner@example.com")).rejects.toThrow("your own GitHub sign-in");
+    await expect(mergePrs({ db: r.db, home: r.home, github: r.github, user: null }, r.ticketId, "owner@example.com")).rejects.toThrow("your own GitHub sign-in");
+    expect(r.github.merged).toEqual([]);
   });
 
   test("bad comments and unknown actions are refused before anything is posted", async () => {

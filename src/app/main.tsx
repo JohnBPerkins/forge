@@ -137,9 +137,17 @@ function App() {
     // Reload now and then as well: times like "4 min" move on without events,
     // and a stream that dropped quietly would otherwise leave the lists stale.
     const every = setInterval(load, 15_000);
+    // Back from GitHub (another tab, or the phone's browser): ask Forge to look there now, not at its next poll.
+    const back = () => {
+      if (document.visibilityState === "visible") api.refreshPrs().catch(() => {});
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
     return () => {
       stopWatching();
       clearInterval(every);
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
     };
   }, [load]);
 
@@ -1498,6 +1506,19 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
   useEffect(() => {
     if (item.kind === "pr") api.githubUser().then((u) => setGh({ available: u.available, login: u.user?.login ?? null }), () => setGh(null));
   }, [item.kind]);
+  // Whether Merge is on: asked again whenever the detail reloads (an approval, a check finishing).
+  const [mergeable, setMergeable] = useState<{ ready: boolean; why: string } | null>(null);
+  useEffect(() => {
+    if (item.kind !== "pr") return;
+    let alive = true;
+    api.mergeReady(item.id).then(
+      (r) => alive && setMergeable(r),
+      (e: unknown) => alive && setMergeable({ ready: false, why: (e as Error).message }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [item.id, item.kind, d]);
   const cm = {
     comments,
     add: (c: api.LineComment) => act(() => api.addDraft(item.id, c).then((d) => setComments((cs) => [...cs, d]))),
@@ -1602,6 +1623,15 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         </button>
         <button
           type="button"
+          class="btn primary"
+          disabled={busy || !canApprove || mergeable?.ready !== true}
+          title={!canApprove ? approveWhy : (mergeable?.why ?? "Checking with GitHub…")}
+          onClick={() => ask(`Merge #${item.id}'s pull request${item.prs.filter((p) => p.state === "open").length > 1 ? "s" : ""} into the default branch, as ${gh?.login ?? "you"}?`, () => act(() => api.merge(item.id)))}
+        >
+          Merge
+        </button>
+        <button
+          type="button"
           class="btn"
           disabled={busy || item.type === "epic"}
           title={item.type === "epic" ? "An epic's PR holds its tickets' work: send back the ticket that needs changing" : "Post your comments and queue it for a new agent, which carries on from this PR (⇧S)"}
@@ -1699,7 +1729,8 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         <Meta rows={meta} />
         {error !== null && <p class="error">{error}</p>}
         {/* Said here, not only on hover, which a phone never shows. */}
-        {item.kind === "pr" && gh !== null && !canApprove && <p class="error">Approve is off: {approveWhy}.</p>}
+        {item.kind === "pr" && gh !== null && !canApprove && <p class="error">Approve and Merge are off: {approveWhy}.</p>}
+        {item.kind === "pr" && canApprove && mergeable !== null && !mergeable.ready && <p class="sub">Merge is off: {mergeable.why}.</p>}
         <div class="rule" />
         {d?.brief != null && (item.kind === "needs_you" || item.kind === "pr") && <BriefBlock b={d.brief} />}
         {item.kind === "needs_you" && <NeedsYou item={item} d={d} note={note} setNote={setNote} />}
@@ -2093,10 +2124,10 @@ function PullRequest(p: { item: Item; d: TicketDetail | null; cm: Commenting; on
             ? `It changes paths the project always wants you to review: ${review.join(", ")}. Every check passed.`
             : "Every check passed and Forge opened the pull request."}{" "}
           {d?.approved_at != null
-            ? `You approved it in Forge (${new Date(d.approved_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}); merge it on GitHub and it leaves this list.`
+            ? `You approved it in Forge (${new Date(d.approved_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}); Merge it once GitHub's checks pass, and it leaves this list.`
             : d?.approved_on_github != null
-              ? `${d.approved_on_github.by} approved it on GitHub (${new Date(d.approved_on_github.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}); merge it there and it leaves this list within a minute.`
-              : "Review it here: Approve, or Send back with comments on its lines. Merging stays on GitHub; it leaves this list within a minute of being merged or closed."}
+              ? `${d.approved_on_github.by} approved it on GitHub (${new Date(d.approved_on_github.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}); Merge it once GitHub's checks pass, and it leaves this list.`
+              : "Review it here: Approve, or Send back with comments on its lines, then Merge. It leaves this list once it's merged or closed, here or on GitHub."}
         </p>
       </section>
       <ul class="links">

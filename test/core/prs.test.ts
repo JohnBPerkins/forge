@@ -87,6 +87,7 @@ describe("pull requests", () => {
       commentReview: () => Promise.reject(new Error("unused")),
       ownerReview: () => Promise.reject(new Error("unused")),
       closePullRequest: () => Promise.reject(new Error("unused")),
+      mergePullRequest: () => Promise.reject(new Error("unused")),
     };
     expect(await refreshPrs(db, broken)).toEqual({ changed: 0, errors: ["you/site#7: HTTP 502"] });
     expect(ticketPrs(db, t.id)[0]?.state).toBe("open");

@@ -36,6 +36,12 @@ export interface GitHubClient {
   ownerReview(repo: string, number: number, review: OwnerReview, userToken: string | null): Promise<void>;
   /** Close a PR without merging it, as the App. */
   closePullRequest(repo: string, number: number): Promise<void>;
+  /**
+   * Merge a PR with a merge commit, as the owner: only ever with their own
+   * token, never the App's, so the App can't merge. GitHub refuses if the
+   * head is no longer `sha`.
+   */
+  mergePullRequest(repo: string, number: number, sha: string, userToken: string): Promise<void>;
 }
 
 /** A comment on a line or range of a PR's diff: `side` LEFT for the old version's lines, RIGHT for the new. */
@@ -150,6 +156,15 @@ export class FetchGitHubClient implements GitHubClient {
     if (r.status !== 200) throw new GitHubError(`closing ${repo}#${number} failed: HTTP ${r.status}`);
   }
 
+  async mergePullRequest(repo: string, number: number, sha: string, userToken: string): Promise<void> {
+    if (userToken === "") throw new GitHubError("only the owner's own GitHub sign-in can merge");
+    const r = await this.call("PUT", `/repos/${repo}/pulls/${number}/merge`, { merge_method: "merge", sha }, userToken);
+    if (r.status !== 200) {
+      const message = (r.json as { message?: unknown } | null)?.message;
+      throw new GitHubError(`merging ${repo}#${number} failed: HTTP ${r.status}${typeof message === "string" ? ` ${message}` : ""}`);
+    }
+  }
+
   async pullRequestState(repo: string, number: number): Promise<PrState> {
     const r = await this.call("GET", `/repos/${repo}/pulls/${number}`);
     const pr = r.json as { state?: unknown; merged?: unknown } | null;
@@ -189,6 +204,14 @@ export class FakeGitHubClient implements GitHubClient {
   async closePullRequest(repo: string, number: number): Promise<void> {
     this.closed.push(`${repo}#${number}`);
     this.states.set(`${repo}#${number}`, "closed");
+  }
+
+  readonly merged: { repo: string; number: number; sha: string }[] = [];
+
+  async mergePullRequest(repo: string, number: number, sha: string, userToken: string): Promise<void> {
+    if (userToken === "") throw new GitHubError("only the owner's own GitHub sign-in can merge");
+    this.merged.push({ repo, number, sha });
+    this.states.set(`${repo}#${number}`, "merged");
   }
 
   async getJson(path: string): Promise<{ status: number; json: unknown }> {

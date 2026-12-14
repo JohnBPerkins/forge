@@ -41,19 +41,29 @@ export const PR_POLL_MS = 60_000;
  */
 export async function refreshPr(db: Db, github: GitHubClient, pr: PrRow, at: Date = new Date()): Promise<PrState> {
   const state = await github.pullRequestState(pr.repo, pr.number);
-  const approvals = state === "open" ? await approvalsOnGitHub(github, pr) : [];
+  const approvals = state === "open" ? (await standingReviews(github, pr.repo, pr.number).catch(() => [])).filter((r) => r.state === "APPROVED") : [];
   db.transaction(() => {
-    db.run("UPDATE prs SET state = ?, checked_at = ? WHERE id = ?", [state, at.toISOString(), pr.id]);
+    // Another check (the poll, the app coming back, a merge from Forge) may have settled it meanwhile.
+    if (db.query<{ state: PrState }, [number]>("SELECT state FROM prs WHERE id = ?").get(pr.id)?.state !== "open") return;
     if (state !== "open") {
-      recordEvent(db, { kind: "pr.state", ticketId: pr.ticket_id, runId: pr.run_id, data: { repo: pr.repo, number: pr.number, state } }, at);
-      settleMerged(db, pr.ticket_id, at);
+      setPrState(db, pr, state, at);
+      return;
     }
+    db.run("UPDATE prs SET checked_at = ? WHERE id = ?", [at.toISOString(), pr.id]);
     const seen = new Set(ticketEvents(db, pr.ticket_id).flatMap((e) => (e.kind === "pr.approved" ? [e.data.review] : [])));
     for (const a of approvals) {
-      if (!seen.has(a.review)) recordEvent(db, { kind: "pr.approved", ticketId: pr.ticket_id, data: { repo: pr.repo, number: pr.number, ...a } }, at);
+      if (!seen.has(a.review)) recordEvent(db, { kind: "pr.approved", ticketId: pr.ticket_id, data: { repo: pr.repo, number: pr.number, review: a.review, by: a.by, submitted_at: a.submitted_at } }, at);
     }
   })();
   return state;
+}
+
+/** Record that an open PR merged or closed, and settle its ticket. Call inside a transaction. */
+export function setPrState(db: Db, pr: PrRow, state: Exclude<PrState, "open">, at: Date, by?: string): void {
+  if (db.query<{ state: PrState }, [number]>("SELECT state FROM prs WHERE id = ?").get(pr.id)?.state !== "open") return;
+  db.run("UPDATE prs SET state = ?, checked_at = ? WHERE id = ?", [state, at.toISOString(), pr.id]);
+  recordEvent(db, { kind: "pr.state", ticketId: pr.ticket_id, runId: pr.run_id, data: { repo: pr.repo, number: pr.number, state, ...(by !== undefined && { by }) } }, at);
+  settleMerged(db, pr.ticket_id, at);
 }
 
 /**
@@ -89,27 +99,31 @@ function settleMerged(db: Db, ticketId: number, at: Date): void {
   transition(db, ticketId, "done", "its pull request was merged on GitHub", at);
 }
 
-export interface GitHubApproval {
+/** Where one reviewer stands on a PR, from their latest review that counts. */
+export interface StandingReview {
   /** GitHub's review id, so each approval is recorded once. */
   review: number;
   by: string;
+  state: "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED";
   submitted_at: string;
+  /** The head the review was given on. */
+  commit_id: string | null;
 }
 
 /**
- * Approvals that stand on GitHub: each reviewer's latest approving or
- * change-requesting review, kept if it approves. GitHub not answering means none.
+ * Each reviewer's latest approving, change-requesting or dismissed review on
+ * GitHub. Comments don't change where a reviewer stands. Throws if GitHub
+ * won't answer.
  */
-async function approvalsOnGitHub(github: GitHubClient, pr: PrRow): Promise<GitHubApproval[]> {
-  const r = await github.getJson(`/repos/${pr.repo}/pulls/${pr.number}/reviews?per_page=100`).catch(() => null);
-  if (r === null || r.status !== 200 || !Array.isArray(r.json)) return [];
-  const latest = new Map<string, GitHubApproval & { state: string }>();
-  for (const x of r.json as { id?: unknown; state?: unknown; submitted_at?: unknown; user?: { login?: unknown } | null }[]) {
+export async function standingReviews(github: GitHubClient, repo: string, number: number): Promise<StandingReview[]> {
+  const r = await github.getJson(`/repos/${repo}/pulls/${number}/reviews?per_page=100`);
+  if (r.status !== 200 || !Array.isArray(r.json)) throw new Error(`reading the reviews on ${repo}#${number} failed: HTTP ${r.status}`);
+  const latest = new Map<string, StandingReview>();
+  for (const x of r.json as { id?: unknown; state?: unknown; submitted_at?: unknown; commit_id?: unknown; user?: { login?: unknown } | null }[]) {
     if (typeof x.id !== "number" || typeof x.user?.login !== "string" || typeof x.submitted_at !== "string") continue;
-    // Comments don't change where a reviewer stands; a dismissal undoes their approval.
     if (x.state !== "APPROVED" && x.state !== "CHANGES_REQUESTED" && x.state !== "DISMISSED") continue;
     // In the same form as Forge's own times, so the two compare.
-    latest.set(x.user.login, { review: x.id, by: x.user.login, submitted_at: new Date(x.submitted_at).toISOString(), state: x.state });
+    latest.set(x.user.login, { review: x.id, by: x.user.login, state: x.state, submitted_at: new Date(x.submitted_at).toISOString(), commit_id: typeof x.commit_id === "string" ? x.commit_id : null });
   }
-  return [...latest.values()].filter((a) => a.state === "APPROVED").map(({ review, by, submitted_at }) => ({ review, by, submitted_at }));
+  return [...latest.values()];
 }
