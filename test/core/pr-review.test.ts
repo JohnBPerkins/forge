@@ -170,8 +170,9 @@ describe("decidePr", () => {
       [{ pr: { mergeable: null } }, "still working out whether"],
       [{ pr: { draft: true } }, "is a draft"],
     ];
+    // One shipped PR for every case: a refused merge changes nothing, and a run per case is too slow for CI.
+    const r = await shipped();
     for (const [over, why] of cases) {
-      const r = await shipped();
       onGitHub(r, over);
       await expect(mergePrs({ db: r.db, home: r.home, github: r.github, user: owner(true) }, r.ticketId, "owner@example.com")).rejects.toThrow(why);
       expect((await mergeReadiness(r.github, ticketPrs(r.db, r.ticketId))).ready).toBe(false);
