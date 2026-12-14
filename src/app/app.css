@@ -178,6 +178,27 @@ a:hover { color: #7db5ff; }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .empty { margin: 48px 24px; text-align: center; color: var(--text-2); line-height: 1.5; }
 
+/* A project's pages, and the list's filters and search. */
+.tabs { display: flex; gap: 2px; padding: 0 12px 8px; flex-wrap: wrap; }
+.tabs a { padding: 3px 10px; border-radius: 6px; color: var(--text-2); text-decoration: none; font-size: 12px; }
+.tabs a:hover { background: var(--hover); color: var(--text); }
+.tabs a[aria-current="page"] { background: var(--nav-on); color: var(--text); font-weight: 600; }
+.filters { display: flex; gap: 4px; align-items: center; padding: 0 12px 8px; flex-wrap: wrap; }
+.chip { padding: 2px 9px; border: 1px solid var(--group-ring); border-radius: 11px; background: transparent; color: var(--text-2); font-size: 12px; }
+.chip:hover { color: var(--text); }
+.chip[aria-pressed="true"] { background: var(--nav-on); border-color: transparent; color: var(--text); }
+.search { flex: 1 1 140px; min-width: 0; height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: var(--entry); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.link-button.more { align-self: center; margin: 10px 0; }
+.counts { list-style: none; margin: 4px 16px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.extra { margin-bottom: 18px; }
+/* An epic's waves: each wave's tickets, with where each one is. */
+.waves { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.waves ul { margin: 2px 0 0; padding-left: 16px; }
+.waves li li { margin: 2px 0; color: var(--text-soft); }
+.state { font-size: 11px; color: var(--text-2); }
+.state.running, .state.needs_you, .state.pr { color: var(--accent-icon); }
+.state.done { color: var(--pass); }
+
 /* Quick entry */
 .entry {
   margin: 0 10px 8px;

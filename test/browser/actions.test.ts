@@ -127,9 +127,37 @@ describe.skipIf(!BROWSER)("the owner's actions in the browser", () => {
     async () => {
       const app = await openApp();
       try {
-        await openItem(app, "Running", "Show each check on one line");
+        await openItem(app, "Work", "Show each check on one line");
         await app.page.getByRole("button", { name: "Stop", exact: true }).click();
         await until(app, () => stateOf(app, app.forge.ids.running) === "needs_you");
+        await checkPage(app);
+      } finally {
+        await app.close();
+      }
+    },
+    T,
+  );
+
+  test(
+    "an epic's ticket links open each ticket where it lives; Back and reloading keep your place",
+    async () => {
+      const app = await openApp();
+      try {
+        const { page } = app;
+        await page.getByRole("navigation", { name: "Sidebar" }).getByRole("button", { name: /^Epics/ }).click();
+        await page.getByRole("button", { name: /^All$/ }).click();
+        await page.getByRole("button", { name: /^Readable check results/ }).click();
+        await page.getByText("2 of 3 finished").first().waitFor();
+        // A parked ticket opens in Work's backlog; a finished one in History.
+        await page.locator(".waves").getByRole("link", { name: "#13" }).click();
+        await page.getByRole("heading", { name: "Document check results" }).waitFor();
+        expect(page.url()).toContain("#/work?show=backlog&t=13");
+        await page.goBack();
+        await page.locator(".waves").getByRole("link", { name: "#11" }).click();
+        await page.getByRole("heading", { name: "Store each check's result" }).waitFor();
+        expect(page.url()).toContain("#/history?t=11");
+        await page.reload();
+        await page.getByRole("heading", { name: "Store each check's result" }).waitFor();
         await checkPage(app);
       } finally {
         await app.close();

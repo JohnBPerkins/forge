@@ -78,11 +78,11 @@ function noErrors(app: App): void {
 
 /** The counts in the navigation match what the server says, once the app has caught up: the sidebar's, or a phone's tabs. */
 async function matchesServer(app: App): Promise<void> {
-  const want = async (phone: boolean) => {
-    const b = (await (await fetch(`${app.forge.url}/api/board`, { headers: { Accept: "application/json" } })).json()) as { items: { kind: string }[]; machine: { running: number } };
+  const want = async () => {
+    const b = (await (await fetch(`${app.forge.url}/api/board`, { headers: { Accept: "application/json" } })).json()) as { items: { kind: string }[] };
     const n = (k: string[]) => b.items.filter((i) => k.includes(i.kind)).length;
-    // A phone's Running tab counts busy sandboxes.
-    return phone ? { "Needs you": n(["needs_you", "pr"]), Running: b.machine.running } : { "Needs you": n(["needs_you", "pr"]), Running: n(["running"]), Queued: n(["queued"]), Backlog: n(["backlog"]) };
+    // Work counts what's moving: running and queued. The same on a phone's tabs and in the sidebar.
+    return { "Needs you": n(["needs_you", "pr"]), Work: n(["running", "queued"]) };
   };
   const shown = () =>
     app.page.evaluate(() => {
@@ -93,14 +93,14 @@ async function matchesServer(app: App): Promise<void> {
         counts: Object.fromEntries(
           Array.from(document.querySelectorAll<HTMLButtonElement>("nav.sidebar button.nav"))
             .map((b) => [b.querySelector(".label")?.textContent ?? "", Number(b.querySelector(".count")?.textContent || 0)] as const)
-            .filter(([l]) => ["Needs you", "Running", "Queued", "Backlog"].includes(l)),
+            .filter(([l]) => ["Needs you", "Work"].includes(l)),
         ),
       };
     });
   let last = "";
   for (let i = 0; i < 20; i++) {
     const s = await shown();
-    const w = await want(s.phone);
+    const w = await want();
     if (JSON.stringify(w) === JSON.stringify(s.counts)) return;
     last = `the ${s.phone ? "phone's tabs show" : "sidebar shows"} ${JSON.stringify(s.counts)}, the server has ${JSON.stringify(w)}`;
     await app.page.waitForTimeout(150);
