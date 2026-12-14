@@ -2,8 +2,9 @@
 
 The code viewer lets the owner browse a project's repos in the app: branches
 and tags, directories, files, a search across every repo, and blame. Its git
-layer is `src/core/code.ts`. Later tickets add the API, the UI and more to this
-page.
+layer is `src/core/code.ts`, its API `src/server/code.ts`, and its screen
+`src/app/code.tsx`. Later tickets add navigation, blame and links from the
+rest of the app.
 
 ## Where the code comes from
 
@@ -85,3 +86,47 @@ All take `{ home, db, credentials?, git }` and an optional `{ refresh }`.
   `caseSensitive`.
 - `blame(project, repo, sha, path)`: `blame --porcelain --no-textconv`, as
   ranges of lines `{ start, end, commit, author, authorTime, summary }`.
+
+## The screen
+
+`src/app/code.tsx`, the `code` view of the app: the Code entry in the sidebar
+(and the phone's menu), or Browse code on a project's Rules and limits.
+
+- **Links.** Every state is a hash URL, built and read by the pure
+  `codeHref` and `parseCodeHash` in `src/app/code-link.ts`:
+  `#/code/<project>/<repo>/<rev>/<path>?L=12-30&q=<search>`. The project, repo
+  (`owner/name`, so its slash is `%2F`) and rev are one encoded segment each;
+  the path keeps its slashes and each part is encoded, so spaces, `#`, `?` and
+  unicode survive. A link may stop early: a project opens its first repo, a
+  repo its default branch. `L` is one line (`L=12`) or a range, and is only kept
+  with a path. `main.tsx` opens the viewer from the hash on load and on
+  `hashchange`; the other views still live only in state. Leaving the viewer
+  clears the hash with a new history entry, so Back returns to the code.
+- **Picking.** A project, a repo, then a branch or tag, or a pasted commit.
+  Fetch asks every repo of the project to fetch now (`POST …/refresh`).
+- **Tree.** Loaded a folder at a time as folders open; the folders above an
+  opened file open by themselves. The file filter (`t`) matches paths and
+  fetches folders not seen yet, a few at a time, up to 400 folders.
+- **File.** Highlighted with `src/app/highlight.ts` (shared with the diff
+  viewer). Windowed: rows are one fixed height (18px, `ROW`), and only the
+  rows on screen plus 60 above and below (`MARGIN`) are drawn, so a 20,000-line
+  file costs the same as a short one. `?L=` lines are marked and scrolled a
+  third of the way down. Clicking a line number sets `L` to it, and shift-click
+  stretches from the first picked line; these replace the history entry rather
+  than add one. Binary files and truncated files show a notice.
+- **Search** (`/`) runs over every repo of the project: the repo on screen at
+  its rev, the others at their default branch. Results are grouped by repo,
+  then file, and each opens the file at its line.
+- **Keys.** `t` the file filter, `/` the search, Esc closes: a text field, then
+  the search, then the filter, then (on a phone) the file.
+- **Phone.** The tree and the file take turns filling the screen, as the
+  other views' list and detail do; ‹ Files goes back.
+
+## Bundle budget
+
+`test/server/app.test.ts` caps the app's bundle (JS and CSS) at 200,000
+bytes. It was 134,875 B before the viewer's screen and is **150,922 B** after
+it (JS 124,831 B, CSS 26,091 B), measured on a fresh build with Bun 1.4.5. That
+leaves about 49 KB for the rest of the viewer: nav-ui, blame and
+open-from-everywhere all run `app.test.ts`. A lazy chunk doesn't help: Bun's
+HTML-import bundler inlines `import()` into the one chunk.
