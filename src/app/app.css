@@ -559,6 +559,9 @@ input.narrow { width: 4em; }
 .gh-block { display: flex; flex-direction: column; gap: 8px; }
 .comment-box textarea { width: 100%; }
 .comment-actions { display: flex; gap: 6px; }
+/* A picked line's menu (Ticket 36): open it in the code viewer. Cited code under problems and missed quiz questions. */
+.line-menu { display: flex; gap: 12px; align-items: baseline; padding: 4px 0; }
+.cites a { overflow-wrap: anywhere; }
 .diff-file.current { box-shadow: 0 0 0 1px var(--accent); }
 .mono { font-family: var(--mono); letter-spacing: 0.05em; }
 .hl-kw { color: #c792ea; }

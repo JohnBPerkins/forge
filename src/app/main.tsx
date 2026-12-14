@@ -10,7 +10,7 @@ import * as api from "./api";
 import { Usage } from "./usage";
 import { DiffView, type Commenting } from "./diff";
 import { CodeView } from "./code";
-import { codeHref, parseCodeHash, type CodeLink } from "./code-link";
+import { citationLink, citations, citeLink, codeHref, formatLines, parseCodeHash, type CodeLink } from "./code-link";
 import type { Board, Decision, DecisionKind, DiffLine, FocusQueue, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
 
 /** The code viewer is the one view with a URL: `#/code/…` (src/app/code-link.ts). The others live only in state. */
@@ -1030,8 +1030,40 @@ function Problems({ projects, reload }: { projects: string[]; reload: () => void
   );
 }
 
+/**
+ * The `path:line` citations in an occurrence's detail, as links to the code
+ * viewer at its run's head (or the default branch). The project's repos load
+ * only when something is cited.
+ */
+function OccurrenceCites({ project, detail, heads, repos }: { project: string; detail: string; heads: Record<string, string>; repos: api.CodeRepo[] | null }) {
+  if (project === "" || repos === null) return null;
+  const names = repos.map((r) => r.name);
+  const defaults = Object.fromEntries(repos.flatMap((r) => (r.default === null ? [] : [[r.name, r.default]])));
+  const links = citations(detail).flatMap((c) => {
+    const l = citationLink(project, c, names, heads, defaults);
+    return l === null ? [] : [{ c, href: codeHref(l) }];
+  });
+  if (links.length === 0) return null;
+  return (
+    <p class="sub cites">
+      Open in code viewer:{" "}
+      {links.map(({ c, href }, i) => (
+        <>
+          {i > 0 && ", "}
+          <a href={href}>{c.text}</a>
+        </>
+      ))}
+    </p>
+  );
+}
+
 function ProblemDetail({ id, changed }: { id: number; changed: () => void }) {
-  const [d, setD] = useState<{ problem: Problem; occurrences: Occurrence[] } | null>(null);
+  const [d, setD] = useState<{ problem: Problem; occurrences: (Occurrence & { heads: Record<string, string> })[] } | null>(null);
+  const [repos, setRepos] = useState<api.CodeRepo[] | null>(null);
+  const cites = d !== null && d.problem.project !== "" && d.occurrences.some((o) => citations(o.detail).length > 0);
+  useEffect(() => {
+    if (cites && repos === null) api.codeRepos(d!.problem.project).then((r) => setRepos(r.repos), () => {});
+  }, [cites, d?.problem.project]);
   const [why, setWhy] = useState("");
   const [error, busy, act] = useAction(() => {
     api.problem(id).then(setD, () => {});
@@ -1085,6 +1117,7 @@ function ProblemDetail({ id, changed }: { id: number; changed: () => void }) {
               {o.run_id !== null && `, run ${o.run_id}`}
             </p>
             {o.detail.trim() !== "" && <pre class="log">{o.detail}</pre>}
+            <OccurrenceCites project={p.project} detail={o.detail} heads={o.heads} repos={repos} />
           </div>
         ))}
       </section>
@@ -1904,17 +1937,23 @@ function ArtifactViewer({ id, close }: { id: number; close: () => void }) {
           </button>
         </div>
         {error !== null && <p class="error">{error}</p>}
-        {a !== null && (a.artifact.type === "quiz" ? <QuizForm id={a.artifact.id} quiz={a.view as api.QuizView} results={a.results} /> : <ReportView report={a.view as api.Report} />)}
+        {a !== null && (a.artifact.type === "quiz" ? <QuizForm id={a.artifact.id} project={a.artifact.project} quiz={a.view as api.QuizView} results={a.results} close={close} /> : <ReportView report={a.view as api.Report} />)}
       </div>
     </div>
   );
 }
 
-function QuizForm({ id, quiz, results }: { id: number; quiz: api.QuizView; results: api.ArtifactView["results"] }) {
+function QuizForm({ id, project, quiz, results, close }: { id: number; project: string; quiz: api.QuizView; results: api.ArtifactView["results"]; close: () => void }) {
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [graded, setGraded] = useState<api.QuizResult | null>(null);
+  const [defaults, setDefaults] = useState<Record<string, string>>({});
   const [error, busy, act] = useAction();
   const byId = graded === null ? null : new Map(graded.questions.map((q) => [q.id, q]));
+  // A missed question's cites without a rev open at the default branch: load the repos once, only then.
+  const needDefaults = graded !== null && project !== "" && quiz.questions.some((q) => byId?.get(q.id)?.correct === false && (q.cites ?? []).some((c) => c.rev === undefined));
+  useEffect(() => {
+    if (needDefaults) api.codeRepos(project).then((r) => setDefaults(Object.fromEntries(r.repos.flatMap((x) => (x.default === null ? [] : [[x.name, x.default]])))), () => {});
+  }, [needDefaults, project]);
   return (
     <form
       class="quiz"
@@ -1936,6 +1975,7 @@ function QuizForm({ id, quiz, results }: { id: number; quiz: api.QuizView; resul
               </label>
             ))}
             {r !== undefined && <p class="dim">{r.explanation}</p>}
+            {r !== undefined && !r.correct && project !== "" && <Reread project={project} cites={q.cites ?? []} defaults={defaults} close={close} />}
           </fieldset>
         );
       })}
@@ -1953,6 +1993,28 @@ function QuizForm({ id, quiz, results }: { id: number; quiz: api.QuizView; resul
       {error !== null && <p class="error">{error}</p>}
       {results.length > 0 && graded === null && <p class="dim">Answered before: {results.map((r) => `${r.score}/${r.total} ${ago(r.created_at)}`).join(", ")}</p>}
     </form>
+  );
+}
+
+/** A missed question's cites: each opens the code viewer with its lines highlighted. */
+function Reread({ project, cites, defaults, close }: { project: string; cites: NonNullable<api.QuizView["questions"][number]["cites"]>; defaults: Record<string, string>; close: () => void }) {
+  const links = cites.flatMap((c) => {
+    const l = citeLink(project, c, defaults);
+    return l === null ? [] : [{ href: codeHref(l), label: `${c.repo.split("/")[1]}/${c.path}${c.lines === undefined ? "" : `:${formatLines(c.lines)}`}` }];
+  });
+  if (links.length === 0) return null;
+  return (
+    <p class="sub cites">
+      Reread these lines:{" "}
+      {links.map(({ href, label }, i) => (
+        <>
+          {i > 0 && ", "}
+          <a href={href} onClick={close}>
+            {label}
+          </a>
+        </>
+      ))}
+    </p>
   );
 }
 
@@ -2200,7 +2262,7 @@ function PullRequest(p: { item: Item; d: TicketDetail | null; cm: Commenting; on
       </ul>
       {d !== null && <Checks checks={d.checks} />}
       {/* Drawn again after an approval, which marks this head reviewed. */}
-      <DiffView key={d?.approved_at ?? ""} ticket={item.id} phone={phone} cm={p.cm} onHeads={p.onHeads} />
+      <DiffView key={d?.approved_at ?? ""} ticket={item.id} project={item.project} phone={phone} cm={p.cm} onHeads={p.onHeads} />
       <div class="note-box">
         <label for="note">Your review</label>
         <textarea id="note" rows={3} placeholder="Optional. Posted to the PR; on Send back, the next agent reads it with your line comments." value={p.note} onInput={(e) => p.setNote((e.target as HTMLTextAreaElement).value)} />
