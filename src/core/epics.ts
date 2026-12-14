@@ -218,18 +218,21 @@ export function epicSpend(db: Db, epicId: number): number {
   );
 }
 
+/** The tickets `t` still waits for: a ticket until it's done, a split's earlier epic until it has merged. */
+export function unmetDeps(db: Db, t: Ticket): { id: number; state: string; title: string }[] {
+  const deps = JSON.parse(t.depends_on) as number[];
+  if (deps.length === 0) return [];
+  const rows = db.query<{ id: number; type: string; state: string; title: string }, []>(`SELECT id, type, state, title FROM tickets WHERE id IN (${deps.map(Number).join(",")}) ORDER BY id`).all();
+  return rows.filter((r) => (r.type === "epic" ? !epicLanded(db, r.id) : r.state !== "done")).map(({ id, state, title }) => ({ id, state, title }));
+}
+
 /**
  * Why a queued ticket mustn't start yet, or null if it may: a dependency not
  * done yet, or its epic's spend limit reached. `perEpic` is the project's
  * `spend_per_epic_usd`, or null when its manifest won't load.
  */
 export function epicHold(db: Db, t: Ticket, perEpic: number | null): { wait: true } | { needsYou: string } | null {
-  const deps = JSON.parse(t.depends_on) as number[];
-  if (deps.length > 0) {
-    // A ticket waits for tickets to be done; a split's part waits for the epics before it to have merged.
-    const rows = db.query<{ id: number; type: string; state: string }, []>(`SELECT id, type, state FROM tickets WHERE id IN (${deps.map(Number).join(",")})`).all();
-    if (rows.some((r) => (r.type === "epic" ? !epicLanded(db, r.id) : r.state !== "done"))) return { wait: true };
-  }
+  if (unmetDeps(db, t).length > 0) return { wait: true };
   // A split's part is an epic with a budget of its own, not a ticket spending its parent's.
   if (t.type !== "epic" && t.parent_id !== null && perEpic !== null) {
     const spent = epicSpend(db, t.parent_id);

@@ -106,6 +106,21 @@ describe("tickets", () => {
     }
   });
 
+  test("a queued, failed or parked ticket goes straight to done only once all its PRs have merged", () => {
+    for (const from of ["queued", "failed", "parked"] as const) {
+      const { db, id } = ticketIn(from);
+      // Without a PR: no.
+      expect(() => transition(db, id, "done")).toThrow(TransitionError);
+      const run = startRun(db, id, "implement");
+      db.run("INSERT INTO prs (ticket_id, run_id, repo, number, url, state) VALUES (?, ?, 'you/site', 3, 'u', 'merged')", [id, run.id]);
+      db.run("INSERT INTO prs (ticket_id, run_id, repo, number, url, state) VALUES (?, ?, 'you/api', 4, 'u', 'open')", [id, run.id]);
+      // One of its PRs still open: no.
+      expect(() => transition(db, id, "done")).toThrow(TransitionError);
+      db.run("UPDATE prs SET state = 'merged'");
+      expect(transition(db, id, "done").state).toBe("done");
+    }
+  });
+
   test("an unknown ticket throws", () => {
     const db = openState(tempDir());
     expect(() => transition(db, 99, "running")).toThrow("ticket 99 not found");

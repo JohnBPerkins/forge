@@ -5,7 +5,7 @@ import { originOf } from "../../src/core/provenance";
 import { recordPr, refreshPrs, ticketPrs } from "../../src/core/prs";
 import { MAX_LOG_LINES, RunLog, runLogAfter } from "../../src/core/runlog";
 import { startRun } from "../../src/core/runs";
-import { addTicket } from "../../src/core/tickets";
+import { addTicket, getTicket, transition, type TicketState } from "../../src/core/tickets";
 import { FakeGitHubClient, type GitHubClient } from "../../src/git/github";
 import { tempDir } from "../helpers";
 
@@ -27,9 +27,56 @@ describe("pull requests", () => {
     github.states.set("you/site#7", "merged");
     expect(await refreshPrs(db, github)).toEqual({ changed: 1, errors: [] });
     expect(ticketPrs(db, t.id)[0]?.state).toBe("merged");
-    expect(ticketEvents(db, t.id).at(-1)).toMatchObject({ kind: "pr.state", data: { repo: "you/site", number: 7, state: "merged" } });
+    expect(ticketEvents(db, t.id).slice(-2)).toMatchObject([
+      { kind: "pr.state", data: { repo: "you/site", number: 7, state: "merged" } },
+      { kind: "ticket.state", data: { from: "queued", to: "done" } },
+    ]);
     // Settled PRs aren't asked about again.
     expect(await refreshPrs(db, github)).toEqual({ changed: 0, errors: [] });
+  });
+
+  test("a ticket waiting on anything is done once its PR merges; a running one is left alone", async () => {
+    for (const path of [["running", "needs_you"], ["running", "needs_you", "parked"], ["running", "failed"], ["running", "needs_you", "queued"]] as TicketState[][]) {
+      const { db, t } = withPr();
+      for (const s of path) transition(db, t.id, s);
+      const github = new FakeGitHubClient();
+      github.states.set("you/site#7", "merged");
+      await refreshPrs(db, github);
+      expect(getTicket(db, t.id)).toMatchObject({ state: "done", reason: "its pull request was merged on GitHub" });
+    }
+    const { db, t } = withPr();
+    transition(db, t.id, "running");
+    const github = new FakeGitHubClient();
+    github.states.set("you/site#7", "merged");
+    await refreshPrs(db, github);
+    expect(getTicket(db, t.id)?.state).toBe("running");
+  });
+
+  test("a ticket parked after its PR was already recorded merged is settled on the next poll", async () => {
+    const { db, t } = withPr();
+    db.run("UPDATE prs SET state = 'merged'");
+    for (const s of ["running", "needs_you", "parked"] as const) transition(db, t.id, s);
+    await refreshPrs(db, new FakeGitHubClient());
+    expect(getTicket(db, t.id)?.state).toBe("done");
+  });
+
+  test("an approval on GitHub is recorded once; one taken back by changes requested or a dismissal isn't", async () => {
+    const { db, t } = withPr();
+    const github = new FakeGitHubClient();
+    const review = (id: number, login: string, state: string) => ({ id, state, submitted_at: `2026-12-07T00:4${id}:00Z`, user: { login } });
+    github.responses.set("/repos/you/site/pulls/7/reviews?per_page=100", [
+      review(1, "forge-validator[bot]", "COMMENTED"),
+      review(2, "owner", "APPROVED"),
+      review(3, "owner", "COMMENTED"),
+      review(4, "other", "APPROVED"),
+      review(5, "other", "CHANGES_REQUESTED"),
+      review(6, "third", "APPROVED"),
+      review(7, "third", "DISMISSED"),
+    ]);
+    await refreshPrs(db, github);
+    await refreshPrs(db, github);
+    const approved = ticketEvents(db, t.id).filter((e) => e.kind === "pr.approved");
+    expect(approved.map((e) => e.data)).toEqual([{ repo: "you/site", number: 7, review: 2, by: "owner", submitted_at: "2026-12-07T00:42:00.000Z" }]);
   });
 
   test("a PR GitHub won't answer for stays open", async () => {
@@ -42,6 +89,7 @@ describe("pull requests", () => {
       commentReview: () => Promise.reject(new Error("unused")),
       ownerReview: () => Promise.reject(new Error("unused")),
       closePullRequest: () => Promise.reject(new Error("unused")),
+      mergePullRequest: () => Promise.reject(new Error("unused")),
     };
     expect(await refreshPrs(db, broken)).toEqual({ changed: 0, errors: ["you/site#7: HTTP 502"] });
     expect(ticketPrs(db, t.id)[0]?.state).toBe("open");

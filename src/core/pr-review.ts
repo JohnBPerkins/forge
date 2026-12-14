@@ -15,12 +15,12 @@
  * there next time.
  */
 import type { GitHubUserAuth } from "../git/github-user";
-import type { LineComment } from "../git/github";
+import type { GitHubClient, LineComment } from "../git/github";
 import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { loadManifest } from "./manifest";
 import { markReviewed, ReviewError, type ReviewDeps } from "./review";
-import { ticketPrs, type PrRow } from "./prs";
+import { refreshPr, setPrState, standingReviews, ticketPrs, type PrRow } from "./prs";
 import { getTicket, sendBack, transition, type Ticket } from "./tickets";
 
 export interface PrReviewDeps extends ReviewDeps {
@@ -125,6 +125,13 @@ export async function decidePr(deps: PrReviewDeps, ticketId: number, d: PrDecisi
   if (t.state !== "done" || prs.length === 0) throw new ReviewError(`ticket ${ticketId} has no open pull request waiting for you`);
   validate(d, prs);
   if (d.action === "send_back" && t.type === "epic") throw new ReviewError("an epic's pull request holds its tickets' work; send back the ticket that needs changing, or reject it");
+  // GitHub's word, not what Forge last saw: a PR merged there since must not be sent back or closed.
+  for (const pr of prs) {
+    const state = await refreshPr(db, deps.github, pr, deps.now?.() ?? new Date()).catch((e: unknown) => {
+      throw new ReviewError(`couldn't check ${pr.repo}#${pr.number} on GitHub, so nothing was done: ${(e as Error).message}`);
+    });
+    if (state !== "open") throw new ReviewError(`${pr.repo}#${pr.number} was already ${state} on GitHub, so there's nothing to decide here`);
+  }
 
   const token = deps.user === null ? null : await deps.user.token(deps.now?.() ?? new Date());
   if (d.action === "approve" && token === null) {
@@ -158,4 +165,77 @@ export async function decidePr(deps: PrReviewDeps, ticketId: number, d: PrDecisi
   const closed = transition(db, ticketId, "closed", `Rejected by ${login}`);
   for (const pr of prs) db.run("UPDATE prs SET state = 'closed' WHERE id = ?", [pr.id]);
   return closed;
+}
+
+// --- Merging ---------------------------------------------------------------
+// The owner's Merge button. Forge checks what the ruleset asks for itself,
+// because the owner's admin bypass would let an API merge skip it.
+
+export interface MergeReadiness {
+  ready: boolean;
+  /** Why not, or what was checked. */
+  why: string;
+  /** Each PR's head (`repo#number`) as checked, so the merge is of exactly that. */
+  heads: Record<string, string>;
+}
+
+const CHECK_OK = ["success", "neutral", "skipped"];
+
+/** Whether the PRs may be merged: open, not a draft, no conflicts, approved at their head with no one asking for changes, and every check on GitHub passed. */
+export async function mergeReadiness(github: GitHubClient, prs: PrRow[]): Promise<MergeReadiness> {
+  const heads: Record<string, string> = {};
+  const not: string[] = [];
+  const read = async (path: string) => {
+    const r = await github.getJson(path);
+    if (r.status !== 200 || r.json === null) throw new ReviewError(`couldn't read ${path} on GitHub: HTTP ${r.status}`);
+    return r.json;
+  };
+  for (const pr of prs) {
+    const name = `#${pr.number}`;
+    const p = (await read(`/repos/${pr.repo}/pulls/${pr.number}`)) as { state?: unknown; merged?: unknown; draft?: unknown; mergeable?: unknown; head?: { sha?: unknown } };
+    if (p.merged === true || p.state === "closed") {
+      not.push(`${name} is already ${p.merged === true ? "merged" : "closed"}`);
+      continue;
+    }
+    if (typeof p.head?.sha !== "string") throw new ReviewError(`GitHub didn't say what ${pr.repo}#${pr.number}'s head is`);
+    const sha = p.head.sha;
+    heads[`${pr.repo}#${pr.number}`] = sha;
+    if (p.draft === true) not.push(`${name} is a draft`);
+    if (p.mergeable === false) not.push(`${name} conflicts with its base branch`);
+    else if (p.mergeable !== true) not.push(`GitHub is still working out whether ${name} merges cleanly`);
+    const reviews = await standingReviews(github, pr.repo, pr.number).catch((e: unknown) => {
+      throw new ReviewError((e as Error).message);
+    });
+    const changes = reviews.filter((r) => r.state === "CHANGES_REQUESTED").map((r) => r.by);
+    if (changes.length > 0) not.push(`${changes.join(", ")} asked for changes on ${name}`);
+    else if (!reviews.some((r) => r.state === "APPROVED" && r.commit_id === sha)) not.push(`${name} isn't approved at its latest commit`);
+    const runs = ((await read(`/repos/${pr.repo}/commits/${sha}/check-runs?per_page=100`)) as { check_runs?: { name?: unknown; status?: unknown; conclusion?: unknown }[] }).check_runs ?? [];
+    const failed = runs.filter((r) => r.status === "completed" && !CHECK_OK.includes(String(r.conclusion))).map((r) => String(r.name));
+    const pending = runs.filter((r) => r.status !== "completed").map((r) => String(r.name));
+    if (runs.length === 0) not.push(`no checks have reported on ${name} yet`);
+    else if (failed.length > 0) not.push(`${failed.join(", ")} failed on ${name}`);
+    else if (pending.length > 0) not.push(`waiting for ${pending.join(", ")} on ${name}`);
+  }
+  return { ready: not.length === 0, why: not.length === 0 ? "approved, and every check passed" : not.join("; "), heads };
+}
+
+/** Merge a ticket's open PRs with merge commits, as the owner, once they're ready. Each leaves Needs you as it merges. */
+export async function mergePrs(deps: PrReviewDeps, ticketId: number, login: string): Promise<Ticket> {
+  const { db } = deps;
+  const t = getTicket(db, ticketId);
+  if (t === null) throw new ReviewError(`no ticket ${ticketId}`);
+  const prs = ticketPrs(db, ticketId).filter((p) => p.state === "open");
+  if (t.state !== "done" || prs.length === 0) throw new ReviewError(`ticket ${ticketId} has no open pull request waiting for you`);
+  const now = () => deps.now?.() ?? new Date();
+  const token = deps.user === null ? null : await deps.user.token(now());
+  if (token === null) throw new ReviewError("merging needs your own GitHub sign-in, so the merge is yours: connect it in Settings → Access");
+  const r = await mergeReadiness(deps.github, prs);
+  if (!r.ready) throw new ReviewError(`not merged: ${r.why}`);
+  for (const pr of prs) {
+    await deps.github.mergePullRequest(pr.repo, pr.number, r.heads[`${pr.repo}#${pr.number}`]!, token).catch((e: unknown) => {
+      throw new ReviewError((e as Error).message);
+    });
+    db.transaction(() => setPrState(db, pr, "merged", now(), login))();
+  }
+  return getTicket(db, ticketId)!;
 }

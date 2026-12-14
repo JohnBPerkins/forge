@@ -37,7 +37,8 @@ import { checkProject } from "../checks/repo-check";
 import type { GitHubClient } from "../git/github";
 import type { Credentials } from "../git/credentials";
 import { ReviewError, setViewed, ticketDiff } from "../core/review";
-import { addDraft, decidePr, listDrafts, removeDraft, type OwnerComment } from "../core/pr-review";
+import { addDraft, decidePr, listDrafts, mergePrs, mergeReadiness, removeDraft, type OwnerComment } from "../core/pr-review";
+import { refreshPrs, ticketPrs } from "../core/prs";
 import { GitHubUserError, type DeviceCode, type GitHubUserAuth } from "../git/github-user";
 import { GitHubError } from "../git/github";
 import { createProjectFromIdea, type NewProjectDeps } from "./new-project";
@@ -99,6 +100,9 @@ export interface AdminDeps {
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
+
+/** The least time between checks of open PRs the app asks for, so tabs coming back can't flood GitHub. */
+const PR_REFRESH_GAP_MS = 5_000;
 const refuse = (status: number, error: string, problems?: string[]) => json({ error, ...(problems !== undefined && { problems }) }, status);
 
 class HttpError extends Error {
@@ -177,6 +181,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
     const t = ticketOr404(id);
     return json({ ticket: transition(db, t.id, "closed", why) });
   };
+  let lastPrRefresh = 0;
 
   const routes: [string, RegExp, Handler][] = [
     ["GET", /^\/api\/me$/, (_r, _u, login) => json({ login })],
@@ -562,6 +567,44 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         const ticket = await decidePr({ db, home: deps.home, github: deps.github, credentials: deps.credentials, user: deps.user ?? null, now }, t.id, { action: action as "approve", note, comments, ...(heads !== undefined && { heads }) }, login);
         deps.control?.poke();
         return json({ ticket });
+      },
+    ],
+    // The Merge button: whether it's on, and merging as the owner.
+    [
+      "GET",
+      /^\/api\/tickets\/(\d+)\/merge$/,
+      async (_r, _u, _l, m) => {
+        if (deps.github === undefined) throw new HttpError(503, "this Forge has no GitHub client to merge pull requests with");
+        const prs = ticketPrs(db, ticketOr404(m[1]!).id).filter((p) => p.state === "open");
+        if (prs.length === 0) return json({ ready: false, why: "no open pull request" });
+        const { ready, why } = await mergeReadiness(deps.github, prs);
+        return json({ ready, why });
+      },
+    ],
+    [
+      "POST",
+      /^\/api\/tickets\/(\d+)\/merge$/,
+      async (req, _u, login, m) => {
+        if (deps.github === undefined) throw new HttpError(503, "this Forge has no GitHub client to merge pull requests with");
+        await body(req);
+        const ticket = await mergePrs({ db, home: deps.home, github: deps.github, credentials: deps.credentials, user: deps.user ?? null, now }, ticketOr404(m[1]!).id, login);
+        // Tickets that waited on this one may start now.
+        deps.control?.poke();
+        return json({ ticket });
+      },
+    ],
+    // The app came back into view: ask GitHub now about open PRs, at most every few seconds.
+    [
+      "POST",
+      /^\/api\/prs\/refresh$/,
+      async (req) => {
+        await body(req);
+        if (deps.github === undefined) return json({ changed: 0 });
+        if (now().getTime() - lastPrRefresh < PR_REFRESH_GAP_MS) return json({ changed: 0 });
+        lastPrRefresh = now().getTime();
+        const r = await refreshPrs(db, deps.github, now());
+        if (r.changed > 0) deps.control?.poke();
+        return json({ changed: r.changed });
       },
     ],
     // Line comments not sent yet: kept on the server, so they survive a reload and show on every device.

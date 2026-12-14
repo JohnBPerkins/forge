@@ -107,6 +107,21 @@ describe("admin API: writes a page on another site could send", () => {
 });
 
 describe("admin API: the main window", () => {
+  test("a queued ticket says which tickets it waits for, and where each one is", async () => {
+    const a = await api();
+    const { db } = a.forge;
+    const first = addTicket(db, { project: "toy", title: "first" }).id;
+    transition(db, first, "parked");
+    const done = addTicket(db, { project: "toy", title: "done one" }).id;
+    transition(db, done, "running");
+    transition(db, done, "done");
+    const next = addTicket(db, { project: "toy", title: "next" }).id;
+    db.run("UPDATE tickets SET depends_on = ? WHERE id = ?", [JSON.stringify([first, done]), next]);
+    const b = await a.board();
+    expect(b.items.find((i) => i.id === next)?.waiting_for).toEqual([{ id: first, state: "parked", title: "first" }]);
+    expect(b.items.find((i) => i.title === "Say hello")?.waiting_for).toEqual([]);
+  });
+
   test("the board sorts tickets into Needs you, Running and Queued, with each project's count", async () => {
     const a = await api();
     const { db } = a.forge;
