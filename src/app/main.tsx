@@ -177,18 +177,23 @@ function App() {
   const [refused, setRefused] = useState<string | null>(null);
   const [b, setBoard] = useState<Board | null>(null);
   // Where the app is lives in the URL's hash, so reloading, Back and pasted links work.
-  const [route, setRoute] = useState<Route>(HOME);
+  const [route, setRoute] = useState<Route>(() => {
+    const r = parseHash(location.hash);
+    return "ticket" in r ? HOME : r;
+  });
   const here = useRef(route);
   here.current = route;
   // A link to one ticket (#/t/33), until Forge has worked out which view has it.
-  const [jump, setJump] = useState<number | null>(null);
+  const [jump, setJump] = useState<number | null>(() => {
+    const r = parseHash(location.hash);
+    return "ticket" in r ? r.ticket : null;
+  });
   useEffect(() => {
     const read = () => {
       const r = parseHash(location.hash);
       if ("ticket" in r) setJump(r.ticket);
       else setRoute(r);
     };
-    read();
     window.addEventListener("hashchange", read);
     window.addEventListener("popstate", read);
     return () => {
