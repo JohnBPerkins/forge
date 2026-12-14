@@ -502,4 +502,29 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX commit_origins_ticket ON commit_origins (ticket_id);
     `,
   },
+  {
+    id: 25,
+    name: "code_symbols",
+    sql: `
+      -- The code viewer's navigation index (src/core/nav.ts): tree-sitter tags per blob, so a file unchanged across commits and branches is parsed once.
+      CREATE TABLE code_symbols (
+        blob     TEXT NOT NULL,
+        lang     TEXT NOT NULL,
+        name     TEXT NOT NULL,
+        kind     TEXT NOT NULL,
+        role     TEXT NOT NULL CHECK (role IN ('def', 'ref')),
+        line     INTEGER NOT NULL,
+        col      INTEGER NOT NULL,
+        end_line INTEGER,
+        scope    TEXT
+      );
+      CREATE INDEX code_symbols_blob ON code_symbols (blob);
+      CREATE INDEX code_symbols_name ON code_symbols (name, role);
+      -- Blobs already parsed (a blob with no symbols has no rows above, but is still here).
+      CREATE TABLE code_indexed (
+        blob TEXT PRIMARY KEY,
+        at   TEXT NOT NULL
+      );
+    `,
+  },
 ];
