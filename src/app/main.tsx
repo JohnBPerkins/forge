@@ -301,7 +301,13 @@ function App() {
           codeLink === null || codeLink.project === "" ? (
             <div class="detail-empty">Add a project to browse its code.</div>
           ) : (
-            <CodeView link={codeLink} projects={b?.projects.map((p) => p.name) ?? []} phone={phone} go={goCode} />
+            <CodeView
+              link={codeLink}
+              projects={b?.projects.map((p) => p.name) ?? []}
+              phone={phone}
+              go={goCode}
+              opener={{ isOpen: (project, id) => b?.items.some((i) => i.id === id && i.project === project) ?? false, openTicket }}
+            />
           )
         ) : view === "problems" ? (
           <Problems projects={b?.projects.map((p) => p.name) ?? []} reload={load} />

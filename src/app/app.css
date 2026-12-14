@@ -617,4 +617,22 @@ input.narrow { width: 4em; }
 .code-picks a { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 8px; border-radius: 5px; color: var(--text); text-decoration: none; font-size: 12px; }
 .code-picks a:hover, .code-picks a:focus-visible { background: var(--hover); }
 .code-pick-label { font-family: var(--mono); }
+/* Blame (Ticket 35): a gutter of commit groups left of the line numbers, and the card that says why lines are here. */
+.code-blame-toggle { margin-left: auto; }
+.blamed { --bl-w: 30ch; }
+.blamed .code-ln { left: var(--bl-w); }
+.code-blame { all: unset; flex: 0 0 auto; position: sticky; left: 0; z-index: 1; width: var(--bl-w); padding: 0 8px; overflow: hidden; text-overflow: ellipsis; color: var(--log-time); background: var(--log-bg); border-right: 1px solid var(--divider); cursor: pointer; }
+.code-blame.first { box-shadow: inset 0 1px var(--divider); color: var(--text-2); }
+.code-blame.forge.first { color: var(--accent-icon); }
+.code-blame:hover, .code-blame:focus-visible, .picked .code-blame { background: var(--hover); }
+.blame-links { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; }
+.code-nav-body .link-button { align-self: auto; }
+.link-button.on { color: var(--text); text-decoration: underline; }
+.blame-more { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.blame-more ol { margin: 0; padding-left: 20px; }
+.blame-text { margin: 0; white-space: pre-wrap; font-size: 12px; }
+.blame-log { max-height: 240px; }
+.blame-brief { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+.blame-brief dt { color: var(--text-2); }
+.blame-brief dd { margin: 0; white-space: pre-wrap; }
 .window.phone .list.code-side, .window.phone .detail.code-main { height: calc(100dvh - 92px); position: static; }

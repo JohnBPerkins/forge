@@ -11,13 +11,18 @@
  * Navigation (Ticket 34): Cmd/Ctrl-click or F12 goes to a definition,
  * Shift-F12 or the context menu finds references, Alt-Left/Right step through
  * the jumps. The pure parts are in src/app/code-nav.ts.
+ *
+ * Blame (Ticket 35): a gutter of commits, grouped, each opening a card that
+ * says why the lines are here: the ticket, run, spec and brief Forge made them
+ * for. The pure parts are in src/app/code-blame.ts.
  */
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import * as api from "./api";
 import { codeHref, parseCodeHash, type CodeLink, type LineRange } from "./code-link";
+import { blameLabel, groupAt, groupBlame, type BlameGroup } from "./code-blame";
 import { candidates, emptyHistory, identAt, pollDelay, splitTokens, step, symbolSpans, visit, type NavSymbol } from "./code-nav";
-import { typing } from "./diff";
+import { DiffView, typing } from "./diff";
 import { highlight, langOf, type Lang } from "./highlight";
 
 /** A row's height in pixels; app.css sets the same line height. */
@@ -65,6 +70,12 @@ function Toks({ text, lang }: { text: string; lang: Lang }) {
 
 type Go = (l: CodeLink, replace?: boolean) => void;
 
+/** The app's way to open a ticket, as the Usage screen has it: only tickets on the board open. */
+export interface Opener {
+  isOpen: (project: string, id: number) => boolean;
+  openTicket: (project: string, id: number) => void;
+}
+
 /** Go to definition or find references of a name, asked from a file (Ticket 34). */
 interface Nav {
   kind: "defs" | "refs";
@@ -109,7 +120,7 @@ const base = (l: CodeLink): CodeLink => ({ project: l.project, ...(l.repo !== un
  * The viewer. `go` moves to another state (a new history entry, or in place
  * for `replace`); the app hears the hash change and passes the new link back.
  */
-export function CodeView({ link, projects, phone, go }: { link: CodeLink; projects: string[]; phone: boolean; go: Go }) {
+export function CodeView({ link, projects, phone, go, opener }: { link: CodeLink; projects: string[]; phone: boolean; go: Go; opener?: Opener }) {
   /** The project's repos, with the project they're for: a list for another project is no list yet. */
   const [loaded, setLoaded] = useState<api.CodeReposResponse | null>(null);
   const repos = loaded?.project === link.project ? loaded.repos : null;
@@ -276,7 +287,7 @@ export function CodeView({ link, projects, phone, go }: { link: CodeLink; projec
         {link.q !== undefined ? (
           <Results link={link} repos={repos ?? []} />
         ) : link.path !== undefined && ready ? (
-          <FileView key={`${link.project} ${link.repo} ${link.rev} ${link.path}`} link={link} go={go} ask={ask} />
+          <FileView key={`${link.project} ${link.repo} ${link.rev} ${link.path}`} link={link} go={go} ask={ask} phone={phone} opener={opener} />
         ) : (
           <div class="detail-empty">{ready ? "Pick a file, or search with /." : ""}</div>
         )}
@@ -373,8 +384,18 @@ function Tree({ link, filter }: { link: CodeLink; filter: string }) {
 }
 
 /** One file, with line numbers; only the rows on screen are drawn. */
-function FileView({ link, go, ask }: { link: CodeLink; go: Go; ask: (kind: Nav["kind"], name: string | null) => void }) {
+function FileView({ link, go, ask, phone, opener }: { link: CodeLink; go: Go; ask: (kind: Nav["kind"], name: string | null) => void; phone: boolean; opener: Opener | undefined }) {
   const [f, setF] = useState<api.CodeFileResponse | null>(null);
+  /** Blame's groups once asked for (null before, a string if it failed), whether the gutter shows, and the open card. */
+  const [blamed, setBlamed] = useState<BlameGroup[] | string | null>(null);
+  const [blameOn, setBlameOn] = useState(false);
+  const [card, setCard] = useState<BlameGroup | null>(null);
+  const toggleBlame = () => {
+    if (!blameOn && blamed === null) api.codeBlame(link.project, link.repo!, link.rev, link.path!).then((r) => setBlamed(groupBlame(r.ranges)), (e: unknown) => setBlamed(message(e)));
+    if (blameOn) setCard(null);
+    setBlameOn(!blameOn);
+  };
+  const groups = blameOn && Array.isArray(blamed) ? blamed : null;
   const [error, setError] = useState<string | null>(null);
   const [win, setWin] = useState({ start: 0, end: 0 });
   const scroller = useRef<HTMLDivElement>(null);
@@ -441,7 +462,14 @@ function FileView({ link, go, ask }: { link: CodeLink; go: Go; ask: (kind: Nav["
         <span class="dim">
           {f.binary ? size(f.size) : `${lines.length.toLocaleString()} ${lines.length === 1 ? "line" : "lines"} · ${size(f.size)}`}
         </span>
+        {!f.binary && (
+          <button type="button" class={blameOn ? "btn on code-blame-toggle" : "btn code-blame-toggle"} aria-pressed={blameOn} title="Who changed each line, and for which ticket" onClick={toggleBlame}>
+            Blame
+          </button>
+        )}
       </header>
+      {blameOn && typeof blamed === "string" && <p class="error diff-note">{blamed}</p>}
+      {blameOn && blamed === null && <p class="dim diff-note">Reading blame…</p>}
       {f.binary ? (
         <p class="dim diff-note">A binary file; there's nothing to show here.</p>
       ) : (
@@ -449,7 +477,7 @@ function FileView({ link, go, ask }: { link: CodeLink; go: Go; ask: (kind: Nav["
           {f.truncated && <p class="dim diff-note">This file is over 1 MB or 20,000 lines, so only its start is shown.</p>}
           <div class="code-scroll" ref={scroller} onScroll={measure} tabIndex={0} aria-label={`${f.path}, ${lines.length} lines`}>
             <div
-              class="code-lines"
+              class={groups === null ? "code-lines" : "code-lines blamed"}
               onClick={(e) => {
                 if (!(e.metaKey || e.ctrlKey)) return;
                 const name = identAtPoint(e.clientX, e.clientY);
@@ -466,8 +494,20 @@ function FileView({ link, go, ask }: { link: CodeLink; go: Go; ask: (kind: Nav["
               style={`padding-top:${win.start * ROW}px;padding-bottom:${(lines.length - win.end) * ROW}px;--ln-w:${width}`}>
               {lines.slice(win.start, win.end).map((text, i) => {
                 const n = win.start + i + 1;
+                const g = groups === null ? null : groupAt(groups, n);
                 return (
-                  <div key={n} class={n >= a && n <= b ? "code-row on" : "code-row"}>
+                  <div key={n} class={`code-row${n >= a && n <= b ? " on" : ""}${g !== null && g === card ? " picked" : ""}`}>
+                    {groups !== null && (
+                      <button
+                        type="button"
+                        class={`code-blame${g?.start === n ? " first" : ""}${g?.range.origin != null ? " forge" : ""}`}
+                        tabIndex={g?.start === n ? 0 : -1}
+                        title={g === null ? undefined : `${g.range.summary} (${g.range.commit.slice(0, 8)})`}
+                        onClick={() => g !== null && setCard(g === card ? null : g)}
+                      >
+                        {g?.start === n ? blameLabel(g) : ""}
+                      </button>
+                    )}
                     <a
                       class="code-ln"
                       href={codeHref({ ...link, lines: [n, n] })}
@@ -486,6 +526,7 @@ function FileView({ link, go, ask }: { link: CodeLink; go: Go; ask: (kind: Nav["
               })}
             </div>
           </div>
+          {card !== null && groups !== null && <BlameCard key={card.range.commit + card.start} g={card} project={link.project} phone={phone} opener={opener} close={() => setCard(null)} />}
           {menu !== null && (
             <div class="code-menu" role="menu" style={`left:${menu.x}px;top:${menu.y}px`}>
               <button type="button" role="menuitem" onClick={() => ask("defs", menu.name)}>
@@ -731,6 +772,154 @@ function NavPanel({ nav, repos, jump, close }: { nav: Nav; repos: api.CodeRepo[]
             open={jump}
           />
         ))}
+      </div>
+    </section>
+  );
+}
+
+const when = (iso: string | number) => new Date(typeof iso === "number" ? iso * 1000 : iso).toLocaleDateString();
+
+/**
+ * Why these lines are here: for Forge's lines the ticket, its epic, the run
+ * and its log, the spec and the brief, and the diff; for others the author.
+ * A ticket still on the board opens in the app; the rest unfold in the card.
+ */
+function BlameCard({ g, project, phone, opener, close }: { g: BlameGroup; project: string; phone: boolean; opener: Opener | undefined; close: () => void }) {
+  const r = g.range;
+  const o = r.origin;
+  const [shown, setShown] = useState<"log" | "spec" | "brief" | "diff" | null>(null);
+  const [body, setBody] = useState<ComponentChildren>(null);
+  /** Which unfolding is current, so a slow one that was closed doesn't land in another. */
+  const asked = useRef(0);
+  const toggle = (what: NonNullable<typeof shown>, load: () => Promise<ComponentChildren>) => {
+    const n = ++asked.current;
+    if (shown === what) return setShown(null);
+    setShown(what);
+    setBody(<p class="dim">Loading…</p>);
+    const done = (x: ComponentChildren) => n === asked.current && setBody(x);
+    load().then(done, (e: unknown) => done(<p class="error">{message(e)}</p>));
+  };
+  const on = (id: number) => opener?.isOpen(project, id) === true;
+  const ticket = (id: number, title: string) =>
+    on(id) ? (
+      <a href={`#ticket-${id}`} onClick={(e) => (e.preventDefault(), opener!.openTicket(project, id))}>
+        #{id} {title}
+      </a>
+    ) : (
+      <span title="Closed: no longer on the board">
+        #{id} {title}
+      </span>
+    );
+  const btn = (label: string, what: NonNullable<typeof shown>, load: () => Promise<ComponentChildren>) => (
+    <button type="button" class={shown === what ? "link-button on" : "link-button"} aria-expanded={shown === what} onClick={() => toggle(what, load)}>
+      {label}
+    </button>
+  );
+  const spec = async () => {
+    const t = (await api.ticket(o!.specTicketId)).ticket;
+    const plan = t.plan === null ? null : (JSON.parse(t.plan) as { title: string }[]);
+    return (
+      <>
+        <p class="dim">{t.id === o!.ticket.id ? "The ticket" : `The plan of epic #${t.id}`}</p>
+        {plan !== null && plan.length > 0 ? (
+          <ol>
+            {plan.map((x) => (
+              <li>{x.title}</li>
+            ))}
+          </ol>
+        ) : (
+          <pre class="blame-text">{t.body || "(no body)"}</pre>
+        )}
+      </>
+    );
+  };
+  const brief = async () => {
+    const b = (await api.ticket(o!.ticket.id)).brief;
+    if (b === null) return <p class="dim">No brief.</p>;
+    return (
+      <dl class="blame-brief">
+        {(
+          [
+            ["What changed", b.changed],
+            ["What could break", b.risks],
+            ["What to check", b.check],
+            ["Recommendation", b.recommendation],
+          ] as const
+        ).map(([k, v]) => (
+          <>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </>
+        ))}
+      </dl>
+    );
+  };
+  const log = async () => {
+    const lines = await api.runLog(o!.run!.id, 0);
+    return (
+      <div class="log blame-log" role="log">
+        {lines.length === 0 && <div class="log-line dim">No output recorded.</div>}
+        {lines.map((l) => (
+          <div class="log-line">
+            <span class={`log-text ${l.kind}`}>{l.line}</span>
+          </div>
+        ))}
+      </div>
+    );
+  };
+  return (
+    <section class="code-nav blame-card" aria-label="Why is this here">
+      <header class="code-nav-head">
+        <h2>
+          Why is this here <span class="dim">· lines {g.start === g.end ? g.start : `${g.start}–${g.end}`}</span>
+        </h2>
+        <button type="button" class="btn" aria-label="Close" onClick={close}>
+          ×
+        </button>
+      </header>
+      <div class="code-nav-body">
+        {o === null ? (
+          <p>
+            {r.author || "Someone"} wrote this outside Forge, so there's no ticket for it.
+          </p>
+        ) : (
+          <>
+            <p>
+              {ticket(o.ticket.id, o.ticket.title)} <span class="dim">· {o.ticket.state}{o.kind === "pr_merge" ? " · merged PR" : o.kind === "epic_merge" ? " · merged into its epic" : ""}</span>
+            </p>
+            {o.epic !== null && (
+              <p>
+                {o.epic.id === o.ticket.id ? "Epic, holding " : <>Epic {ticket(o.epic.id, o.epic.title)}</>}
+                {o.epic.children.map((c, i) => (
+                  <>
+                    {i > 0 && ", "}
+                    {ticket(c.id, c.title)}
+                  </>
+                ))}
+              </p>
+            )}
+            {o.run !== null && (
+              <p>
+                Run #{o.run.id} <span class="dim">· {o.run.stage} · {when(o.run.started_at)}</span> {btn("Log", "log", log)}
+              </p>
+            )}
+            <p class="blame-links">
+              {btn(o.specTicketId === o.ticket.id ? "Spec: the ticket" : "Spec: the epic's plan", "spec", spec)}
+              {o.briefRunId !== null && btn("Brief", "brief", brief)}
+              {on(o.ticket.id) ? (
+                <a href={`#ticket-${o.ticket.id}`} onClick={(e) => (e.preventDefault(), opener!.openTicket(project, o.ticket.id))}>
+                  View the diff
+                </a>
+              ) : (
+                btn("View the diff", "diff", async () => <DiffView ticket={o.ticket.id} phone={phone} />)
+              )}
+            </p>
+          </>
+        )}
+        <p class="dim">
+          {r.summary} · {when(r.authorTime)} · <code>{r.commit.slice(0, 10)}</code>
+        </p>
+        {shown !== null && <div class="blame-more">{body}</div>}
       </div>
     </section>
   );
