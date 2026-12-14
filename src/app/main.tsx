@@ -2274,7 +2274,11 @@ function BacklogItem({ item, reload }: { item: Item; reload: () => void }) {
 
 function Queued({ item }: { item: Item }) {
   const ahead = (item.position ?? 1) - 1;
-  const waits = item.waiting_for.map((w) => `#${w.id} (${w.state === "parked" ? "parked in the backlog" : w.state === "done" ? "not merged yet" : w.state.replace("_", " ")})`);
+  const waits = item.waiting_for.map((w) =>
+    w.paths.length > 0
+      ? `#${w.id} (running, and it changes the same ${w.paths.length === 1 ? "file" : "files"}: ${w.paths.join(", ")})`
+      : `#${w.id} (${w.state === "parked" ? "parked in the backlog" : w.state === "done" ? "not merged yet" : w.state.replace("_", " ")})`,
+  );
   return (
     <div class="stack">
       <p class="lead">

@@ -118,8 +118,30 @@ describe("admin API: the main window", () => {
     const next = addTicket(db, { project: "toy", title: "next" }).id;
     db.run("UPDATE tickets SET depends_on = ? WHERE id = ?", [JSON.stringify([first, done]), next]);
     const b = await a.board();
-    expect(b.items.find((i) => i.id === next)?.waiting_for).toEqual([{ id: first, state: "parked", title: "first" }]);
+    expect(b.items.find((i) => i.id === next)?.waiting_for).toEqual([{ id: first, state: "parked", title: "first", paths: [] }]);
     expect(b.items.find((i) => i.title === "Say hello")?.waiting_for).toEqual([]);
+  });
+
+  test("a queued ticket says which running ticket changes the same files, and which files", async () => {
+    const a = await api();
+    const { db } = a.forge;
+    const withPaths = (title: string, p: string[]) => {
+      const id = addTicket(db, { project: "toy", title }).id;
+      db.run("UPDATE tickets SET paths = ? WHERE id = ?", [JSON.stringify(p), id]);
+      return id;
+    };
+    // As #31 and #33 on validator: different work, one docs file in common.
+    const screen = withPaths("screen", ["forge/src/app/code.tsx", "forge/docs/code-viewer.md"]);
+    transition(db, screen, "running");
+    const nav = withPaths("nav", ["forge/src/core/nav.ts", "forge/docs/code-viewer.md"]);
+    const apart = withPaths("apart", ["forge/src/core/other.ts"]);
+    // Both a dependency and a clash: listed once, as the dependency.
+    const after = withPaths("after", ["forge/src/app/code.tsx"]);
+    db.run("UPDATE tickets SET depends_on = ? WHERE id = ?", [JSON.stringify([screen]), after]);
+    const b = await a.board();
+    expect(b.items.find((i) => i.id === nav)?.waiting_for).toEqual([{ id: screen, state: "running", title: "screen", paths: ["forge/docs/code-viewer.md"] }]);
+    expect(b.items.find((i) => i.id === apart)?.waiting_for).toEqual([]);
+    expect(b.items.find((i) => i.id === after)?.waiting_for).toEqual([{ id: screen, state: "running", title: "screen", paths: [] }]);
   });
 
   test("the board sorts tickets into Needs you, Running and Queued, with each project's count", async () => {

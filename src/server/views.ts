@@ -16,7 +16,7 @@ import { loadManifest, type Manifest } from "../core/manifest";
 import { allPrs, ticketPrs, type PrRow } from "../core/prs";
 import type { Run } from "../core/runs";
 import { agentFor, isStageName } from "../core/stages";
-import { queueOrder } from "../core/scheduler";
+import { queueOrder, writerClashes } from "../core/scheduler";
 import { getTicket, listTickets, type Ticket } from "../core/tickets";
 import { listProjects } from "./projects";
 
@@ -48,7 +48,7 @@ export interface Item extends Ticket {
   /** For Queued items: the pause holding it back (Stop all, a cap, or its project's), if any. */
   held: Pause | null;
   /** For Queued items: the tickets it waits for, and where each one is. */
-  waiting_for: { id: number; state: string; title: string }[];
+  waiting_for: { id: number; state: string; title: string; paths: string[] }[];
 }
 
 export interface Board {
@@ -127,11 +127,25 @@ function kindOf(t: Ticket, prs: PrRow[]): ItemKind | null {
   }
 }
 
+/**
+ * What a queued ticket waits for, as claimNext sees it: its dependencies
+ * (paths empty), then running writers that change the same files (paths
+ * shared). A dependency that also clashes is listed once, as a dependency.
+ */
+function waitingFor(db: Db, t: Ticket): Item["waiting_for"] {
+  const deps = unmetDeps(db, t).map((d) => ({ ...d, paths: [] as string[] }));
+  const running = db.query<Ticket, []>("SELECT * FROM tickets WHERE state = 'running'").all();
+  const clashes = writerClashes(t, running)
+    .filter((c) => !deps.some((d) => d.id === c.id))
+    .map((c) => ({ id: c.id, state: "running", title: c.title, paths: c.paths }));
+  return [...deps, ...clashes];
+}
+
 function toItem(db: Db, t: Ticket, prs: PrRow[], manifest: (p: string) => Manifest | null, position: number | null): Item | null {
   const kind = kindOf(t, prs);
   if (kind === null) return null;
   const held = kind === "queued" ? (pauseOf(db, MACHINE) ?? pauseOf(db, projectScope(t.project))) : null;
-  const waiting_for = kind === "queued" ? unmetDeps(db, t) : [];
+  const waiting_for = kind === "queued" ? waitingFor(db, t) : [];
   return { ...t, kind, prs, run: kind === "running" ? runInfo(db, t, manifest(t.project)) : null, position, held, waiting_for };
 }
 

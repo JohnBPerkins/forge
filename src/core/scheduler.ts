@@ -27,17 +27,30 @@ const overlap = (a: string, b: string) => {
   return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
 };
 
-/** Whether two writers declared paths that overlap. A writer with no declared paths overlaps nothing. */
-export function overlaps(a: Ticket, b: Ticket): boolean {
-  if (a.project !== b.project) return false;
+/** `a`'s declared paths that overlap one of `b`'s. A writer with no declared paths overlaps nothing. */
+export function sharedPaths(a: Ticket, b: Ticket): string[] {
+  if (a.project !== b.project) return [];
   const pb = pathsOf(b);
-  return pathsOf(a).some((x) => pb.some((y) => overlap(x, y)));
+  return pathsOf(a).filter((x) => pb.some((y) => overlap(x, y)));
+}
+
+/** Whether two writers declared paths that overlap. */
+export function overlaps(a: Ticket, b: Ticket): boolean {
+  return sharedPaths(a, b).length > 0;
+}
+
+/** The running writers `t` must wait for, and which of its paths each one shares. */
+export function writerClashes(t: Ticket, running: Ticket[]): { id: number; title: string; paths: string[] }[] {
+  if (!isWriter(t)) return [];
+  return running.filter((w) => w.id !== t.id && isWriter(w)).flatMap((w) => {
+    const paths = sharedPaths(t, w);
+    return paths.length === 0 ? [] : [{ id: w.id, title: w.title, paths }];
+  });
 }
 
 /** Whether `t` must wait for a running writer whose declared paths overlap its own. */
 export function writerHold(t: Ticket, running: Ticket[]): string | null {
-  if (!isWriter(t)) return null;
-  const clash = running.find((w) => isWriter(w) && overlaps(w, t));
+  const clash = writerClashes(t, running)[0];
   return clash === undefined ? null : `its paths overlap #${clash.id}'s`;
 }
 
