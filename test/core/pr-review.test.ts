@@ -124,6 +124,19 @@ describe("decidePr", () => {
     await expect(r.decide({ action: "approve" })).rejects.toThrow("no open pull request");
   });
 
+  test("a PR merged on GitHub since Forge last looked isn't sent back, reviewed or closed", async () => {
+    for (const action of ["send_back", "approve", "reject"] as const) {
+      const r = await shipped();
+      r.github.states.set(`you/site#${r.pr.number}`, "merged");
+      await expect(r.decide({ action, note: "Again." })).rejects.toThrow(`you/site#${r.pr.number} was already merged on GitHub`);
+      expect(r.github.ownerReviews).toEqual([]);
+      expect(r.github.closed).toEqual([]);
+      expect(getTicket(r.db, r.ticketId)!.state).toBe("done");
+      // Recorded, so it leaves Needs you now rather than at the next poll.
+      expect(ticketPrs(r.db, r.ticketId)[0]!.state).toBe("merged");
+    }
+  });
+
   test("bad comments and unknown actions are refused before anything is posted", async () => {
     const r = await shipped();
     await expect(r.decide({ action: "send_back", comments: [{ repo: "you/other", path: "a", line: 1, side: "RIGHT", body: "x" }] })).rejects.toThrow("no open pull request here");

@@ -20,7 +20,7 @@ import type { Db } from "./db";
 import { recordEvent } from "./events";
 import { loadManifest } from "./manifest";
 import { markReviewed, ReviewError, type ReviewDeps } from "./review";
-import { ticketPrs, type PrRow } from "./prs";
+import { refreshPr, ticketPrs, type PrRow } from "./prs";
 import { getTicket, sendBack, transition, type Ticket } from "./tickets";
 
 export interface PrReviewDeps extends ReviewDeps {
@@ -125,6 +125,13 @@ export async function decidePr(deps: PrReviewDeps, ticketId: number, d: PrDecisi
   if (t.state !== "done" || prs.length === 0) throw new ReviewError(`ticket ${ticketId} has no open pull request waiting for you`);
   validate(d, prs);
   if (d.action === "send_back" && t.type === "epic") throw new ReviewError("an epic's pull request holds its tickets' work; send back the ticket that needs changing, or reject it");
+  // GitHub's word, not what Forge last saw: a PR merged there since must not be sent back or closed.
+  for (const pr of prs) {
+    const state = await refreshPr(db, deps.github, pr, deps.now?.() ?? new Date()).catch((e: unknown) => {
+      throw new ReviewError(`couldn't check ${pr.repo}#${pr.number} on GitHub, so nothing was done: ${(e as Error).message}`);
+    });
+    if (state !== "open") throw new ReviewError(`${pr.repo}#${pr.number} was already ${state} on GitHub, so there's nothing to decide here`);
+  }
 
   const token = deps.user === null ? null : await deps.user.token(deps.now?.() ?? new Date());
   if (d.action === "approve" && token === null) {

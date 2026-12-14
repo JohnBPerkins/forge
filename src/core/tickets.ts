@@ -73,18 +73,28 @@ export interface Ticket {
 /** Every allowed state change. Anything else throws. */
 const ALLOWED: Record<TicketState, readonly TicketState[]> = {
   // needs_you: a child held back by its epic's limits before it runs. parked: into the backlog.
-  queued: ["running", "closed", "needs_you", "parked"],
+  // done (here, from failed and from parked): only once its PRs have merged on GitHub (checked in transition).
+  queued: ["running", "closed", "needs_you", "parked", "done"],
   // queued: one stage handing the ticket to the next (intake to planning).
   running: ["done", "needs_you", "failed", "queued"],
-  // done: an epic the owner approved; its children carry the work on.
+  // done: an epic the owner approved; its children carry the work on. Or its PRs merged on GitHub.
   needs_you: ["queued", "closed", "done", "parked"],
-  failed: ["queued", "closed", "parked"],
+  failed: ["queued", "closed", "parked", "done"],
   // Only while it has an open PR (checked in transition): the owner sent it back or rejected it in the diff viewer (Phase 4 task 6).
   done: ["queued", "closed"],
   closed: [],
   // queued: promoted; needs_you: its revisit day came; closed: dropped.
-  parked: ["queued", "needs_you", "closed"],
+  parked: ["queued", "needs_you", "closed", "done"],
 };
+
+/** States a ticket leaves for done only because its PRs merged on GitHub. */
+const DONE_BY_MERGE: readonly TicketState[] = ["queued", "failed", "parked"];
+
+/** Whether a ticket has PRs and every one of them merged. */
+export function allPrsMerged(db: Db, id: number): boolean {
+  const r = db.query<{ n: number; merged: number }, [number]>("SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE state = 'merged') AS merged FROM prs WHERE ticket_id = ?").get(id)!;
+  return r.n > 0 && r.merged === r.n;
+}
 
 /** The queue's order: Run next first, then oldest. */
 export const QUEUE_ORDER = "priority DESC, id";
@@ -202,6 +212,8 @@ export function transition(db: Db, id: number, to: TicketState, reason?: string,
     if (!ALLOWED[t.state].includes(to)) throw new TransitionError(id, t.state, to);
     // A done ticket moves only while its PR is open: sent back or rejected from the diff viewer.
     if (t.state === "done" && db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM prs WHERE ticket_id = ? AND state = 'open'").get(id)!.n === 0) throw new TransitionError(id, t.state, to);
+    // Straight to done without a run only when the owner merged its work on GitHub.
+    if (to === "done" && DONE_BY_MERGE.includes(t.state) && !allPrsMerged(db, id)) throw new TransitionError(id, t.state, to);
     // An owner step lasts only while the ticket waits for it; so does a deferral, which belongs to one decision.
     const waiting = to === "needs_you" || to === "failed";
     const row = db

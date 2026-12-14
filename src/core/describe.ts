@@ -102,6 +102,8 @@ export function describe(e: ForgeEvent): string[] {
       return [`${s(d.repo)} #${s(d.number)} ${s(d.url)}`];
     case "pr.state":
       return [`${s(d.repo)} #${s(d.number)} ${s(d.state)}`];
+    case "pr.approved":
+      return [`${s(d.repo)} #${s(d.number)} approved on GitHub by ${s(d.by)}`];
     case "run.end":
       return [`${s(d.state)}${d.reason !== null && d.reason !== undefined ? `: ${s(d.reason)}` : ""}`];
     case "repo.check": {
