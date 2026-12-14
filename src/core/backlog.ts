@@ -15,7 +15,7 @@
 import type { Db } from "./db";
 import { recordEvent } from "./events";
 import type { Spec } from "./result";
-import { getTicket, ideaTitle, NO_PROJECT, specOf, transition, TransitionError, type Ticket } from "./tickets";
+import { allPrsMerged, getTicket, ideaTitle, NO_PROJECT, specOf, transition, TransitionError, type Ticket } from "./tickets";
 
 export interface BacklogLink {
   kind: "ticket" | "pr" | "problem" | "url";
@@ -142,13 +142,18 @@ export function promotedSpec(t: Ticket): Spec {
 /**
  * Take an item out of the backlog: one with no project goes to intake as an
  * idea; one in a project goes to planning as an epic, its notes and links in
- * the spec the planner reads.
+ * the spec the planner reads. One whose PRs all merged is done instead.
  */
 export function promote(db: Db, id: number, by = "owner", at: Date = new Date()): Ticket {
   return db.transaction(() => {
     const t = getTicket(db, id);
     if (t === null) throw new BacklogError(`ticket ${id} not found`);
     if (t.state !== "parked") throw new TransitionError(id, t.state, "queued");
+    // Its work already merged on GitHub: done, not planned again (a planner with nothing left to do returns an empty plan).
+    if (allPrsMerged(db, id)) {
+      recordEvent(db, { kind: "backlog.promoted", ticketId: id, data: { by, to: "done" } }, at);
+      return transition(db, id, "done", "its pull request was already merged on GitHub", at);
+    }
     if (t.project === NO_PROJECT) {
       db.run("UPDATE tickets SET type = 'idea', revisit_on = NULL WHERE id = ?", [id]);
       recordEvent(db, { kind: "backlog.promoted", ticketId: id, data: { by, to: "intake" } }, at);
