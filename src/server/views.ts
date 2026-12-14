@@ -73,6 +73,8 @@ export interface TicketDetail {
   brief: (Brief & { by: string }) | null;
   /** When the owner approved its PR in Forge since it last ran (Phase 4 task 6), or null. */
   approved_at: string | null;
+  /** The latest approval given on GitHub since it last ran, as Forge last saw it, or null. */
+  approved_on_github: { by: string; at: string } | null;
 }
 
 /** Loads each project's manifest once per request; null when it won't load. */
@@ -186,7 +188,15 @@ export function ticketDetail(db: Db, home: string, id: number): TicketDetail | n
     artifacts: ticketArtifacts(db, id),
     brief: (events.filter((e) => e.kind === "brief").at(-1)?.data as (Brief & { by: string }) | undefined) ?? null,
     approved_at: approvedSinceRun(events),
+    approved_on_github: approvedOnGitHub(events),
   };
+}
+
+/** The latest approval on GitHub given after its latest run started (by GitHub's time, not when Forge noticed). */
+function approvedOnGitHub(events: { kind: string; at: string; data: Record<string, unknown> }[]): { by: string; at: string } | null {
+  const lastRun = events.filter((e) => e.kind === "run.start").at(-1)?.at ?? "";
+  const a = events.filter((e) => e.kind === "pr.approved" && String(e.data.submitted_at) > lastRun).at(-1);
+  return a === undefined ? null : { by: String(a.data.by), at: String(a.data.submitted_at) };
 }
 
 /** The owner's latest approval in Forge, if no run has started since. */

@@ -1506,6 +1506,7 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
   // The server sends the saved comments with the decision and clears what it sent; read back what's left either way.
   const decide = (action: "approve" | "send_back" | "reject") => act(() => api.review(item.id, action, note, heads).finally(loadDrafts));
   const canApprove = gh?.login != null;
+  const approveWhy = gh === null ? "Checking your GitHub sign-in…" : !gh.available ? "Approving needs github_client_id in config.yaml, so Forge can sign you in to GitHub" : gh.login === null ? "Connect your GitHub account in Settings → Access first, so the approval counts as yours" : `Approve as ${gh.login} on GitHub (⇧A)`;
   const rejectPr = () => ask(`Reject #${item.id}? This closes its pull request and the ticket.`, () => decide("reject"));
   const rejectTicket = () => ask(`Reject #${item.id}? It's closed and won't be done.`, () => act(() => api.reject(item.id)));
   useEffect(() => {
@@ -1594,7 +1595,6 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
       </>
     );
   } else if (item.kind === "pr") {
-    const approveWhy = gh === null ? "Checking your GitHub sign-in…" : !gh.available ? "Approving needs github_client_id in config.yaml, so Forge can sign you in to GitHub" : gh.login === null ? "Connect your GitHub account in Settings → Access first, so the approval counts as yours" : `Approve as ${gh.login} on GitHub (⇧A)`;
     actions = (
       <>
         <button type="button" class="btn primary" disabled={busy || !canApprove} title={approveWhy} onClick={() => decide("approve")}>
@@ -1698,6 +1698,8 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         <h2>{item.title}</h2>
         <Meta rows={meta} />
         {error !== null && <p class="error">{error}</p>}
+        {/* Said here, not only on hover, which a phone never shows. */}
+        {item.kind === "pr" && gh !== null && !canApprove && <p class="error">Approve is off: {approveWhy}.</p>}
         <div class="rule" />
         {d?.brief != null && (item.kind === "needs_you" || item.kind === "pr") && <BriefBlock b={d.brief} />}
         {item.kind === "needs_you" && <NeedsYou item={item} d={d} note={note} setNote={setNote} />}
@@ -2092,7 +2094,9 @@ function PullRequest(p: { item: Item; d: TicketDetail | null; cm: Commenting; on
             : "Every check passed and Forge opened the pull request."}{" "}
           {d?.approved_at != null
             ? `You approved it in Forge (${new Date(d.approved_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}); merge it on GitHub and it leaves this list.`
-            : "Review it here: Approve, or Send back with comments on its lines. Merging stays on GitHub; it leaves this list once it's merged or closed."}
+            : d?.approved_on_github != null
+              ? `${d.approved_on_github.by} approved it on GitHub (${new Date(d.approved_on_github.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}); merge it there and it leaves this list within a minute.`
+              : "Review it here: Approve, or Send back with comments on its lines. Merging stays on GitHub; it leaves this list within a minute of being merged or closed."}
         </p>
       </section>
       <ul class="links">
