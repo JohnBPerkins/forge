@@ -21,6 +21,7 @@ import { runLogAfter } from "../core/runlog";
 import { addToBacklog, BacklogError, checkFields, editItem, park, promote } from "../core/backlog";
 import { approveEpic, EpicError } from "../core/epics";
 import { listProblems, noteProblem, occurrences, ProblemError, setProblemStatus, type ProblemStatus } from "../core/problems";
+import { runHeads } from "../core/provenance";
 import type { HealthMonitor } from "../core/health";
 import { checkPassphrase, hasPassphrase, MAX_SANDBOXES, reviewBudget, sandboxesAtOnce, setPassphrase, setReviewBudget, setSandboxesAtOnce, SettingsError } from "../core/settings";
 import { markSeen, unseenSummary } from "../core/summaries";
@@ -710,7 +711,8 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       (_r, _u, _l, m) => {
         const p = listProblems(db).find((x) => x.id === Number(m[1]));
         if (p === undefined) throw new HttpError(404, "no such problem");
-        return json({ problem: p, occurrences: occurrences(db, p.id) });
+        // Each occurrence's run head per repo, when Forge pushed it, so citations in its detail open at that commit.
+        return json({ problem: p, occurrences: occurrences(db, p.id).map((o) => ({ ...o, heads: o.run_id === null ? {} : runHeads(db, o.run_id) })) });
       },
     ],
     [

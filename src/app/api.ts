@@ -156,7 +156,8 @@ export const drop = (id: number) => post(`/api/tickets/${id}/drop`);
 export const editBacklog = (id: number, f: { why?: string | null; size?: "S" | "M" | "L" | null; priority?: number; tags?: string[]; revisit_on?: string | null }) =>
   post<{ ticket: Ticket }>(`/api/tickets/${id}/backlog`, f);
 export const problems = () => get<{ problems: Problem[] }>("/api/problems");
-export const problem = (id: number) => get<{ problem: Problem; occurrences: Occurrence[] }>(`/api/problems/${id}`);
+/** A problem and its occurrences; `heads` is each occurrence run's head per repo, when Forge pushed it. */
+export const problem = (id: number) => get<{ problem: Problem; occurrences: (Occurrence & { heads: Record<string, string> })[] }>(`/api/problems/${id}`);
 export const noteProblem = (project: string, title: string, detail: string) => post<{ problem: Problem }>("/api/problems", { project, title, detail });
 export const problemStatus = (id: number, status: ProblemStatus, note: string | null) => post<{ problem: Problem }>(`/api/problems/${id}/status`, { status, note });
 export const addToBacklog = (project: string, text: string) => post<{ ticket: Ticket }>("/api/backlog", { project, text });
