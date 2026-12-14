@@ -121,12 +121,29 @@ All take `{ home, db, credentials?, git }` and an optional `{ refresh }`.
   the search, then the filter, then (on a phone) the file.
 - **Phone.** The tree and the file take turns filling the screen, as the
   other views' list and detail do; ‹ Files goes back.
+- **Navigation** (Ticket 34). The file's symbols come from the navigation
+  index's `symbols` route (Ticket 33) and are drawn as `.sym` spans on the
+  visible rows, so they show as clickable; a column that doesn't land on the
+  name (the index may count bytes) falls back to the nearest whole word.
+  Cmd/Ctrl-click or F12 (at the caret) goes to the definition: one answer
+  opens straight away, several show a picker of repo, path and line in the
+  server's ranked order (this file, imported, this repo, another repo).
+  Shift-F12, or Find references in the right-click menu, opens a panel under
+  the file with the references grouped by file, previewed from the first 30
+  files; opening one updates the hash link. Alt-Left/Right step back and
+  forward through these jumps (`visit` and `step`, capped at 100); the hash
+  still gives the browser's Back. While a commit indexes the panel says
+  "Indexing… (results may be partial)" and asks again after 1 s, 1.5 s, …
+  up to 10 s. Results are found by name, and the panel says "by name, not
+  type". The pure parts are `src/app/code-nav.ts`; the references reuse the
+  search's per-file result list (`FileHits`). Esc closes the panel.
 
 ## Bundle budget
 
 `test/server/app.test.ts` caps the app's bundle (JS and CSS) at 200,000
 bytes. It was 134,875 B before the viewer's screen and is **150,922 B** after
-it (JS 124,831 B, CSS 26,091 B), measured on a fresh build with Bun 1.4.5. That
-leaves about 49 KB for the rest of the viewer: nav-ui, blame and
-open-from-everywhere all run `app.test.ts`. A lazy chunk doesn't help: Bun's
+it (JS 124,831 B, CSS 26,091 B), measured on a fresh build with Bun 1.4.5.
+Navigation (nav-ui) brought it to **160,861 B** (JS 133,172 B, CSS 27,689 B).
+That leaves about 39 KB for the rest of the viewer: blame and
+open-from-everywhere both run `app.test.ts`. A lazy chunk doesn't help: Bun's
 HTML-import bundler inlines `import()` into the one chunk.
