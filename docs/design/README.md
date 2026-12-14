@@ -10,6 +10,21 @@ The mockups were made on 2 December 2026, on the private "Forge dashboard mockup
 
 Each file is a design component: HTML with inline styles, plus a script at the bottom that holds the sample data and the click behaviour. They need the design canvas's runtime to render, so read them as a spec rather than opening them in a browser. The colours, sizes and copy are exact.
 
+## How the main window is laid out now
+
+The mockups show a sidebar of Needs you, Running, Queued and Backlog. Since December 2026 (from `docs/ui-audit.md`) it is:
+
+- **Go to… (⌘K):** a ticket by number or title, open or finished, a project or a page.
+- **Needs you:** decisions and pull requests, in focus mode or as a list.
+- **Work:** every open ticket in one list, grouped Needs you, Running, Queued and Backlog, with Active, Backlog and All filters and a search box. Its count is what's running and queued.
+- **Epics:** each epic with where it is (planning, plan ready, building, PR open, landed) and how many of its tickets are finished. An epic's page shows its tickets wave by wave.
+- **History:** finished tickets, newest first: how each ended, its PRs, its runs, time and spend.
+- Problems, Usage, Schedules, Settings, then the projects. A project opens on its Work, with tabs for Epics, History and Rules.
+
+Every place is in the URL's hash (`#/work?project=forge&t=33`), so reloading, Back and pasted links work, and `#/t/33` opens ticket 33 wherever it is. Every `#33` in the app is such a link. The phone keeps two tabs, Needs you and Work, with the rest under More.
+
+A ticket's page says what it starts after and what it unblocks, and lists its runs. A queued ticket can be edited. Quick entry adds a ticket (optionally after others), an epic for Forge to plan, an idea, or a backlog item.
+
 ## Rules
 
 From `docs/plan.md`:
