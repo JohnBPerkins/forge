@@ -29,6 +29,7 @@ import { failingTest, reportProblem } from "./problems";
 import { jobBudget } from "./jobs";
 import { DRAINED_REASON, ownerStepReason, requeueOrFail, salvage, STUCK_REASON } from "./resume";
 import { ticketPrs } from "./prs";
+import { recordOrigins } from "./provenance";
 import { openEpicPrIfDone } from "./epics";
 import { mergeIntoEpic } from "../git/epic-branch";
 import { epicBranch } from "../git/push";
@@ -268,6 +269,9 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
     const jobUsd = jobBudget(deps.home, ticket);
     const agent = await runAgent(deps, run, { ...plan, agent: chosen.agent, spendUsd: Math.min(plan.spendUsd, jobUsd ?? Infinity) });
     const commits = await collectCommits(ws);
+    // Blame's record of a pushed repo's commits (src/core/provenance.ts): only once Forge has pushed them, never on the agent's word.
+    const recordPushed = (repo: Workspace["repos"][number]) =>
+      recordOrigins(db, { repo: repo.name, shas: (commits.get(repo.dir) ?? []).map((c) => c.sha), ticketId, runId: run.id, kind: "agent" });
     const made = [...commits.values()].reduce((n, c) => n + c.length, 0);
     recordEvent(db, { kind: "commits", ticketId, runId: run.id, data: Object.fromEntries([...commits].map(([dir, cs]) => [dir, cs.length])) });
 
@@ -382,6 +386,9 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
           return end("needs_you", "failed", `it conflicts with epic #${epicId}'s branch in ${repo.name}: ${m.conflicts.join(", ")}`);
         }
         recordEvent(db, { kind: "epic.merged", ticketId, runId: run.id, data: { epic: epicId, repo: repo.name, defaultBranch: repo.defaultBranch, sha: m.sha } });
+        // The merge pushed the child's commits to the epic's branch: they're recorded for the child, and so is the merge.
+        recordPushed(repo);
+        recordOrigins(db, { repo: repo.name, shas: [m.sha], ticketId, runId: run.id, kind: "epic_merge" });
       }
       cleanUp();
       const done = end("done", "succeeded", null);
@@ -394,7 +401,7 @@ async function runStages(deps: FlowDeps, ticket: Ticket, run: Run): Promise<Flow
       }
     }
 
-    const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.spendUsd, credentials: deps.credentials, ciCredentials: deps.ciCredentials, github: deps.github, brief });
+    const prs = await publish({ db, ticket, ws, commits, result: result.value, checks, spendUsd: agent.spendUsd, credentials: deps.credentials, ciCredentials: deps.ciCredentials, github: deps.github, brief, onPushed: recordPushed });
     // The PRs exist now: a review that won't post, or a folder that won't delete, is logged, not a failed ticket.
     if (review !== null || reviewTrouble !== null) {
       for (const p of prs) {

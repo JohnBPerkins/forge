@@ -24,6 +24,8 @@ export interface GitHubClient {
   createPullRequest(input: PullRequestInput): Promise<PullRequest>;
   /** Whether a PR is open, merged, or closed without merging. */
   pullRequestState(repo: string, number: number): Promise<PrState>;
+  /** A merged PR's commit on its base branch (`merge_commit_sha`): the squash commit, for a squash merge; null if GitHub has none. */
+  mergeCommit(repo: string, number: number): Promise<string | null>;
   /** A GET on the REST API, e.g. `/repos/you/site`, for the repo check. */
   getJson(path: string): Promise<{ status: number; json: unknown }>;
   /** Post a review that only comments (never approves): a body, and comments on lines of the PR's diff. */
@@ -156,6 +158,13 @@ export class FetchGitHubClient implements GitHubClient {
     if (r.status !== 200 || pr === null) throw new GitHubError(`reading ${repo}#${number} failed: HTTP ${r.status}`);
     return pr.merged === true ? "merged" : pr.state === "closed" ? "closed" : "open";
   }
+
+  async mergeCommit(repo: string, number: number): Promise<string | null> {
+    const r = await this.call("GET", `/repos/${repo}/pulls/${number}`);
+    const pr = r.json as { merge_commit_sha?: unknown } | null;
+    if (r.status !== 200 || pr === null) throw new GitHubError(`reading ${repo}#${number}'s merge commit failed: HTTP ${r.status}`);
+    return typeof pr.merge_commit_sha === "string" && pr.merge_commit_sha !== "" ? pr.merge_commit_sha : null;
+  }
 }
 
 function toPr(json: unknown): PullRequest {
@@ -176,6 +185,10 @@ export class FakeGitHubClient implements GitHubClient {
   readonly reviews: { repo: string; number: number; review: Review }[] = [];
   readonly ownerReviews: { repo: string; number: number; review: OwnerReview; as: "owner" | "app" }[] = [];
   readonly closed: string[] = [];
+  /** Merge commits by `repo#number`; anything not listed has none. */
+  readonly mergeCommits = new Map<string, string>();
+  /** Errors mergeCommit throws by `repo#number`, to stand for GitHub failing. */
+  readonly mergeCommitErrors = new Map<string, Error>();
 
   async commentReview(repo: string, number: number, review: Review): Promise<void> {
     this.reviews.push({ repo, number, review });
@@ -193,6 +206,12 @@ export class FakeGitHubClient implements GitHubClient {
 
   async getJson(path: string): Promise<{ status: number; json: unknown }> {
     return this.responses.has(path) ? { status: 200, json: this.responses.get(path) } : { status: 404, json: { message: "Not Found" } };
+  }
+
+  async mergeCommit(repo: string, number: number): Promise<string | null> {
+    const error = this.mergeCommitErrors.get(`${repo}#${number}`);
+    if (error !== undefined) throw error;
+    return this.mergeCommits.get(`${repo}#${number}`) ?? null;
   }
 
   async pullRequestState(repo: string, number: number): Promise<PrState> {
