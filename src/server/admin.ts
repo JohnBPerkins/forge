@@ -47,6 +47,9 @@ import type { NewRepos } from "../core/config";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
 import { limitsResponse, savePlanPrice, UsageRequestError, usageResponse } from "./usage";
 import { board, ticketDetail } from "./views";
+import { codeRoutes } from "./code";
+import type { CodeGit } from "../core/code";
+import { hostCodeGit } from "../git/code-git";
 
 /** The header `tailscale serve` sets to the caller's login. */
 export const OWNER_HEADER = "Tailscale-User-Login";
@@ -97,6 +100,10 @@ export interface AdminDeps {
   health?: HealthMonitor;
   /** The gitleaks binary, for scanning what the owner pastes back to an agent. */
   gitleaks?: string;
+  /** Git for the code viewer's mirrors; the host's by default. */
+  codeGit?: CodeGit;
+  /** Where the code viewer logs git's errors, which the app never sees; stderr by default. */
+  log?: (line: string) => void;
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -187,6 +194,8 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
     ["GET", /^\/api\/me$/, (_r, _u, login) => json({ login })],
     ["GET", /^\/api\/board$/, () => json(board(db, deps.home, sandboxesAtOnce(db, deps.sandboxes), deps.control_source))],
     ["GET", /^\/api\/tickets$/, () => json({ tickets: listTickets(db) })],
+    // The code viewer (backlog Ticket 30).
+    ...codeRoutes({ home: deps.home, db, credentials: deps.credentials, git: deps.codeGit ?? hostCodeGit, now, ...(deps.log !== undefined && { log: deps.log }) }),
     [
       "GET",
       /^\/api\/tickets\/(\d+)$/,
