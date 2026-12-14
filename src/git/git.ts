@@ -62,6 +62,8 @@ export interface BoundedOptions {
   timeoutMs?: number;
   /** Keep at most this many bytes of stdout, then kill git and report `cut`. */
   maxBytes?: number;
+  /** Written to git's stdin, which is otherwise closed (cat-file --batch takes its blob ids this way). */
+  stdin?: string;
 }
 
 export interface BoundedResult {
@@ -80,7 +82,7 @@ export interface BoundedResult {
  * throws for a non-zero exit: the caller reads `code`.
  */
 export async function gitBounded(cwd: string, args: string[], opts: BoundedOptions = {}): Promise<BoundedResult> {
-  const proc = Bun.spawn(["git", ...FORGE_COMMIT_CONFIG, ...args], { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", env: gitEnv(opts.env ?? {}) });
+  const proc = Bun.spawn(["git", ...FORGE_COMMIT_CONFIG, ...args], { cwd, stdout: "pipe", stderr: "pipe", stdin: opts.stdin === undefined ? "ignore" : Buffer.from(opts.stdin), env: gitEnv(opts.env ?? {}) });
   let timedOut = false;
   let cut = false;
   const timer = opts.timeoutMs === undefined ? null : setTimeout(() => {
