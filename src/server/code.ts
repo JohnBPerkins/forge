@@ -1,7 +1,8 @@
 /**
  * The code viewer's routes (backlog Ticket 30): refs, a directory, a file, a
  * search across the project, blame, and a forced fetch, over the git layer in
- * src/core/code.ts. Owner-only like every route in admin.ts, which registers
+ * src/core/code.ts; and navigation (Ticket 33): the symbols under the cursor,
+ * definitions and references, over the index in src/core/nav.ts. Owner-only like every route in admin.ts, which registers
  * them.
  *
  * Project and repo are URL-encoded path segments; a repo is the manifest's
@@ -11,9 +12,10 @@
  * 504), never 500. Git's stderr can hold a remote URL, so it is logged here
  * and the client gets a short message instead.
  */
-import { blame, CodeError, file, refs, resolve, search, tree, type BlameRange, type CodeDeps, type CodeFile, type CodeGit, type Ref, type SearchResult, type TokenSource, type TreeEntry } from "../core/code";
+import { blame, checkPath, CodeError, file, refs, resolve, search, tree, type BlameRange, type CodeDeps, type CodeFile, type CodeGit, type Ref, type SearchResult, type TokenSource, type TreeEntry } from "../core/code";
 import type { Db } from "../core/db";
 import { loadManifest } from "../core/manifest";
+import { checkName, definitions, ensureIndexed, references, symbolsAt, type DefinitionsResult, type ReferencesResult, type SymbolsResult } from "../core/nav";
 
 export interface CodeRouteDeps {
   home: string;
@@ -75,6 +77,19 @@ export interface CodeSearchResponse {
   problems: string[];
 }
 
+/** What a navigation route answers while its commit is still being indexed; indexing goes on in the background. */
+export interface CodeIndexingResponse {
+  indexing: true;
+  sha: string;
+}
+
+export type CodeSymbolsResponse = ({ sha: string } & SymbolsResult) | CodeIndexingResponse;
+export type CodeDefinitionResponse = ({ sha: string; name: string } & DefinitionsResult) | CodeIndexingResponse;
+export type CodeReferencesResponse = ({ sha: string; name: string } & ReferencesResult) | CodeIndexingResponse;
+
+/** How long a navigation route waits for its commit's index before answering `{ indexing: true }`. */
+export const NAV_WAIT_MS = 300;
+
 /** The header a file at a full commit sha gets: it can never change. */
 export const IMMUTABLE = "private, max-age=31536000, immutable";
 
@@ -95,6 +110,7 @@ const STDERR_TAILS: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^couldn't blame "(.*?)": /s, (m) => `couldn't blame "${m[1]}"`],
   [/^git grep refused the search: /, () => "git grep refused the search: check the regex"],
   [/^git grep failed: /, () => "git grep failed"],
+  [/^couldn't index (\S+ at [0-9a-f]+): /, (m) => `couldn't index ${m[1]}`],
 ];
 
 /** A CodeError's message without git's stderr. */
@@ -183,6 +199,27 @@ export function codeRoutes(deps: CodeRouteDeps): [string, RegExp, CodeHandler][]
     return { project, repos };
   };
 
+  /**
+   * The commit `rev` names, once its index is ready; null with the commit
+   * while it's still indexing (started here if it wasn't).
+   */
+  const indexed = async (project: string, repo: string, url: URL): Promise<{ sha: string; ready: boolean }> => {
+    const sha = await resolve(core, project, repo, await revOrDefault(project, repo, url));
+    const st = await ensureIndexed(core, project, repo, sha, NAV_WAIT_MS);
+    if (st.state === "failed") {
+      log(`code viewer: indexing ${repo} at ${sha} in ${project}: ${st.error}`);
+      throw new CodeError(502, `couldn't index ${repo} at ${sha.slice(0, 12)}`);
+    }
+    return { sha, ready: st.state === "done" };
+  };
+
+  const intParam = (url: URL, key: string): number | undefined => {
+    const v = param(url, key);
+    if (v === undefined) return undefined;
+    if (!/^[1-9]\d{0,8}$/.test(v)) throw new CodeError(400, `${key} is a line or column number from 1`);
+    return Number(v);
+  };
+
   const repoRoute = (what: string) => new RegExp(`^/api/code/([^/]+)/([^/]+)/${what}$`);
 
   return [
@@ -240,6 +277,44 @@ export function codeRoutes(deps: CodeRouteDeps): [string, RegExp, CodeHandler][]
         const path = url.searchParams.get("path") ?? "";
         const ranges = await blame(core, project, repo, sha, path);
         return json({ sha, path, ranges } satisfies CodeBlameResponse);
+      }),
+    ],
+    [
+      "GET",
+      repoRoute("symbols"),
+      guard(async (_r, url, _l, m) => {
+        const [project, repo] = [decode(m[1]!), decode(m[2]!)];
+        checkPath(url.searchParams.get("path") ?? "");
+        const line = intParam(url, "line");
+        const col = intParam(url, "col");
+        const { sha, ready } = await indexed(project, repo, url);
+        if (!ready) return json({ indexing: true, sha } satisfies CodeSymbolsResponse);
+        const r = await symbolsAt(core, project, repo, sha, url.searchParams.get("path") ?? "", line, col);
+        return json({ sha, ...r } satisfies CodeSymbolsResponse);
+      }),
+    ],
+    [
+      "GET",
+      repoRoute("definition"),
+      guard(async (_r, url, _l, m) => {
+        const [project, repo] = [decode(m[1]!), decode(m[2]!)];
+        const name = checkName(url.searchParams.get("name") ?? "");
+        const { sha, ready } = await indexed(project, repo, url);
+        if (!ready) return json({ indexing: true, sha } satisfies CodeDefinitionResponse);
+        const r = await definitions(core, project, repo, sha, name, param(url, "path"));
+        return json({ sha, name, ...r } satisfies CodeDefinitionResponse);
+      }),
+    ],
+    [
+      "GET",
+      repoRoute("references"),
+      guard(async (_r, url, _l, m) => {
+        const [project, repo] = [decode(m[1]!), decode(m[2]!)];
+        const name = checkName(url.searchParams.get("name") ?? "");
+        const { sha, ready } = await indexed(project, repo, url);
+        if (!ready) return json({ indexing: true, sha } satisfies CodeReferencesResponse);
+        const r = await references(core, project, repo, sha, name);
+        return json({ sha, name, ...r } satisfies CodeReferencesResponse);
       }),
     ],
   ];

@@ -419,7 +419,8 @@ export async function ensureIndexed(deps: CodeDeps, project: string, repo: strin
     }
     s = entry;
   }
-  if (s.promise !== null && waitMs > 0) {
+  if (s.promise !== null && waitMs === Number.POSITIVE_INFINITY) await s.promise.catch(() => {});
+  else if (s.promise !== null && waitMs > 0) {
     let timer: Timer | undefined;
     await Promise.race([s.promise.catch(() => {}), new Promise<void>((r) => (timer = setTimeout(r, waitMs)))]);
     clearTimeout(timer);
@@ -548,10 +549,12 @@ async function readText(dir: string, git: CodeDeps["git"], blob: string): Promis
 function needIndexed(deps: CodeDeps, project: string, repo: string, sha: string): { partial: boolean } {
   const s = indexState(deps, project, repo, sha);
   if (s?.state === "done") return { partial: s.partial };
+  if (s?.state === "failed") throw new CodeError(502, `couldn't index ${repo} at ${sha.slice(0, 12)}: ${s.error}`);
   throw new CodeError(400, `${repo} at ${sha.slice(0, 12)} isn't indexed yet`);
 }
 
-function checkName(name: unknown): string {
+/** Refuse a name that's empty, over 200 characters, or more than one line. */
+export function checkName(name: unknown): string {
   if (typeof name !== "string" || name === "" || name.length > MAX_NAME || /[\0\n\r]/.test(name)) throw new CodeError(400, `a name is 1 to ${MAX_NAME} characters on one line`);
   return name;
 }
