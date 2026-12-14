@@ -1,0 +1,260 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { openState } from "../../src/core/db";
+import { paths } from "../../src/core/paths";
+import { git } from "../../src/git/git";
+import { OWNER_HEADER, startAdminServer, WRITE_HEADER, type AdminServer } from "../../src/server/admin";
+import { IMMUTABLE, type CodeBlameResponse, type CodeFileResponse, type CodeReposResponse, type CodeSearchResponse, type CodeTreeResponse } from "../../src/server/code";
+import { tempDir } from "../helpers";
+
+const OWNER = "owner@example.com";
+
+/** Commit `files` in the working repo `dir`. */
+async function commit(dir: string, files: Record<string, string>, msg: string) {
+  for (const [p, body] of Object.entries(files)) {
+    mkdirSync(join(dir, p, ".."), { recursive: true });
+    writeFileSync(join(dir, p), body);
+  }
+  await git(dir, ["add", "-A"]);
+  const date = "1700000000 +0000";
+  await git(dir, ["-c", "user.name=Alice", "-c", "user.email=alice@example.com", "commit", "--quiet", "-m", msg], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+}
+
+/** A working repo and its bare origin. */
+async function makeRepo(root: string, name: string) {
+  const work = join(root, "work", name);
+  mkdirSync(work, { recursive: true });
+  await git(work, ["init", "--quiet", "-b", "main"]);
+  const origin = join(root, "origin", `${name}.git`);
+  mkdirSync(join(root, "origin"), { recursive: true });
+  await git(root, ["init", "--quiet", "--bare", "-b", "main", origin]);
+  await git(work, ["remote", "add", "origin", origin]);
+  const push = () => git(work, ["push", "--quiet", "--force", "--tags", "origin", "refs/heads/*:refs/heads/*"]);
+  return { work, origin, push };
+}
+
+function manifest(project: string, repos: { name: string; url: string }[]): string {
+  return `project: ${project}
+repos:
+${repos.map((r) => `  - name: ${r.name}\n    url: ${r.url}\n    check: "true"\n`).join("")}agents:
+  implementer: claude-code/sonnet
+limits:
+  spend_per_run_usd: 1
+  minutes_per_run: 1
+concurrency:
+  max_agents: 1
+permissions:
+  push: "agent/*"
+egress: [github.com]
+reviews: []
+`;
+}
+
+let server: AdminServer;
+let site: Awaited<ReturnType<typeof makeRepo>>;
+let head = "";
+let first = "";
+const logged: string[] = [];
+let goneUrl = "";
+
+const enc = encodeURIComponent;
+const SITE = enc("you/site");
+
+async function call(method: string, path: string, headers: Record<string, string> = { [OWNER_HEADER]: OWNER }) {
+  const r = await fetch(`${server.url}${path}`, {
+    method,
+    headers: { ...headers, ...(method !== "GET" && { [WRITE_HEADER]: "1", "Content-Type": "application/json" }) },
+    ...(method !== "GET" && { body: "{}" }),
+  });
+  return { status: r.status, headers: r.headers, body: (await r.json()) as Record<string, unknown> };
+}
+const get = async <T,>(path: string) => {
+  const r = await call("GET", path);
+  expect(r.status).toBe(200);
+  return r.body as T;
+};
+
+beforeAll(async () => {
+  const root = tempDir();
+  const home = join(root, ".forge");
+  mkdirSync(paths(home).projects, { recursive: true });
+  site = await makeRepo(root, "site");
+  const api = await makeRepo(root, "api");
+  goneUrl = `file://${join(root, "origin", "gone.git")}`;
+  writeFileSync(join(paths(home).projects, "toy.yaml"), manifest("toy", [{ name: "you/site", url: `file://${site.origin}` }, { name: "you/api", url: `file://${api.origin}` }]));
+  writeFileSync(join(paths(home).projects, "broken.yaml"), manifest("broken", [{ name: "you/gone", url: goneUrl }]));
+
+  await commit(site.work, { "README.md": "# site\nneedle in the readme\n" }, "first");
+  first = (await git(site.work, ["rev-parse", "HEAD"])).trim();
+  await git(site.work, ["tag", "v1"]);
+  await commit(site.work, { "src/a.ts": "const needle = 1;\nconst other = 2;\n", "src/b.ts": "export const needle = 3;\n", "notes.txt": "plain\n" }, "second");
+  head = (await git(site.work, ["rev-parse", "HEAD"])).trim();
+  await git(site.work, ["branch", "feature", first]);
+  await site.push();
+  await commit(api.work, { "server.ts": "// the needle of the api\n" }, "api");
+  await api.push();
+
+  server = startAdminServer({ db: openState(tempDir()), home, owners: [OWNER], sandboxes: 1, log: (l) => logged.push(l) }, 0);
+});
+
+afterAll(() => server?.stop());
+
+describe("code viewer API: who may call it", () => {
+  test("a request with no Tailscale identity is refused, as /api/tickets is", async () => {
+    for (const [method, path] of [
+      ["GET", "/api/code/toy"],
+      ["GET", `/api/code/toy/${SITE}/tree`],
+      ["GET", `/api/code/toy/${SITE}/file?path=README.md`],
+      ["GET", `/api/code/toy/${SITE}/blame?path=README.md`],
+      ["GET", "/api/code/toy/search?q=needle"],
+      ["POST", "/api/code/toy/refresh"],
+      ["GET", "/api/tickets"],
+    ] as const) {
+      const r = await call(method, path, {});
+      expect(r.status).toBe(403);
+      expect(r.body.error).toContain("no Tailscale identity");
+    }
+  });
+
+  test("a login that isn't an owner is refused", async () => {
+    expect((await call("GET", "/api/code/toy", { [OWNER_HEADER]: "someone@example.com" })).status).toBe(403);
+  });
+});
+
+describe("code viewer API: routes", () => {
+  test("GET /api/code/:project lists each repo with its default branch and refs", async () => {
+    const r = await get<CodeReposResponse>("/api/code/toy");
+    expect(r.project).toBe("toy");
+    expect(r.repos.map((x) => x.name)).toEqual(["you/site", "you/api"]);
+    const s = r.repos[0]!;
+    expect(s.default).toBe("main");
+    expect(s.error).toBeUndefined();
+    expect(s.branches).toContainEqual({ name: "main", sha: head });
+    expect(s.branches).toContainEqual({ name: "feature", sha: first });
+    expect(s.tags).toEqual([{ name: "v1", sha: first }]);
+  });
+
+  test("tree resolves the rev and lists a directory", async () => {
+    const root = await get<CodeTreeResponse>(`/api/code/toy/${SITE}/tree?rev=main`);
+    expect(root.sha).toBe(head);
+    expect(root.entries.map((e) => e.name)).toEqual(["src", "README.md", "notes.txt"]);
+    const src = await get<CodeTreeResponse>(`/api/code/toy/${SITE}/tree?rev=main&dir=src`);
+    expect(src.dir).toBe("src");
+    expect(src.entries.map((e) => e.path)).toEqual(["src/a.ts", "src/b.ts"]);
+    // No rev: the default branch.
+    expect((await get<CodeTreeResponse>(`/api/code/toy/${SITE}/tree`)).sha).toBe(head);
+    expect((await get<CodeTreeResponse>(`/api/code/toy/${SITE}/tree?rev=v1`)).sha).toBe(first);
+  });
+
+  test("file returns code.ts's payload", async () => {
+    const r = await call("GET", `/api/code/toy/${SITE}/file?rev=main&path=src/a.ts`);
+    expect(r.status).toBe(200);
+    const f = r.body as unknown as CodeFileResponse;
+    expect(f).toMatchObject({ path: "src/a.ts", binary: false, truncated: false, text: "const needle = 1;\nconst other = 2;\n" });
+    expect(f.size).toBe(35);
+  });
+
+  test("a file at a full sha is immutable; at a branch, a tag or a short sha it isn't", async () => {
+    const full = await call("GET", `/api/code/toy/${SITE}/file?rev=${head}&path=README.md`);
+    expect(full.status).toBe(200);
+    expect(full.headers.get("Cache-Control")).toBe(IMMUTABLE);
+    for (const rev of ["main", "v1", head.slice(0, 12)]) {
+      const r = await call("GET", `/api/code/toy/${SITE}/file?rev=${rev}&path=README.md`);
+      expect(r.status).toBe(200);
+      expect(r.headers.get("Cache-Control")).not.toBe(IMMUTABLE);
+    }
+  });
+
+  test("blame gives ranges of lines", async () => {
+    const b = await get<CodeBlameResponse>(`/api/code/toy/${SITE}/blame?rev=main&path=README.md`);
+    expect(b.sha).toBe(head);
+    expect(b.ranges).toEqual([{ start: 1, end: 2, commit: first, author: "Alice", authorTime: 1_700_000_000, summary: "first" }]);
+  });
+
+  test("search groups matches by repo and path, and says if it's partial", async () => {
+    const r = await get<CodeSearchResponse>(`/api/code/toy/search?q=NEEDLE`);
+    expect(r.partial).toBe(false);
+    expect(r.truncated).toBe(false);
+    expect(r.problems).toEqual([]);
+    expect(r.repos.map((x) => [x.repo, x.sha === head || x.repo === "you/api"])).toEqual([
+      ["you/site", true],
+      ["you/api", true],
+    ]);
+    expect(r.repos[0]!.files.map((f) => f.path)).toEqual(["README.md", "src/a.ts", "src/b.ts"]);
+    expect(r.repos[0]!.files[1]!.matches).toEqual([{ line: 1, column: 7, text: "const needle = 1;" }]);
+  });
+
+  test("search takes case, regex, glob and a rev per repo", async () => {
+    expect((await get<CodeSearchResponse>(`/api/code/toy/search?q=NEEDLE&case=1`)).repos).toEqual([]);
+    const re = await get<CodeSearchResponse>(`/api/code/toy/search?q=${enc("needle = [12]")}&regex=1&glob=${enc("src/*")}`);
+    expect(re.repos.flatMap((x) => x.files.map((f) => f.path))).toEqual(["src/a.ts"]);
+    const old = await get<CodeSearchResponse>(`/api/code/toy/search?q=needle&${enc("rev.you/site")}=v1`);
+    expect(old.repos[0]).toMatchObject({ repo: "you/site", sha: first });
+    expect(old.repos[0]!.files.map((f) => f.path)).toEqual(["README.md"]);
+  });
+
+  test("POST refresh fetches now, though the mirrors are fresh", async () => {
+    await git(site.work, ["branch", "later", head]);
+    await site.push();
+    expect((await get<CodeReposResponse>("/api/code/toy")).repos[0]!.branches.map((b) => b.name)).not.toContain("later");
+    const r = await call("POST", "/api/code/toy/refresh");
+    expect(r.status).toBe(200);
+    expect((r.body as unknown as CodeReposResponse).repos[0]!.branches.map((b) => b.name)).toContain("later");
+  });
+});
+
+describe("code viewer API: errors", () => {
+  test("a bad rev or path is a 400", async () => {
+    for (const path of [
+      `/api/code/toy/${SITE}/tree?rev=${enc("--output=/tmp/x")}`,
+      `/api/code/toy/${SITE}/tree?rev=main&dir=${enc("../..")}`,
+      `/api/code/toy/${SITE}/file?rev=main&path=${enc("/etc/passwd")}`,
+      `/api/code/toy/${SITE}/file?rev=main&path=${enc("src/../../x")}`,
+      `/api/code/toy/${SITE}/file?rev=main`,
+      `/api/code/toy/${SITE}/blame?rev=${enc("-p")}&path=README.md`,
+      `/api/code/toy/search?q=`,
+      `/api/code/toy/search?q=${enc("a(")}&regex=1`,
+    ]) {
+      const r = await call("GET", path);
+      expect({ path, status: r.status }).toEqual({ path, status: 400 });
+      expect(typeof r.body.error).toBe("string");
+    }
+  });
+
+  test("an unknown repo, project, rev or file is a 404", async () => {
+    for (const path of [
+      `/api/code/toy/${enc("you/nope")}/tree?rev=main`,
+      `/api/code/toy/${enc("you/nope")}/file?rev=main&path=README.md`,
+      // Another project's repo isn't served through this one.
+      `/api/code/toy/${enc("you/gone")}/tree`,
+      `/api/code/nope`,
+      `/api/code/nope/search?q=x`,
+      `/api/code/toy/search?q=x&${enc("rev.you/nope")}=main`,
+      `/api/code/toy/${SITE}/tree?rev=no-such-branch`,
+      `/api/code/toy/${SITE}/file?rev=main&path=missing.txt`,
+      `/api/code/toy/${SITE}/tree?rev=main&dir=README.md`,
+    ]) {
+      const r = await call("GET", path);
+      expect({ path, status: r.status }).toEqual({ path, status: 404 });
+    }
+  });
+
+  test("git's stderr is logged, never sent back", async () => {
+    const before = logged.length;
+    const list = await get<CodeReposResponse>("/api/code/broken");
+    expect(list.repos[0]).toMatchObject({ name: "you/gone", branches: [], error: "couldn't fetch you/gone" });
+    const tree = await call("POST", `/api/code/broken/refresh`);
+    expect(JSON.stringify(tree.body)).not.toContain("file://");
+    const r = await call("GET", `/api/code/broken/${enc("you/gone")}/tree?rev=main`);
+    expect(r.status).not.toBe(500);
+    expect(r.body.error).toBe("couldn't fetch you/gone");
+    const s = await get<CodeSearchResponse>("/api/code/broken/search?q=x");
+    expect(s.problems).toEqual(["you/gone: couldn't fetch you/gone"]);
+    const bad = await call("GET", `/api/code/toy/search?q=${enc("a(")}&regex=1`);
+    expect(bad.body.error).toBe("git grep refused the search: check the regex");
+    const fresh = logged.slice(before).join("\n");
+    expect(fresh).toContain("couldn't fetch you/gone:");
+    expect(fresh).toContain(goneUrl.slice("file://".length));
+  });
+});
