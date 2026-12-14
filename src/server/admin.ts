@@ -46,7 +46,7 @@ import { NewRepoError } from "../git/new-repo";
 import type { NewRepos } from "../core/config";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
 import { limitsResponse, savePlanPrice, UsageRequestError, usageResponse } from "./usage";
-import { board, ticketDetail } from "./views";
+import { board, epics, history, ticketDetail } from "./views";
 
 /** The header `tailscale serve` sets to the caller's login. */
 export const OWNER_HEADER = "Tailscale-User-Login";
@@ -187,6 +187,15 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
     ["GET", /^\/api\/me$/, (_r, _u, login) => json({ login })],
     ["GET", /^\/api\/board$/, () => json(board(db, deps.home, sandboxesAtOnce(db, deps.sandboxes), deps.control_source))],
     ["GET", /^\/api\/tickets$/, () => json({ tickets: listTickets(db) })],
+    [
+      "GET",
+      /^\/api\/history$/,
+      (_r, url) => {
+        const offset = Number(url.searchParams.get("offset") ?? "0");
+        return json(history(db, { project: url.searchParams.get("project") ?? "", q: url.searchParams.get("q") ?? "", offset: Number.isInteger(offset) && offset > 0 ? offset : 0 }));
+      },
+    ],
+    ["GET", /^\/api\/epics$/, (_r, url) => json({ epics: epics(db, deps.home, url.searchParams.get("project") ?? "") })],
     [
       "GET",
       /^\/api\/tickets\/(\d+)$/,
