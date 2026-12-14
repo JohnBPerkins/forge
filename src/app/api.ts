@@ -17,6 +17,7 @@ import type { Period } from "../core/usage-time";
 import type { LimitsResponse, PlanPriceResponse, UsageResponse } from "../server/usage";
 import type { CodeBlameResponse, CodeFileResponse, CodeRepo, CodeReposResponse, CodeSearchFile, CodeSearchRepo, CodeSearchResponse, CodeTreeResponse } from "../server/code";
 import type { BlameRange, Ref, TreeEntry } from "../core/code";
+import type { NavDefinition, NavSymbol } from "./code-nav";
 
 export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedEpic, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
 export type { Decision, DecisionKind, FocusQueue };
@@ -200,6 +201,21 @@ export const codeSearch = (project: string, s: CodeSearchQuery) => {
   for (const [repo, rev] of Object.entries(s.revs ?? {})) qs.set(`rev.${repo}`, rev);
   return get<CodeSearchResponse>(`/api/code/${encodeURIComponent(project)}/search?${qs.toString()}`);
 };
+/** Navigation (Ticket 33's routes): while the commit is still being indexed, each answers `{ indexing: true, sha }`; ask again. */
+export interface CodeIndexing {
+  indexing: true;
+  sha: string;
+}
+export type CodeSymbolsResponse = { sha: string; path: string; blob: string | null; symbols: NavSymbol[] } | CodeIndexing;
+export type CodeDefinitionResponse = { sha: string; name: string; definitions: NavDefinition[]; truncated: boolean; partial: boolean; pending: string[] } | CodeIndexing;
+export type CodeReferencesResponse = { sha: string; name: string; files: { path: string; references: NavSymbol[] }[]; truncated: boolean; partial: boolean } | CodeIndexing;
+/** A file's symbols, or only those under `line`:`col` (1-based). */
+export const codeSymbols = (project: string, repo: string, rev: string | undefined, path: string, line?: number, col?: number) =>
+  get<CodeSymbolsResponse>(codeRepoPath(project, repo, "symbols", { rev, path, line: line?.toString(), col: col?.toString() }));
+/** Definitions of `name`, best first; `path` is the file asking, which ranks its own and its imports' first. */
+export const codeDefinition = (project: string, repo: string, rev: string | undefined, name: string, path?: string) =>
+  get<CodeDefinitionResponse>(codeRepoPath(project, repo, "definition", { rev, name, path }));
+export const codeReferences = (project: string, repo: string, rev: string | undefined, name: string) => get<CodeReferencesResponse>(codeRepoPath(project, repo, "references", { rev, name }));
 export const limits = () => get<LimitsResponse>("/api/usage/limits");
 export const usage = (period: Period, project?: string) =>
   get<UsageResponse>(`/api/usage?period=${period}${project !== undefined && project !== "" ? `&project=${encodeURIComponent(project)}` : ""}`);
