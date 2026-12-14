@@ -70,7 +70,12 @@ export interface Board {
 export interface TicketDetail {
   item: Item;
   ticket: Ticket;
-  runs: Run[];
+  /** Its runs, oldest first, each with what it spent. */
+  runs: (Run & { spend_usd: number })[];
+  /** What it starts after, and where each one is. */
+  after: { id: number; title: string; state: Ticket["state"] }[];
+  /** Unfinished tickets that start after it. */
+  unblocks: { id: number; title: string; state: Ticket["state"] }[];
   /** The checks from the latest run that ran any, one line each. */
   checks: CheckResult[];
   /** The agent's report from the latest run that wrote one. */
@@ -195,7 +200,15 @@ export function ticketDetail(db: Db, home: string, id: number): TicketDetail | n
         ).get(ticket.priority, ticket.priority, ticket.id)?.n ?? null
       : null;
   const item = toItem(db, ticket, ticketPrs(db, id), manifests(home), position);
-  const runs = db.query<Run, [number]>("SELECT * FROM runs WHERE ticket_id = ? ORDER BY id").all(id);
+  const runs = db
+    .query<Run & { spend_usd: number }, [number]>("SELECT runs.*, COALESCE((SELECT SUM(api_cost_usd) FROM spend WHERE spend.run_id = runs.id), 0) AS spend_usd FROM runs WHERE ticket_id = ? ORDER BY id")
+    .all(id);
+  type Other = TicketDetail["after"][number];
+  const deps = JSON.parse(ticket.depends_on) as number[];
+  const after = deps.length === 0 ? [] : db.query<Other, []>(`SELECT id, title, state FROM tickets WHERE id IN (${deps.map(Number).join(",")}) ORDER BY id`).all();
+  const unblocks = db
+    .query<Other, [number]>("SELECT id, title, state FROM tickets WHERE state NOT IN ('done', 'closed') AND EXISTS (SELECT 1 FROM json_each(tickets.depends_on) WHERE value = ?) ORDER BY id")
+    .all(id);
 
   const checkRun = events.filter((e) => e.kind === "check").at(-1)?.run_id;
   const checks = events.filter((e) => e.kind === "check" && e.run_id === checkRun).map((e) => e.data as unknown as CheckResult);
@@ -207,6 +220,8 @@ export function ticketDetail(db: Db, home: string, id: number): TicketDetail | n
     item,
     ticket,
     runs,
+    after,
+    unblocks,
     checks,
     result,
     history: events.map((e) => ({ id: e.id, at: e.at, run_id: e.run_id, kind: e.kind, text: describe(e) })),

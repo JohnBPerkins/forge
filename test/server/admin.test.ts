@@ -186,6 +186,31 @@ describe("admin API: the main window", () => {
     expect((await a.get<TicketDetail>(`/api/tickets/${rejected}`)).item.kind).toBe("closed");
   });
 
+  test("a ticket added after another, edited while queued; its page says what it starts after, what it unblocks, and each run's spend", async () => {
+    const a = await api();
+    const { db } = a.forge;
+    const first = (await a.call("POST", "/api/tickets", { project: "toy", title: "first" })).body.ticket as { id: number };
+    const added = await a.call("POST", "/api/tickets", { project: "toy", title: "second", after: [first.id] });
+    expect(added.status).toBe(201);
+    const second = (added.body.ticket as { id: number }).id;
+    expect((await a.call("POST", "/api/tickets", { project: "toy", title: "x", after: ["1"] })).status).toBe(400);
+
+    const edited = await a.call("PUT", `/api/tickets/${second}`, { title: "Second, renamed", body: "More detail.", accept: null });
+    expect(edited.status).toBe(200);
+    expect(edited.body.ticket).toMatchObject({ title: "Second, renamed", body: "More detail.", accept: null });
+    expect((await a.call("PUT", `/api/tickets/${first.id}`, { after: [second] })).status).toBe(400); // neither would start
+    expect((await a.call("PUT", `/api/tickets/${a.forge.ticketId}`, { title: "running" })).status).toBe(409);
+
+    const run = startRun(db, first.id, "implement");
+    db.run("INSERT INTO spend (at, project, ticket_id, run_id, stage, model, api_cost_usd) VALUES ('x', 'toy', ?, ?, 'implement', 'm', 0.3)", [first.id, run.id]);
+    const d1 = await a.get<TicketDetail>(`/api/tickets/${first.id}`);
+    expect(d1.unblocks).toEqual([{ id: second, title: "Second, renamed", state: "queued" }]);
+    expect(d1.runs.map((r) => r.spend_usd)).toEqual([0.3]);
+    const d2 = await a.get<TicketDetail>(`/api/tickets/${second}`);
+    expect(d2.after).toEqual([{ id: first.id, title: "first", state: "queued" }]);
+    expect(d2.history.at(-1)?.text).toEqual(["edited by you: title, body"]);
+  });
+
   test("Epics lists each epic with its tickets in waves, how many are finished, and which wave is next", async () => {
     const a = await api();
     const { db } = a.forge;
