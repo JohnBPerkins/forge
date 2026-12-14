@@ -7,6 +7,9 @@
  * Project and repo are URL-encoded path segments; a repo is the manifest's
  * `owner/name`, so it arrives as `owner%2Fname`.
  *
+ * Blame (Ticket 35) joins each range's commit to src/core/provenance.ts, so a
+ * line Forge wrote names its ticket, run, epic, spec and brief.
+ *
  * A CodeError keeps its status (400, 404, and the documented 413, 502 and
  * 504), never 500. Git's stderr can hold a remote URL, so it is logged here
  * and the client gets a short message instead.
@@ -14,6 +17,9 @@
 import { blame, CodeError, file, refs, resolve, search, tree, type BlameRange, type CodeDeps, type CodeFile, type CodeGit, type Ref, type SearchResult, type TokenSource, type TreeEntry } from "../core/code";
 import type { Db } from "../core/db";
 import { loadManifest } from "../core/manifest";
+import { originsOf, type Origin, type OriginKind } from "../core/provenance";
+import { getRun } from "../core/runs";
+import { getTicket, type TicketState } from "../core/tickets";
 
 export interface CodeRouteDeps {
   home: string;
@@ -50,10 +56,28 @@ export interface CodeTreeResponse {
 
 export type CodeFileResponse = CodeFile;
 
+/** Where a blamed commit came from, when Forge made it: the ticket, its run, its epic, and whose spec and brief apply. */
+export interface BlameOrigin {
+  kind: OriginKind;
+  ticket: { id: number; title: string; state: TicketState; project: string };
+  run: { id: number; stage: string; started_at: string } | null;
+  /** The ticket's epic; or, for an epic's own squash merge, the epic itself with the children whose work it holds. */
+  epic: { id: number; title: string; children: { id: number; title: string }[] } | null;
+  /** The ticket whose spec applies: the epic's plan, or the ticket's own body. */
+  specTicketId: number;
+  /** The run that wrote the ticket's latest brief, if any. */
+  briefRunId: number | null;
+}
+
+/** A blamed range; `origin` is null for a commit Forge didn't make, which shows its author and summary. */
+export interface CodeBlameRange extends BlameRange {
+  origin: BlameOrigin | null;
+}
+
 export interface CodeBlameResponse {
   sha: string;
   path: string;
-  ranges: BlameRange[];
+  ranges: CodeBlameRange[];
 }
 
 export interface CodeSearchFile {
@@ -239,10 +263,47 @@ export function codeRoutes(deps: CodeRouteDeps): [string, RegExp, CodeHandler][]
         const sha = await resolve(core, project, repo, await revOrDefault(project, repo, url));
         const path = url.searchParams.get("path") ?? "";
         const ranges = await blame(core, project, repo, sha, path);
-        return json({ sha, path, ranges } satisfies CodeBlameResponse);
+        return json({ sha, path, ranges: withOrigins(deps.db, repo, ranges) } satisfies CodeBlameResponse);
       }),
     ],
   ];
+}
+
+/** Blame ranges joined to provenance: each commit Forge recorded gets its ticket, run and epic. */
+export function withOrigins(db: Db, repo: string, ranges: BlameRange[]): CodeBlameRange[] {
+  const origins = originsOf(db, repo, ranges.map((r) => r.commit));
+  const tickets = new Map<number, { id: number; title: string; state: TicketState; project: string } | null>();
+  const ticket = (id: number) => {
+    if (!tickets.has(id)) {
+      const t = getTicket(db, id);
+      tickets.set(id, t === null ? null : { id, title: t.title, state: t.state, project: t.project });
+    }
+    return tickets.get(id)!;
+  };
+  const joined = new Map<string, BlameOrigin | null>();
+  const join = (o: Origin): BlameOrigin | null => {
+    const t = ticket(o.ticket);
+    if (t === null) return null;
+    const r = o.run === null ? null : getRun(db, o.run);
+    const titled = (id: number) => ({ id, title: ticket(id)?.title ?? `#${id}` });
+    const epic =
+      o.epic !== null ? { ...titled(o.epic), children: [] } : o.children.length > 0 ? { id: t.id, title: t.title, children: o.children.map(titled) } : null;
+    return {
+      kind: o.kind,
+      ticket: t,
+      run: r === null ? null : { id: r.id, stage: r.stage, started_at: r.started_at },
+      epic,
+      specTicketId: o.specTicketId,
+      briefRunId: o.briefRunId,
+    };
+  };
+  return ranges.map((r) => {
+    if (!joined.has(r.commit)) {
+      const o = origins.get(r.commit);
+      joined.set(r.commit, o === undefined ? null : join(o));
+    }
+    return { ...r, origin: joined.get(r.commit)! };
+  });
 }
 
 /** Search matches grouped by repo, then path, in the order git found them. */
