@@ -599,4 +599,22 @@ input.narrow { width: 4em; }
 .code-hit { font-family: var(--mono); font-size: 12px; overflow: hidden; }
 .code-hit:hover { background: var(--hover); }
 .code-hit .code-ln { --ln-w: 7ch; background: transparent; position: static; }
+/* Navigation (Ticket 34): symbols from the index, a context menu, and the definitions or references panel under the file. */
+.code-text .sym { cursor: pointer; }
+.code-text .sym:hover { text-decoration: underline dotted; text-underline-offset: 2px; }
+.code-text .sym.def { font-weight: 600; }
+.code-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; min-width: 190px; padding: 4px; border-radius: 8px; border: 1px solid var(--group-ring); background: var(--entry); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); }
+.code-menu button { all: unset; display: flex; justify-content: space-between; gap: 16px; padding: 5px 10px; border-radius: 5px; font-size: 13px; color: var(--text); cursor: pointer; }
+.code-menu button:hover, .code-menu button:focus-visible { background: var(--hover); }
+.code-menu kbd { font-family: var(--mono); font-size: 11px; color: var(--text-2); }
+.code-nav { flex: 0 1 auto; max-height: 42%; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--divider); }
+.code-nav-head { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--divider); }
+.code-nav-head h2 { margin: 0; flex: 1 1 auto; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-nav-note { font-size: 12px; white-space: nowrap; }
+.code-nav-body { min-height: 0; overflow: auto; padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 8px; }
+.code-nav-body p { margin: 0; }
+.code-picks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.code-picks a { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 8px; border-radius: 5px; color: var(--text); text-decoration: none; font-size: 12px; }
+.code-picks a:hover, .code-picks a:focus-visible { background: var(--hover); }
+.code-pick-label { font-family: var(--mono); }
 .window.phone .list.code-side, .window.phone .detail.code-main { height: calc(100dvh - 92px); position: static; }

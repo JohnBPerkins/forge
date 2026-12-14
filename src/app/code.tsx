@@ -7,11 +7,16 @@
  * Long files are windowed: only the rows on screen, plus a margin, are drawn,
  * so a 20,000-line file scrolls as smoothly as a short one. Rows are one fixed
  * height (no wrapping) to make that a division.
+ *
+ * Navigation (Ticket 34): Cmd/Ctrl-click or F12 goes to a definition,
+ * Shift-F12 or the context menu finds references, Alt-Left/Right step through
+ * the jumps. The pure parts are in src/app/code-nav.ts.
  */
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import * as api from "./api";
-import { codeHref, type CodeLink, type LineRange } from "./code-link";
+import { codeHref, parseCodeHash, type CodeLink, type LineRange } from "./code-link";
+import { candidates, emptyHistory, identAt, pollDelay, splitTokens, step, symbolSpans, visit, type NavSymbol } from "./code-nav";
 import { typing } from "./diff";
 import { highlight, langOf, type Lang } from "./highlight";
 
@@ -60,6 +65,43 @@ function Toks({ text, lang }: { text: string; lang: Lang }) {
 
 type Go = (l: CodeLink, replace?: boolean) => void;
 
+/** Go to definition or find references of a name, asked from a file (Ticket 34). */
+interface Nav {
+  kind: "defs" | "refs";
+  name: string;
+  from: CodeLink;
+}
+
+/** The identifier at a spot in a line of the file view: its `.code-text` holds the line's text. */
+function identIn(node: Node | null, offset: number): string | null {
+  const el = (node instanceof Element ? node : node?.parentElement)?.closest(".code-text");
+  if (el === null || el === undefined || node === null) return null;
+  const sym = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".sym");
+  if (sym !== null && sym !== undefined) return sym.dataset.name ?? null;
+  // An element and a child index: the text node it points at, from its start.
+  let at: Node | null = node;
+  if (node.nodeType !== Node.TEXT_NODE) [at, offset] = [node.childNodes[offset] ?? null, 0];
+  let col = 0;
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let t = walk.nextNode(); t !== null && !(at !== null && (t === at || at.contains(t))); t = walk.nextNode()) col += t.textContent?.length ?? 0;
+  return identAt(el.textContent ?? "", col + offset)?.name ?? null;
+}
+
+/** The identifier under the mouse. */
+function identAtPoint(x: number, y: number): string | null {
+  const d = document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null };
+  const p = d.caretPositionFromPoint?.(x, y);
+  if (p) return identIn(p.offsetNode, p.offset);
+  const r = document.caretRangeFromPoint?.(x, y);
+  return r ? identIn(r.startContainer, r.startOffset) : null;
+}
+
+/** The identifier at the caret or the start of the selection, for F12 and Shift-F12. */
+function identAtCaret(): string | null {
+  const s = window.getSelection();
+  return s === null || s.anchorNode === null ? null : identIn(s.anchorNode, s.anchorOffset);
+}
+
 /** Without a file, its lines or a search: what a new repo, rev or project starts from. */
 const base = (l: CodeLink): CodeLink => ({ project: l.project, ...(l.repo !== undefined && { repo: l.repo }), ...(l.rev !== undefined && { rev: l.rev }) });
 
@@ -77,7 +119,15 @@ export function CodeView({ link, projects, phone, go }: { link: CodeLink; projec
   const [query, setQuery] = useState(link.q ?? "");
   const filterBox = useRef<HTMLInputElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);
+  const [nav, setNav] = useState<Nav | null>(null);
+  const history = useRef(emptyHistory());
   useEffect(() => setQuery(link.q ?? ""), [link.q]);
+  /** Open a definition or a reference, remembering where we came from for Alt-Left. */
+  const jump = (to: CodeLink) => {
+    history.current = visit(history.current, codeHref(link), codeHref(to));
+    go(to);
+  };
+  const ask = (kind: Nav["kind"], name: string | null) => name !== null && link.path !== undefined && setNav({ kind, name, from: link });
 
   useEffect(() => {
     setError(null);
@@ -98,6 +148,22 @@ export function CodeView({ link, projects, phone, go }: { link: CodeLink; projec
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !typing(e)) {
+        // Back and forward through jumps; the hash already gives the browser's Back.
+        e.preventDefault();
+        const s = step(history.current, e.key === "ArrowLeft" ? -1 : 1);
+        const to = s === null ? null : parseCodeHash(s.href);
+        if (s !== null && to !== null) {
+          history.current = s.history;
+          go(to);
+        }
+        return;
+      }
+      if (e.key === "F12" && !typing(e)) {
+        e.preventDefault();
+        ask(e.shiftKey ? "refs" : "defs", identAtCaret());
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Escape") {
         // Esc closes what's open: a text field first, then the search, the filter, and on a phone the file.
@@ -105,7 +171,8 @@ export function CodeView({ link, projects, phone, go }: { link: CodeLink; projec
         if (typing(e)) {
           if (t === filterBox.current && filter !== "") setFilter("");
           t?.blur();
-        } else if (link.q !== undefined) go({ ...link, q: "" });
+        } else if (nav !== null) setNav(null);
+        else if (link.q !== undefined) go({ ...link, q: "" });
         else if (filter !== "") setFilter("");
         else if (phone && link.path !== undefined) go(base(link));
         else return;
@@ -117,7 +184,7 @@ export function CodeView({ link, projects, phone, go }: { link: CodeLink; projec
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [link, filter, phone]);
+  }, [link, filter, phone, nav]);
 
   const refresh = () => {
     setFetching(true);
@@ -209,10 +276,11 @@ export function CodeView({ link, projects, phone, go }: { link: CodeLink; projec
         {link.q !== undefined ? (
           <Results link={link} repos={repos ?? []} />
         ) : link.path !== undefined && ready ? (
-          <FileView key={`${link.project} ${link.repo} ${link.rev} ${link.path}`} link={link} go={go} />
+          <FileView key={`${link.project} ${link.repo} ${link.rev} ${link.path}`} link={link} go={go} ask={ask} />
         ) : (
           <div class="detail-empty">{ready ? "Pick a file, or search with /." : ""}</div>
         )}
+        {nav !== null && link.q === undefined && <NavPanel key={`${nav.kind} ${nav.name} ${codeHref(nav.from)}`} nav={nav} repos={repos ?? []} jump={jump} close={() => setNav(null)} />}
       </section>
     </>
   );
@@ -305,14 +373,43 @@ function Tree({ link, filter }: { link: CodeLink; filter: string }) {
 }
 
 /** One file, with line numbers; only the rows on screen are drawn. */
-function FileView({ link, go }: { link: CodeLink; go: Go }) {
+function FileView({ link, go, ask }: { link: CodeLink; go: Go; ask: (kind: Nav["kind"], name: string | null) => void }) {
   const [f, setF] = useState<api.CodeFileResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [win, setWin] = useState({ start: 0, end: 0 });
   const scroller = useRef<HTMLDivElement>(null);
+  /** The file's symbols by line, from the navigation index; empty while it indexes. */
+  const [syms, setSyms] = useState<Map<number, NavSymbol[]>>(new Map());
+  const [menu, setMenu] = useState<{ x: number; y: number; name: string } | null>(null);
   useEffect(() => {
     api.codeFile(link.project, link.repo!, link.rev, link.path!).then(setF, (e: unknown) => setError(message(e)));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = (attempt: number) =>
+      api.codeSymbols(link.project, link.repo!, link.rev, link.path!).then(
+        (r) => {
+          if ("indexing" in r) timer = setTimeout(() => load(attempt + 1), pollDelay(attempt));
+          else {
+            const m = new Map<number, NavSymbol[]>();
+            for (const s of r.symbols) m.set(s.line, [...(m.get(s.line) ?? []), s]);
+            setSyms(m);
+          }
+        },
+        // No index for this file: Ctrl-click still finds the word under the mouse.
+        () => undefined,
+      );
+    load(0);
+    return () => clearTimeout(timer);
   }, []);
+  useEffect(() => {
+    if (menu === null) return;
+    const close = () => setMenu(null);
+    window.addEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [menu]);
   const lines = useMemo(() => (f?.text === undefined ? [] : splitLines(f.text)), [f]);
   const lang = langOf(link.path!);
   const measure = () => {
@@ -351,7 +448,22 @@ function FileView({ link, go }: { link: CodeLink; go: Go }) {
         <>
           {f.truncated && <p class="dim diff-note">This file is over 1 MB or 20,000 lines, so only its start is shown.</p>}
           <div class="code-scroll" ref={scroller} onScroll={measure} tabIndex={0} aria-label={`${f.path}, ${lines.length} lines`}>
-            <div class="code-lines" style={`padding-top:${win.start * ROW}px;padding-bottom:${(lines.length - win.end) * ROW}px;--ln-w:${width}`}>
+            <div
+              class="code-lines"
+              onClick={(e) => {
+                if (!(e.metaKey || e.ctrlKey)) return;
+                const name = identAtPoint(e.clientX, e.clientY);
+                if (name === null) return;
+                e.preventDefault();
+                ask("defs", name);
+              }}
+              onContextMenu={(e) => {
+                const name = identAtPoint(e.clientX, e.clientY);
+                if (name === null) return;
+                e.preventDefault();
+                setMenu({ x: e.clientX, y: e.clientY, name });
+              }}
+              style={`padding-top:${win.start * ROW}px;padding-bottom:${(lines.length - win.end) * ROW}px;--ln-w:${width}`}>
               {lines.slice(win.start, win.end).map((text, i) => {
                 const n = win.start + i + 1;
                 return (
@@ -367,13 +479,23 @@ function FileView({ link, go }: { link: CodeLink; go: Go }) {
                       {n}
                     </a>
                     <span class="code-text">
-                      <Toks text={text} lang={lang} />
+                      <SymToks text={text} lang={lang} syms={syms.get(n)} />
                     </span>
                   </div>
                 );
               })}
             </div>
           </div>
+          {menu !== null && (
+            <div class="code-menu" role="menu" style={`left:${menu.x}px;top:${menu.y}px`}>
+              <button type="button" role="menuitem" onClick={() => ask("defs", menu.name)}>
+                Go to definition <kbd>F12</kbd>
+              </button>
+              <button type="button" role="menuitem" onClick={() => ask("refs", menu.name)}>
+                Find references <kbd>⇧F12</kbd>
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>
@@ -411,24 +533,205 @@ function Results({ link, repos }: { link: CodeLink; repos: api.CodeRepo[] }) {
           <section class="code-result-repo">
             <h3>{x.repo}</h3>
             {x.files.map((f) => (
-              <div class="diff-file code-result-file">
-                <div class="diff-file-head">
-                  <a class="diff-path" href={codeHref({ project: link.project, repo: x.repo, rev: revOf(x.repo, x.sha), path: f.path })}>
-                    {f.path}
-                  </a>
-                </div>
-                {f.matches.map((m) => (
-                  <a class="code-row code-hit" href={codeHref({ project: link.project, repo: x.repo, rev: revOf(x.repo, x.sha), path: f.path, lines: [m.line, m.line] })}>
-                    <span class="code-ln">{m.line}</span>
-                    <span class="code-text">
-                      <Toks text={m.text} lang={langOf(f.path)} />
-                    </span>
-                  </a>
-                ))}
-              </div>
+              <FileHits at={{ project: link.project, repo: x.repo, rev: revOf(x.repo, x.sha), path: f.path }} hits={f.matches} />
             ))}
           </section>
         ))}
     </div>
+  );
+}
+
+/** Highlighted text with the index's symbols wrapped, so Ctrl-click and the context menu know the name. */
+function SymToks({ text, lang, syms }: { text: string; lang: Lang; syms: NavSymbol[] | undefined }) {
+  const spans = syms === undefined ? [] : symbolSpans(text, syms);
+  if (spans.length === 0) return <Toks text={text} lang={lang} />;
+  const out: ComponentChildren[] = [];
+  let group = null as { sym: number; parts: ComponentChildren[] } | null;
+  for (const p of splitTokens(highlight(text, lang), spans)) {
+    const el = p.cls === null ? p.text : <span class={p.cls}>{p.text}</span>;
+    if (p.sym === null) {
+      group = null;
+      out.push(el);
+    } else if (group?.sym === p.sym) group.parts.push(el);
+    else {
+      const s = spans[p.sym]!;
+      group = { sym: p.sym, parts: [el] };
+      out.push(
+        <span class={`sym ${s.role}`} data-name={s.name}>
+          {group.parts}
+        </span>,
+      );
+    }
+  }
+  return <>{out}</>;
+}
+
+/**
+ * One file's matching lines, each a link to the file at that line: the
+ * search's results and the references panel both list them this way.
+ */
+function FileHits({ at, hits, open }: { at: CodeLink; hits: { line: number; text: string }[]; open?: (to: CodeLink) => void }) {
+  const lang = langOf(at.path ?? "");
+  const link = (to: CodeLink) => ({
+    href: codeHref(to),
+    onClick: (e: MouseEvent) => {
+      if (open === undefined || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      open(to);
+    },
+  });
+  return (
+    <div class="diff-file code-result-file">
+      <div class="diff-file-head">
+        <a class="diff-path" {...link(at)}>
+          {at.path}
+        </a>
+      </div>
+      {hits.map((m) => (
+        <a class="code-row code-hit" {...link({ ...at, lines: [m.line, m.line] })}>
+          <span class="code-ln">{m.line}</span>
+          <span class="code-text">
+            <Toks text={m.text} lang={lang} />
+          </span>
+        </a>
+      ))}
+    </div>
+  );
+}
+
+/** Previews are read for this many files of references; the rest show the name alone. */
+const PREVIEW_FILES = 30;
+
+/**
+ * Go to definition's picker, or find references' results, for a name asked
+ * from a file. Both come from the index by name, so the panel says so; while
+ * the commit indexes it says that too, and asks again, less often each time.
+ */
+function NavPanel({ nav, repos, jump, close }: { nav: Nav; repos: api.CodeRepo[]; jump: (to: CodeLink) => void; close: () => void }) {
+  const { project, repo, rev, path } = nav.from as Required<Pick<CodeLink, "project" | "repo" | "rev" | "path">>;
+  const [defs, setDefs] = useState<Extract<api.CodeDefinitionResponse, { definitions: unknown }> | null>(null);
+  const [refs, setRefs] = useState<Extract<api.CodeReferencesResponse, { files: unknown }> | null>(null);
+  const [indexing, setIndexing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [previews, setPreviews] = useState<Record<string, string[]>>({});
+  const firstPick = useRef<HTMLAnchorElement>(null);
+  // The picker takes the keyboard when it opens: Tab and Enter pick, Esc closes.
+  useEffect(() => firstPick.current?.focus(), [defs !== null]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let gone = false;
+    let answered = false;
+    const again = (attempt: number) => {
+      setIndexing(true);
+      timer = setTimeout(() => load(attempt + 1), pollDelay(attempt));
+    };
+    const load = (attempt: number): Promise<void> =>
+      (nav.kind === "defs" ? api.codeDefinition(project, repo, rev, nav.name, path) : api.codeReferences(project, repo, rev, nav.name)).then(
+        (r) => {
+          if (gone) return;
+          if ("indexing" in r) return again(attempt);
+          if ("definitions" in r) {
+            // Other repos still indexing: show what's here, and ask again for theirs a few times.
+            if (r.pending.length > 0 && attempt < 12) again(attempt);
+            else setIndexing(false);
+            const c = candidates(r.definitions, { project, repo, rev }, defaults);
+            const first = !answered;
+            answered = true;
+            // One answer, the first time it's complete: go straight there, as an editor does.
+            if (c.length === 1 && r.pending.length === 0 && first) {
+              close();
+              jump(c[0]!.link);
+            } else setDefs(r);
+          } else {
+            setIndexing(false);
+            setRefs(r);
+          }
+        },
+        (e: unknown) => {
+          if (!gone) setError(message(e));
+        },
+      );
+    void load(0);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, []);
+  // Line previews: each file read once, at the commit searched, a few at a time.
+  useEffect(() => {
+    if (refs === null) return;
+    let gone = false;
+    const todo = refs.files.slice(0, PREVIEW_FILES).map((f) => f.path);
+    const next = (): Promise<void> => {
+      const p = todo.shift();
+      if (p === undefined || gone) return Promise.resolve();
+      return api.codeFile(project, repo, refs.sha, p).then(
+        (f) => {
+          if (!gone && f.text !== undefined) setPreviews((v) => ({ ...v, [p]: splitLines(f.text!) }));
+          return next();
+        },
+        next,
+      );
+    };
+    void Promise.all([next(), next(), next(), next()]);
+    return () => {
+      gone = true;
+    };
+  }, [refs]);
+
+  const defaults = Object.fromEntries(repos.flatMap((r) => (r.default === undefined || r.default === null ? [] : [[r.name, r.default]])));
+  const list = defs === null ? [] : candidates(defs.definitions, { project, repo, rev }, defaults);
+  const count = refs?.files.reduce((n, f) => n + f.references.length, 0) ?? 0;
+  const title = nav.kind === "defs" ? `Definitions of ${nav.name}` : `References to ${nav.name}`;
+  return (
+    <section class="code-nav" aria-label={title}>
+      <header class="code-nav-head">
+        <h2>
+          {title}
+          {nav.kind === "refs" && refs !== null && <span class="dim"> · {count.toLocaleString()} in {refs.files.length.toLocaleString()} {refs.files.length === 1 ? "file" : "files"}</span>}
+        </h2>
+        <span class="dim code-nav-note" title="Found with tree-sitter by matching names, so a common name lists every symbol called that">
+          by name, not type
+        </span>
+        <button type="button" class="btn" aria-label="Close" onClick={close}>
+          ×
+        </button>
+      </header>
+      <div class="code-nav-body">
+        {indexing && <p class="dim">Indexing… (results may be partial)</p>}
+        {error !== null && <p class="error">{error}</p>}
+        {(defs?.partial === true || refs?.partial === true) && <p class="dim">This commit has too many files to index them all, so some may be missing.</p>}
+        {(defs?.truncated === true || refs?.truncated === true) && <p class="dim">Only the first {nav.kind === "defs" ? 200 : "2,000"} are listed.</p>}
+        {defs !== null && list.length === 0 && !indexing && <p class="dim">No definition of {nav.name} found.</p>}
+        {refs !== null && count === 0 && <p class="dim">No references to {nav.name} found.</p>}
+        {list.length > 0 && (
+          <ol class="code-picks">
+            {list.map((c, i) => (
+              <li>
+                <a
+                  href={codeHref(c.link)}
+                  {...(i === 0 && { ref: firstPick })}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                    e.preventDefault();
+                    jump(c.link);
+                  }}
+                >
+                  <span class="code-pick-label">{c.label}</span>
+                  <span class="dim">{c.detail}</span>
+                </a>
+              </li>
+            ))}
+          </ol>
+        )}
+        {refs?.files.map((f) => (
+          <FileHits
+            at={{ project, repo, rev, path: f.path }}
+            hits={f.references.map((s) => ({ line: s.line, text: previews[f.path]?.[s.line - 1] ?? s.name }))}
+            open={jump}
+          />
+        ))}
+      </div>
+    </section>
   );
 }
