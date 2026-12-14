@@ -320,6 +320,10 @@ function indexedAmong(db: CodeDeps["db"], blobs: string[]): Set<string> {
  * Index every source file of a commit not yet in the index: list its blobs
  * with `ls-tree -r`, then parse each unindexed one under 1 MB, yielding to the
  * event loop between files. Stops at 50,000 files and reports `partial`.
+ *
+ * This runs one index without the single-flight bookkeeping: the server and
+ * every other caller outside tests go through ensureIndexed, so a commit is
+ * indexed once at a time and its state is visible to indexState.
  */
 export async function indexCommit(deps: CodeDeps, project: string, repo: string, sha: string): Promise<IndexResult> {
   const t0 = performance.now();
@@ -481,14 +485,24 @@ export interface DefinitionsResult {
 
 const TS_EXTS = [".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"];
 
+/** How much of a file importedPaths reads: imports sit at the top, and a bound keeps an agent-written file from costing more. */
+export const IMPORT_SCAN_CHARS = 64 * 1024;
+/** At most this many Go import specs are resolved from one file. */
+const MAX_GO_SPECS = 500;
+/** A longer Go import path is ignored; real ones are far shorter. */
+const MAX_GO_SPEC_CHARS = 256;
+
 /**
  * Paths in the commit that the file at `from` imports, by relative path:
  * `./x` and `../x` in TS and JS (with or without an extension, or a folder's
  * index), `from .x import` in Python, and for Go the files of its own package
  * (its folder) and of any folder an import path ends with. Read with regexes,
- * so approximate like the rest.
+ * so approximate like the rest. Only the first IMPORT_SCAN_CHARS characters
+ * are read, and every pattern is linear in its input, since the file may be
+ * one an agent wrote to stall the server.
  */
-export function importedPaths(from: string, text: string, paths: Set<string>): Set<string> {
+export function importedPaths(from: string, fullText: string, paths: Set<string>): Set<string> {
+  const text = fullText.length > IMPORT_SCAN_CHARS ? fullText.slice(0, IMPORT_SCAN_CHARS) : fullText;
   const out = new Set<string>();
   const dir = posix.dirname(from) === "." ? "" : posix.dirname(from);
   const lang = langOf(from);
@@ -496,7 +510,8 @@ export function importedPaths(from: string, text: string, paths: Set<string>): S
     if (p !== from && paths.has(p)) out.add(p);
   };
   if (lang === "typescript" || lang === "tsx" || lang === "javascript") {
-    const re = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](\.{1,2}\/[^"'\n]*)["']/g;
+    // One whitespace run before an optional `(`, so a long run can't be split two ways.
+    const re = /\b(?:from|import|require)\s*(?:\(\s*)?["'](\.{1,2}\/[^"'\n]*)["']/g;
     for (const m of text.matchAll(re)) {
       const base = posix.normalize(posix.join(dir, m[1]!)).replace(/\/$/, "");
       if (base.startsWith("..")) continue;
@@ -508,10 +523,11 @@ export function importedPaths(from: string, text: string, paths: Set<string>): S
       }
     }
   } else if (lang === "python") {
-    for (const m of text.matchAll(/^[ \t]*from[ \t]+(\.+)([\w.]*)[ \t]+import[ \t]+([^\n#]+)/gm)) {
+    // The module name starts with a word character, so it can't share the dots.
+    for (const m of text.matchAll(/^[ \t]*from[ \t]+(\.+)(\w[\w.]*)?[ \t]+import[ \t]+([^\n#]+)/gm)) {
       let base = dir;
       for (let i = 1; i < m[1]!.length; i++) base = posix.dirname(base) === "." ? "" : posix.dirname(base);
-      const mod = m[2]!.replaceAll(".", "/");
+      const mod = (m[2] ?? "").replaceAll(".", "/");
       const target = mod === "" ? base : base === "" ? mod : `${base}/${mod}`;
       for (const p of [`${target}.py`, `${target}.pyi`, `${target}/__init__.py`]) add(p);
       // `from . import x`: x may be a module beside the file.
@@ -521,15 +537,36 @@ export function importedPaths(from: string, text: string, paths: Set<string>): S
       }
     }
   } else if (lang === "go") {
+    const specs: string[] = [];
+    const kw = /\bimport\b/g;
+    for (let m = kw.exec(text); m !== null && specs.length < MAX_GO_SPECS; m = kw.exec(text)) {
+      let i = m.index + m[0].length;
+      while (i < text.length && /\s/.test(text[i]!)) i++;
+      if (text[i] === "(") {
+        // A block: up to its `)`, or the end if it never closes. Scanning goes on after it, so each character is read once.
+        const close = text.indexOf(")", i + 1);
+        const end = close === -1 ? text.length : close;
+        for (const s of text.slice(i + 1, end).matchAll(/"([^"\n]+)"/g)) specs.push(s[1]!);
+        kw.lastIndex = end;
+      } else {
+        // A single import sits on its line; read a bounded piece of it.
+        const s = /^(?:[\w.]+[ \t]+)?"([^"\n]+)"/.exec(text.slice(i, i + MAX_GO_SPEC_CHARS + 64));
+        if (s !== null) specs.push(s[1]!);
+      }
+    }
+    const allDirs = new Set<string>();
+    for (const p of paths) {
+      const d = posix.dirname(p);
+      if (d !== ".") allDirs.add(d);
+    }
     const dirs = new Set<string>([dir]);
-    const block = /\bimport\s*\(([^)]*)\)|\bimport\s+(?:[\w.]+\s+)?"([^"]+)"/g;
-    for (const m of text.matchAll(block)) {
-      const specs = m[1] !== undefined ? [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]!) : [m[2]!];
-      for (const spec of specs) {
-        for (const p of paths) {
-          const d = posix.dirname(p);
-          if (d !== "." && (spec === d || spec.endsWith(`/${d}`))) dirs.add(d);
-        }
+    for (const spec of specs.slice(0, MAX_GO_SPECS)) {
+      if (spec.length > MAX_GO_SPEC_CHARS) continue;
+      // A folder matches when the import path is it or ends with `/` and it.
+      const parts = spec.split("/");
+      for (let k = 0; k < parts.length; k++) {
+        const suffix = parts.slice(k).join("/");
+        if (allDirs.has(suffix)) dirs.add(suffix);
       }
     }
     for (const p of paths) {

@@ -304,7 +304,7 @@ describe("code viewer API: navigation", () => {
   });
 
   test("bad input is a 400 and an unknown repo a 404, before any indexing", async () => {
-    for (const path of [`/api/code/toy/${SITE}/definition?rev=main`, `/api/code/toy/${SITE}/references?rev=main&name=${enc("a\nb")}`, `/api/code/toy/${SITE}/symbols?rev=main&path=${enc("../x")}`, `/api/code/toy/${SITE}/symbols?rev=main&path=a.ts&line=0`]) {
+    for (const path of [`/api/code/toy/${SITE}/definition?rev=main`, `/api/code/toy/${SITE}/definition?rev=main&name=a&path=${enc("../x")}`, `/api/code/toy/${SITE}/references?rev=main&name=${enc("a\nb")}`, `/api/code/toy/${SITE}/symbols?rev=main&path=${enc("../x")}`, `/api/code/toy/${SITE}/symbols?rev=main&path=a.ts&line=0`]) {
       expect({ path, status: (await call("GET", path)).status }).toEqual({ path, status: 400 });
     }
     expect((await call("GET", `/api/code/toy/${enc("you/nope")}/definition?name=x`)).status).toBe(404);

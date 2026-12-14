@@ -138,6 +138,42 @@ describe("importedPaths", () => {
   test("Go: its own package and the folders its imports end with", () => {
     expect([...importedPaths("go/cmd/main.go", APP["go/cmd/main.go"], all)].sort()).toEqual(["go/server/server.go", "go/server/start.go"]);
   });
+  test("Python `from .. import x` and a dotted module", () => {
+    const paths = new Set(["a/b/c.py", "a/x.py", "a/m/n.py"]);
+    expect([...importedPaths("a/b/c.py", "from .. import x\nfrom ..m.n import y\n", paths)].sort()).toEqual(["a/m/n.py", "a/x.py"]);
+  });
+  test("only the start of a long file is read", () => {
+    const text = `${"// pad\n".repeat(20_000)}import { a } from "./util";\n`;
+    expect(importedPaths("src/main.ts", text, all).size).toBe(0);
+  });
+
+  // An agent writes the file navigated from, so input built to make a regex backtrack must stay fast.
+  const big = 1024 * 1024;
+  const many = (n: number) => {
+    const paths = new Set<string>();
+    for (let i = 0; i < n; i++) paths.add(`pkg${i}/sub/f${i}.go`);
+    return paths;
+  };
+  const pathological: [string, string, Set<string>][] = [
+    ["ts: whitespace after import", `import${" ".repeat(big)}`, all],
+    ["ts: whitespace after import (", `import(${" ".repeat(big)}`, all],
+    ["ts: many imports with whitespace", `import${" ".repeat(50)}`.repeat(big / 56), all],
+    ["ts: a quote that never closes", `from "./${"a".repeat(big)}`, all],
+    ["python: dots with no import", `from ${".".repeat(big)}`, all],
+    ["python: dots then words with no import", `from ${".".repeat(big / 2)}${"a.".repeat(big / 4)}`, all],
+    ["python: many lines of dots", `from ${".".repeat(60)}\n`.repeat(big / 66), all],
+    ["go: import blocks that never close", "import (\n".repeat(big / 9), many(50_000)],
+    ["go: many imports on one line", "import ".repeat(big / 7), many(50_000)],
+    ["go: a long slash-separated spec", `import "${"a/".repeat(big / 2)}"`, many(50_000)],
+    ["go: many specs", `import (\n${'"x/pkg1/sub"\n'.repeat(big / 13)})`, many(50_000)],
+  ];
+  for (const [label, text, paths] of pathological) {
+    test(`stays fast on ${label}`, () => {
+      const t0 = performance.now();
+      importedPaths(label.startsWith("go") ? "main.go" : label.startsWith("python") ? "main.py" : "main.ts", text, paths);
+      expect(performance.now() - t0).toBeLessThan(500);
+    });
+  }
 });
 
 describe("indexCommit", () => {

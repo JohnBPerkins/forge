@@ -157,7 +157,9 @@ is parsed once and shared.
   and folders its import paths end with), then the rest of the repo (same
   language family first), then the project's other repos at their default
   branch. Another repo not yet indexed starts indexing and is listed in
-  `pending`. At most 200.
+  `pending`. At most 200. Imports are read from the first 64 KB of the file
+  only, with patterns that run in linear time, because the file may be one an
+  agent wrote to make a regex backtrack and stall the server's event loop.
 - `references(project, repo, sha, name)`: grouped by file, by path then line.
   At most 2,000.
 - `symbolsAt(project, repo, sha, path, line?, col?)`: the symbols whose name

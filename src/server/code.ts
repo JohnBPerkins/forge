@@ -299,9 +299,11 @@ export function codeRoutes(deps: CodeRouteDeps): [string, RegExp, CodeHandler][]
       guard(async (_r, url, _l, m) => {
         const [project, repo] = [decode(m[1]!), decode(m[2]!)];
         const name = checkName(url.searchParams.get("name") ?? "");
+        const path = param(url, "path");
+        if (path !== undefined && path !== "") checkPath(path);
         const { sha, ready } = await indexed(project, repo, url);
         if (!ready) return json({ indexing: true, sha } satisfies CodeDefinitionResponse);
-        const r = await definitions(core, project, repo, sha, name, param(url, "path"));
+        const r = await definitions(core, project, repo, sha, name, path);
         return json({ sha, name, ...r } satisfies CodeDefinitionResponse);
       }),
     ],
