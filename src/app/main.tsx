@@ -85,6 +85,7 @@ function subline(i: Item): string {
 }
 
 function timeOf(i: Item): string {
+  if (i.kind === "queued" && i.waiting_for.length > 0) return `Waits on #${i.waiting_for[0]!.id}${i.waiting_for.length > 1 ? ` +${i.waiting_for.length - 1}` : ""}`;
   if (i.kind === "queued") return i.position === 1 ? "Next" : `#${i.position}`;
   if (i.kind === "backlog") return i.revisit_on ?? "";
   if (i.kind === "running" && i.run !== null) return ago(i.run.started_at);
@@ -2273,12 +2274,15 @@ function BacklogItem({ item, reload }: { item: Item; reload: () => void }) {
 
 function Queued({ item }: { item: Item }) {
   const ahead = (item.position ?? 1) - 1;
+  const waits = item.waiting_for.map((w) => `#${w.id} (${w.state === "parked" ? "parked in the backlog" : w.state === "done" ? "not merged yet" : w.state.replace("_", " ")})`);
   return (
     <div class="stack">
       <p class="lead">
         {item.held !== null
           ? `On hold: ${item.held.reason}. It starts once you resume ${item.held.scope === "machine" ? "Forge" : "the project"}.`
-          : ahead === 0
+          : waits.length > 0
+            ? `Waiting for ${waits.join(", ")}. It starts once ${waits.length === 1 ? "that is" : "those are"} done.`
+            : ahead === 0
             ? "Starts as soon as a sandbox frees up."
             : `Starts after ${ahead} ${ahead === 1 ? "ticket" : "tickets"} ahead of it.`}
       </p>

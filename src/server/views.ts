@@ -8,6 +8,7 @@ import { MACHINE, pauseOf, pauses, projectScope, type Pause } from "../core/caps
 import type { Db } from "../core/db";
 import { describe } from "../core/describe";
 import { ticketArtifacts, type ArtifactRow } from "../core/artifacts";
+import { unmetDeps } from "../core/epics";
 import { backPressure } from "../core/focus";
 import type { Brief } from "../core/result";
 import { ticketEvents } from "../core/events";
@@ -46,6 +47,8 @@ export interface Item extends Ticket {
   position: number | null;
   /** For Queued items: the pause holding it back (Stop all, a cap, or its project's), if any. */
   held: Pause | null;
+  /** For Queued items: the tickets it waits for, and where each one is. */
+  waiting_for: { id: number; state: string; title: string }[];
 }
 
 export interface Board {
@@ -128,7 +131,8 @@ function toItem(db: Db, t: Ticket, prs: PrRow[], manifest: (p: string) => Manife
   const kind = kindOf(t, prs);
   if (kind === null) return null;
   const held = kind === "queued" ? (pauseOf(db, MACHINE) ?? pauseOf(db, projectScope(t.project))) : null;
-  return { ...t, kind, prs, run: kind === "running" ? runInfo(db, t, manifest(t.project)) : null, position, held };
+  const waiting_for = kind === "queued" ? unmetDeps(db, t) : [];
+  return { ...t, kind, prs, run: kind === "running" ? runInfo(db, t, manifest(t.project)) : null, position, held, waiting_for };
 }
 
 export function board(db: Db, home: string, sandboxes: number, control = "local"): Board {
