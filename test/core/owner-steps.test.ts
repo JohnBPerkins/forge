@@ -108,7 +108,7 @@ describe("a run that stops for an owner step", () => {
   test("the prompt tells implementers, planners and jobs how to ask, and not reviewers", async () => {
     const f = await forge();
     const t = getTicket(f.db, f.ticketId)!;
-    const manifest = { repos: [] } as unknown as Parameters<typeof buildPrompt>[2];
+    const manifest = { repos: [], concurrency: { max_agents: 3 } } as unknown as Parameters<typeof buildPrompt>[2];
     expect(buildPrompt("# x", t, manifest, "implement")).toContain("Commit what you have first");
     expect(buildPrompt("# x", t, manifest, "plan")).toContain('"owner_step"');
     expect(buildPrompt("# x", t, manifest, "code_review")).not.toContain('"owner_step"');

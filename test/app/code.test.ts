@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { codeHref, formatLines, parseCodeHash, parseLines, type CodeLink } from "../../src/app/code-link";
+import { citationLink, citations, citedPaths, citedRepo, citeLink, codeHref, formatLines, parseCodeHash, parseLines, type CodeLink } from "../../src/app/code-link";
 import { folders, MARGIN, pickLines, ROW, scrollTopFor, splitLines, windowRows } from "../../src/app/code";
 
 const round = (l: CodeLink) => parseCodeHash(codeHref(l));
@@ -139,5 +139,50 @@ describe("windowing", () => {
     expect(folders("a/b/c.ts")).toEqual(["a", "a/b"]);
     expect(folders("c.ts")).toEqual([]);
     expect(folders(undefined)).toEqual([]);
+  });
+});
+
+describe("problem citations", () => {
+
+  test("path:line and path:line-line, each once, in order; plain paths aren't citations", () => {
+    const detail = "error at site/src/feed.ts:12: boom\n  from src/app/main.tsx:30-41, and again site/src/feed.ts:12.\nsee README.md and feed.ts:7 (x.ts:5-2)";
+    expect(citations(detail).map((c) => [c.text, c.path, c.lines])).toEqual([
+      ["site/src/feed.ts:12", "site/src/feed.ts", [12, 12]],
+      ["src/app/main.tsx:30-41", "src/app/main.tsx", [30, 41]],
+      ["feed.ts:7", "feed.ts", [7, 7]],
+      ["x.ts:5-2", "x.ts", [2, 5]],
+    ]);
+    expect(citations("no lines in src/a.ts or at a.ts:0 or 12:30")).toEqual([]);
+    expect(citations("../etc/passwd:1 /abs/a.ts:2").map((c) => c.path)).toEqual(["abs/a.ts"]);
+  });
+
+  test("the path rule is the one briefs use", () => {
+    expect(citedPaths("Changed site/src/feed.ts:12, and README.md.")).toEqual(["site/src/feed.ts", "README.md"]);
+    for (const c of citations("site/src/feed.ts:12 and a.ts:3")) expect(citedPaths(c.text)).toEqual([c.path]);
+  });
+
+  test("a cited path's repo: its folder, or the project's only repo", () => {
+    expect(citedRepo("site/src/a.ts", ["you/site", "you/api"])).toEqual({ repo: "you/site", path: "src/a.ts" });
+    expect(citedRepo("api/a.ts", ["you/site", "you/api"])).toEqual({ repo: "you/api", path: "a.ts" });
+    expect(citedRepo("src/a.ts", ["you/site", "you/api"])).toBeNull();
+    expect(citedRepo("src/a.ts", ["you/site"])).toEqual({ repo: "you/site", path: "src/a.ts" });
+    expect(citedRepo("site/a.ts", ["you/site"])).toEqual({ repo: "you/site", path: "a.ts" });
+  });
+
+  test("a citation opens at the run's head when Forge knows it, else the default branch", () => {
+    const [c] = citations("failed at site/src/feed.ts:12-14");
+    const repos = ["you/site", "you/api"];
+    const head = citationLink("p", c!, repos, { "you/site": "abc123" }, { "you/site": "main" })!;
+    expect(head).toEqual({ project: "p", repo: "you/site", rev: "abc123", path: "src/feed.ts", lines: [12, 14] });
+    expect(codeHref(head)).toBe("#/code/p/you%2Fsite/abc123/src/feed.ts?L=12-14");
+    expect(citationLink("p", c!, repos, {}, { "you/site": "main" })?.rev).toBe("main");
+    expect(citationLink("p", c!, repos, {}, {})).toBeNull();
+    expect(citationLink("p", citations("src/x.ts:1")[0]!, repos, {}, { "you/site": "main" })).toBeNull();
+  });
+
+  test("a quiz cite opens at its rev, else the default branch, with its lines", () => {
+    expect(citeLink("p", { repo: "o/r", path: "a/b.ts", lines: [3, 9], rev: "v1" }, { "o/r": "main" })).toEqual({ project: "p", repo: "o/r", rev: "v1", path: "a/b.ts", lines: [3, 9] });
+    expect(citeLink("p", { repo: "o/r", path: "a/b.ts" }, { "o/r": "main" })).toEqual({ project: "p", repo: "o/r", rev: "main", path: "a/b.ts" });
+    expect(citeLink("p", { repo: "o/r", path: "a/b.ts" }, {})).toBeNull();
   });
 });

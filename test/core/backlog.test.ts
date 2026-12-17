@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { FakeAgent } from "../../src/agents/fake";
 import { addToBacklog, BacklogError, checkFields, editItem, park, promote, promotedSpec, revisitDue } from "../../src/core/backlog";
 import { claimNext, Loop } from "../../src/core/loop";
+import { recordPr } from "../../src/core/prs";
+import { startRun } from "../../src/core/runs";
 import { addIdea, getTicket, planOf, sendBack, setSpec, specOf, transition, TransitionError } from "../../src/core/tickets";
 import { FakeGitHubClient } from "../../src/git/github";
 import { FakeRunner } from "../../src/runner/fake";
@@ -38,6 +40,19 @@ describe("the backlog", () => {
     const s = await makeToyForge();
     const a = addToBacklog(s.db, "", "A podcast feed");
     expect(promote(s.db, a.id)).toMatchObject({ type: "idea", state: "queued" });
+  });
+
+  test("promoting an item whose PRs all merged makes it done, not an epic to plan again", async () => {
+    const s = await makeToyForge();
+    const run = startRun(s.db, s.ticketId, "implement");
+    recordPr(s.db, { ticketId: s.ticketId, runId: run.id, repo: "you/site", number: 61, url: "u" });
+    transition(s.db, s.ticketId, "needs_you", "the agent made no commits");
+    park(s.db, s.ticketId, {});
+    // As for #29 on validator: merged on GitHub while it sat in the backlog.
+    s.db.run("UPDATE prs SET state = 'merged'");
+    const p = promote(s.db, s.ticketId, "owner@example.com");
+    expect(p).toMatchObject({ type: "ticket", state: "done", reason: "its pull request was already merged on GitHub", spec: null });
+    expect(claimNext(s.db, s.config, () => 5)).toBeNull();
   });
 
   test("promoting a project's item makes it an epic for planning, with its notes and links in the spec", async () => {

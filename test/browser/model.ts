@@ -20,7 +20,7 @@ interface Real {
 }
 type Cmd = fc.AsyncCommand<Model, Real>;
 
-const VIEWS = ["Needs you", "Running", "Queued", "Backlog", "Problems", "Usage", "Schedules", "Settings", "forge", "site"] as const;
+const VIEWS = ["Needs you", "Work", "Epics", "History", "Problems", "Usage", "Schedules", "Settings", "forge", "site"] as const;
 const ACTIONS = ["Approve", "Send back", "Park", "Reject", "Promote", "Drop", "Run next", "Remove", "Stop", "Can't do", "Done", "Create project…"] as const;
 
 /** Every ticket's state, to see what an action changed. */
@@ -46,10 +46,10 @@ class Nav implements Cmd {
       const tab = p.locator("nav.phone-nav [role=tab]", { hasText: this.view });
       if ((await tab.count()) > 0) await tab.first().click();
       else {
-        const value = this.view === "forge" || this.view === "site" ? `p:${this.view}` : this.view.toLowerCase().replace(" ", "_");
+        const label = this.view === "forge" || this.view === "site" ? `Project: ${this.view}` : this.view;
         const back = p.getByRole("button", { name: /^Back/ });
         if (await back.isVisible().catch(() => false)) await back.click();
-        await p.getByRole("combobox", { name: "More" }).selectOption(value).catch(() => {});
+        await p.getByRole("combobox", { name: "More" }).selectOption({ label }).catch(() => {});
       }
     } else {
       await p.getByRole("navigation", { name: "Sidebar" }).getByRole("button", { name: new RegExp(`^${this.view}\\b`) }).first().click();

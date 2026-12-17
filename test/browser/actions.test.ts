@@ -127,9 +127,73 @@ describe.skipIf(!BROWSER)("the owner's actions in the browser", () => {
     async () => {
       const app = await openApp();
       try {
-        await openItem(app, "Running", "Show each check on one line");
+        await openItem(app, "Work", "Show each check on one line");
         await app.page.getByRole("button", { name: "Stop", exact: true }).click();
         await until(app, () => stateOf(app, app.forge.ids.running) === "needs_you");
+        await checkPage(app);
+      } finally {
+        await app.close();
+      }
+    },
+    T,
+  );
+
+  test(
+    "an epic's ticket links open each ticket where it lives; Back and reloading keep your place",
+    async () => {
+      const app = await openApp();
+      try {
+        const { page } = app;
+        await page.getByRole("navigation", { name: "Sidebar" }).getByRole("button", { name: /^Epics/ }).click();
+        await page.getByRole("button", { name: /^All$/ }).click();
+        await page.getByRole("button", { name: /^Readable check results/ }).click();
+        await page.getByText("2 of 3 finished").first().waitFor();
+        // A parked ticket opens in Work's backlog; a finished one in History.
+        await page.locator(".waves").getByRole("link", { name: "#13" }).click();
+        await page.getByRole("heading", { name: "Document check results" }).waitFor();
+        expect(page.url()).toContain("#/work?show=backlog&t=13");
+        await page.goBack();
+        await page.locator(".waves").getByRole("link", { name: "#11" }).click();
+        await page.getByRole("heading", { name: "Store each check's result" }).waitFor();
+        expect(page.url()).toContain("#/history?t=11");
+        await page.reload();
+        await page.getByRole("heading", { name: "Store each check's result" }).waitFor();
+        await checkPage(app);
+      } finally {
+        await app.close();
+      }
+    },
+    T,
+  );
+
+  test(
+    "plan an epic from quick entry, and edit a queued ticket: what it reads and what it starts after",
+    async () => {
+      const app = await openApp();
+      try {
+        const { page, forge } = app;
+        const row = (title: string) => forge.db.query<{ id: number; type: string; state: string; depends_on: string; body: string }, [string]>("SELECT * FROM tickets WHERE title = ?").get(title);
+        await page.getByRole("navigation", { name: "Sidebar" }).getByRole("button", { name: /^Work/ }).click();
+        await page.getByRole("button", { name: "New ticket" }).click();
+        await page.getByRole("textbox", { name: "New ticket" }).fill("Dark mode for the docs\nEvery docs page, following the reader's setting.");
+        await page.getByLabel("Project").selectOption("site");
+        await page.getByLabel("Add as").selectOption("epic");
+        await page.getByRole("button", { name: "Plan it" }).click();
+        await until(app, () => row("Dark mode for the docs")?.type === "epic" && row("Dark mode for the docs")?.state === "queued");
+
+        const ticket = forge.ids.queued[0]!;
+        await page.getByRole("button", { name: /^Remove the stopgap CLI commands/ }).click();
+        await page.locator(".toolbar").getByRole("button", { name: "Edit", exact: true }).click();
+        await page.getByLabel("What the agent reads").fill("Delete forge tickets and forge stop; the app does both.");
+        await page.getByLabel("Starts after").fill("#abc");
+        await page.getByRole("button", { name: "Save" }).click();
+        await page.getByText("ticket numbers only").waitFor();
+        await page.getByLabel("Starts after").fill(`#${forge.ids.running}`);
+        await page.getByRole("button", { name: "Save" }).click();
+        await until(app, () => row("Remove the stopgap CLI commands")?.depends_on === `[${forge.ids.running}]`);
+        expect(row("Remove the stopgap CLI commands")?.body).toBe("Delete forge tickets and forge stop; the app does both.");
+        await page.getByText(`Waiting for #${forge.ids.running}`).waitFor();
+        expect(ticket).toBe(row("Remove the stopgap CLI commands")!.id);
         await checkPage(app);
       } finally {
         await app.close();

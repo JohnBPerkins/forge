@@ -118,8 +118,128 @@ describe("admin API: the main window", () => {
     const next = addTicket(db, { project: "toy", title: "next" }).id;
     db.run("UPDATE tickets SET depends_on = ? WHERE id = ?", [JSON.stringify([first, done]), next]);
     const b = await a.board();
-    expect(b.items.find((i) => i.id === next)?.waiting_for).toEqual([{ id: first, state: "parked", title: "first" }]);
+    expect(b.items.find((i) => i.id === next)?.waiting_for).toEqual([{ id: first, state: "parked", title: "first", paths: [] }]);
     expect(b.items.find((i) => i.title === "Say hello")?.waiting_for).toEqual([]);
+  });
+
+  test("a queued ticket says which running ticket changes the same files, and which files", async () => {
+    const a = await api();
+    const { db } = a.forge;
+    const withPaths = (title: string, p: string[]) => {
+      const id = addTicket(db, { project: "toy", title }).id;
+      db.run("UPDATE tickets SET paths = ? WHERE id = ?", [JSON.stringify(p), id]);
+      return id;
+    };
+    // As #31 and #33 on validator: different work, one docs file in common.
+    const screen = withPaths("screen", ["forge/src/app/code.tsx", "forge/docs/code-viewer.md"]);
+    transition(db, screen, "running");
+    const nav = withPaths("nav", ["forge/src/core/nav.ts", "forge/docs/code-viewer.md"]);
+    const apart = withPaths("apart", ["forge/src/core/other.ts"]);
+    // Both a dependency and a clash: listed once, as the dependency.
+    const after = withPaths("after", ["forge/src/app/code.tsx"]);
+    db.run("UPDATE tickets SET depends_on = ? WHERE id = ?", [JSON.stringify([screen]), after]);
+    const b = await a.board();
+    expect(b.items.find((i) => i.id === nav)?.waiting_for).toEqual([{ id: screen, state: "running", title: "screen", paths: ["forge/docs/code-viewer.md"] }]);
+    expect(b.items.find((i) => i.id === apart)?.waiting_for).toEqual([]);
+    expect(b.items.find((i) => i.id === after)?.waiting_for).toEqual([{ id: screen, state: "running", title: "screen", paths: [] }]);
+  });
+
+  test("History lists finished tickets newest first, with how each ended, and finds them by number or words", async () => {
+    const a = await api();
+    const { db } = a.forge;
+    const finish = (title: string, at: string, pr?: { number: number; merged: boolean }) => {
+      const id = addTicket(db, { project: "toy", title }).id;
+      transition(db, id, "running");
+      if (pr !== undefined) {
+        const run = startRun(db, id, "implement");
+        db.run("UPDATE runs SET state = 'succeeded', started_at = '2026-12-01T10:00:00.000Z', ended_at = '2026-12-01T10:12:00.000Z' WHERE id = ?", [run.id]);
+        db.run("INSERT INTO spend (at, project, ticket_id, run_id, stage, model, api_cost_usd) VALUES ('x', 'toy', ?, ?, 'implement', 'm', 0.5)", [id, run.id]);
+        recordPr(db, { ticketId: id, runId: run.id, repo: "you/toy", number: pr.number, url: `https://github.com/you/toy/pull/${pr.number}` });
+        if (pr.merged) db.run("UPDATE prs SET state = 'merged' WHERE number = ?", [pr.number]);
+      }
+      transition(db, id, "done");
+      db.run("UPDATE tickets SET updated_at = ? WHERE id = ?", [at, id]);
+      return id;
+    };
+    const merged = finish("Add the feed", "2026-12-02T00:00:00.000Z", { number: 7, merged: true });
+    finish("Still in review", "2026-12-03T00:00:00.000Z", { number: 8, merged: false }); // its PR is open: Needs you, not History
+    const rejected = addTicket(db, { project: "toy", title: "Rename everything" }).id;
+    transition(db, rejected, "closed", "Rejected");
+    db.run("UPDATE tickets SET updated_at = '2026-12-04T00:00:00.000Z' WHERE id = ?", [rejected]);
+
+    type H = { rows: { id: number; outcome: string; runs: number; minutes: number; spend_usd: number; prs: unknown[] }[]; more: boolean };
+    const all = await a.get<H>("/api/history");
+    expect(all.rows.map((r) => [r.id, r.outcome])).toEqual([
+      [rejected, "closed"],
+      [merged, "merged"],
+    ]);
+    expect(all.rows[1]).toMatchObject({ runs: 1, minutes: 12, spend_usd: 0.5 });
+    expect(all.more).toBe(false);
+    expect((await a.get<H>("/api/history?q=feed")).rows.map((r) => r.id)).toEqual([merged]);
+    expect((await a.get<H>(`/api/history?q=%23${merged}`)).rows.map((r) => r.id)).toEqual([merged]);
+    expect((await a.get<H>("/api/history?q=100%25")).rows).toEqual([]);
+    expect((await a.get<H>("/api/history?project=other")).rows).toEqual([]);
+
+    // Finished work isn't on the board, but its page still opens, with nothing to do.
+    expect((await a.board()).items.some((i) => i.id === merged)).toBe(false);
+    expect((await a.get<TicketDetail>(`/api/tickets/${merged}`)).item.kind).toBe("done");
+    expect((await a.get<TicketDetail>(`/api/tickets/${rejected}`)).item.kind).toBe("closed");
+  });
+
+  test("a ticket added after another, edited while queued; its page says what it starts after, what it unblocks, and each run's spend", async () => {
+    const a = await api();
+    const { db } = a.forge;
+    const first = (await a.call("POST", "/api/tickets", { project: "toy", title: "first" })).body.ticket as { id: number };
+    const added = await a.call("POST", "/api/tickets", { project: "toy", title: "second", after: [first.id] });
+    expect(added.status).toBe(201);
+    const second = (added.body.ticket as { id: number }).id;
+    expect((await a.call("POST", "/api/tickets", { project: "toy", title: "x", after: ["1"] })).status).toBe(400);
+
+    const edited = await a.call("PUT", `/api/tickets/${second}`, { title: "Second, renamed", body: "More detail.", accept: null });
+    expect(edited.status).toBe(200);
+    expect(edited.body.ticket).toMatchObject({ title: "Second, renamed", body: "More detail.", accept: null });
+    expect((await a.call("PUT", `/api/tickets/${first.id}`, { after: [second] })).status).toBe(400); // neither would start
+    expect((await a.call("PUT", `/api/tickets/${a.forge.ticketId}`, { title: "running" })).status).toBe(409);
+
+    const run = startRun(db, first.id, "implement");
+    db.run("INSERT INTO spend (at, project, ticket_id, run_id, stage, model, api_cost_usd) VALUES ('x', 'toy', ?, ?, 'implement', 'm', 0.3)", [first.id, run.id]);
+    const d1 = await a.get<TicketDetail>(`/api/tickets/${first.id}`);
+    expect(d1.unblocks).toEqual([{ id: second, title: "Second, renamed", state: "queued" }]);
+    expect(d1.runs.map((r) => r.spend_usd)).toEqual([0.3]);
+    const d2 = await a.get<TicketDetail>(`/api/tickets/${second}`);
+    expect(d2.after).toEqual([{ id: first.id, title: "first", state: "queued" }]);
+    expect(d2.history.at(-1)?.text).toEqual(["edited by you: title, body"]);
+  });
+
+  test("Epics lists each epic with its tickets in waves, how many are finished, and which wave is next", async () => {
+    const a = await api();
+    const { db } = a.forge;
+    const epic = addTicket(db, { project: "toy", title: "Code viewer" }).id;
+    db.run("UPDATE tickets SET type = 'epic' WHERE id = ?", [epic]);
+    transition(db, epic, "running");
+    transition(db, epic, "done", "approved");
+    const child = (title: string, p: string[], deps: number[]) => {
+      const id = addTicket(db, { project: "toy", title }).id;
+      db.run("UPDATE tickets SET parent_id = ?, paths = ?, depends_on = ? WHERE id = ?", [epic, JSON.stringify(p), JSON.stringify(deps), id]);
+      return id;
+    };
+    const core = child("core", ["toy/src/core.ts"], []);
+    const api2 = child("api", ["toy/src/api.ts"], []);
+    const screen = child("screen", ["toy/src/screen.tsx", "toy/docs/a.md"], [core]);
+    const docs = child("docs", ["toy/docs/a.md"], [api2]); // shares a doc with screen: a wave later
+    transition(db, core, "running");
+    transition(db, core, "done");
+
+    type E = { epics: { id: number; phase: string; finished: number; waves: number; wave_now: number | null; children: { id: number; wave: number; kind: string }[] }[] };
+    const [e] = (await a.get<E>("/api/epics")).epics;
+    expect(e).toMatchObject({ id: epic, phase: "building", finished: 1, waves: 3, wave_now: 0 });
+    expect(e!.children.map((c) => [c.id, c.wave, c.kind])).toEqual([
+      [core, 0, "done"],
+      [api2, 0, "queued"],
+      [screen, 1, "queued"],
+      [docs, 2, "queued"],
+    ]);
+    expect((await a.get<E>("/api/epics?project=other")).epics).toEqual([]);
   });
 
   test("the board sorts tickets into Needs you, Running and Queued, with each project's count", async () => {

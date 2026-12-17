@@ -21,6 +21,7 @@ import { runLogAfter } from "../core/runlog";
 import { addToBacklog, BacklogError, checkFields, editItem, park, promote } from "../core/backlog";
 import { approveEpic, EpicError } from "../core/epics";
 import { listProblems, noteProblem, occurrences, ProblemError, setProblemStatus, type ProblemStatus } from "../core/problems";
+import { runHeads } from "../core/provenance";
 import type { HealthMonitor } from "../core/health";
 import { checkPassphrase, hasPassphrase, MAX_SANDBOXES, reviewBudget, sandboxesAtOnce, setPassphrase, setReviewBudget, setSandboxesAtOnce, SettingsError } from "../core/settings";
 import { markSeen, unseenSummary } from "../core/summaries";
@@ -31,7 +32,7 @@ import { fireJob, loadJobs, setJobPaused } from "../core/jobs";
 import { hostname } from "node:os";
 import { loosens, StepUp, StepUpRequired } from "./step-up";
 import { DeferError, deferDecision, focusQueue, isDecisionKind, recordReview } from "../core/focus";
-import { addIdea, addTicket, answerOwnerStep, getTicket, listTickets, ownerStepOf, planOf, runNext, sendBack, transition, TransitionError } from "../core/tickets";
+import { addIdea, addTicket, answerOwnerStep, editQueued, getTicket, listTickets, ownerStepOf, planOf, runNext, sendBack, TicketEditError, transition, TransitionError } from "../core/tickets";
 import { scanText } from "../checks/secret-scan";
 import { checkProject } from "../checks/repo-check";
 import type { GitHubClient } from "../git/github";
@@ -46,7 +47,7 @@ import { NewRepoError } from "../git/new-repo";
 import type { NewRepos } from "../core/config";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
 import { limitsResponse, savePlanPrice, UsageRequestError, usageResponse } from "./usage";
-import { board, ticketDetail } from "./views";
+import { board, epics, history, ticketDetail } from "./views";
 import { codeRoutes } from "./code";
 import type { CodeGit } from "../core/code";
 import { hostCodeGit } from "../git/code-git";
@@ -164,6 +165,22 @@ function str(b: Record<string, unknown>, key: string, required: boolean): string
   return v;
 }
 
+/** A string field that may be empty, or undefined when absent. */
+function anyText(b: Record<string, unknown>, key: string): string | undefined {
+  const v = b[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== "string") throw new HttpError(400, `"${key}" must be a string`);
+  return v;
+}
+
+/** A list of ticket ids, or undefined when absent. */
+function ids(b: Record<string, unknown>, key: string): number[] | undefined {
+  const v = b[key];
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || !v.every((x) => Number.isInteger(x) && (x as number) > 0)) throw new HttpError(400, `"${key}" must be a list of ticket numbers`);
+  return v as number[];
+}
+
 type Handler = (req: Request, url: URL, login: string, m: RegExpExecArray, server?: Server<undefined>) => Response | Promise<Response>;
 
 export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<undefined>) => Promise<Response> {
@@ -196,6 +213,15 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
     ["GET", /^\/api\/tickets$/, () => json({ tickets: listTickets(db) })],
     // The code viewer (backlog Ticket 30).
     ...codeRoutes({ home: deps.home, db, credentials: deps.credentials, git: deps.codeGit ?? hostCodeGit, now, ...(deps.log !== undefined && { log: deps.log }) }),
+    [
+      "GET",
+      /^\/api\/history$/,
+      (_r, url) => {
+        const offset = Number(url.searchParams.get("offset") ?? "0");
+        return json(history(db, { project: url.searchParams.get("project") ?? "", q: url.searchParams.get("q") ?? "", offset: Number.isInteger(offset) && offset > 0 ? offset : 0 }));
+      },
+    ],
+    ["GET", /^\/api\/epics$/, (_r, url) => json({ epics: epics(db, deps.home, url.searchParams.get("project") ?? "") })],
     [
       "GET",
       /^\/api\/tickets\/(\d+)$/,
@@ -285,15 +311,37 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
         // The owner allows this ticket to change CI, and says why (Phase 4 task 17).
         const ci = str(b, "ci", false);
         if (ci !== undefined) needsSignIn(login, "Letting a ticket change CI");
+        const after = ids(b, "after");
         const t = addTicket(db, {
           project,
           title: title.trim(),
           ...(text !== undefined && { body: text.trim() }),
           ...(accept !== undefined && { accept: accept.trim() }),
           ...(ci !== undefined && { ci: ci.trim() }),
+          ...(after !== undefined && { after }),
         });
         deps.control?.poke();
         return json({ ticket: t }, 201);
+      },
+    ],
+    [
+      "PUT",
+      /^\/api\/tickets\/(\d+)$/,
+      async (req, _u, _l, m) => {
+        const b = await body(req);
+        const t = ticketOr404(m[1]!);
+        const title = anyText(b, "title");
+        const what = anyText(b, "body");
+        const accept = b.accept === null ? null : anyText(b, "accept");
+        const after = ids(b, "after");
+        const edited = editQueued(db, t.id, {
+          ...(title !== undefined && { title }),
+          ...(what !== undefined && { body: what }),
+          ...(accept !== undefined && { accept }),
+          ...(after !== undefined && { after }),
+        });
+        deps.control?.poke();
+        return json({ ticket: edited });
       },
     ],
     [
@@ -710,7 +758,8 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       (_r, _u, _l, m) => {
         const p = listProblems(db).find((x) => x.id === Number(m[1]));
         if (p === undefined) throw new HttpError(404, "no such problem");
-        return json({ problem: p, occurrences: occurrences(db, p.id) });
+        // Each occurrence's run head per repo, when Forge pushed it, so citations in its detail open at that commit.
+        return json({ problem: p, occurrences: occurrences(db, p.id).map((o) => ({ ...o, heads: o.run_id === null ? {} : runHeads(db, o.run_id) })) });
       },
     ],
     [
@@ -857,6 +906,7 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       if (e instanceof DeferError) return refuse(e.message.includes("deferred") ? 409 : 400, e.message);
       if (e instanceof ProjectEditError) return refuse(e.status, e.message, e.problems);
       if (e instanceof TransitionError || e instanceof EpicError) return refuse(409, e.message);
+      if (e instanceof TicketEditError) return refuse(e.message.includes("not queued") ? 409 : 400, e.message);
       if (e instanceof BacklogError) return refuse(e.message.includes("isn't in the backlog") ? 409 : 400, e.message);
       if (e instanceof ProblemError) return refuse(e.message.includes("not found") ? 404 : 400, e.message);
       if (e instanceof ManifestError) return refuse(422, e.message, e.problems);

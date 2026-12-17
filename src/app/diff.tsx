@@ -13,6 +13,7 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import * as api from "./api";
 import { highlight, langOf, type Lang } from "./highlight";
+import { codeHref, diffLineLink } from "./code-link";
 
 type Diff = api.TicketDiff;
 type File = Diff["repos"][number]["files"][number];
@@ -196,6 +197,8 @@ function OnGitHub({ notes, loose, label }: { notes: GhNote[]; loose: GhComment[]
 /** What each table row needs to take part in commenting. */
 interface Rows {
   picked: Picked;
+  /** Whether picking a line starts a comment, or only opens its menu. */
+  commenting: boolean;
   pick: (k: Key, extend: boolean) => void;
   /** The rows to draw under a line: its comments, and the box for a new one. */
   after: (k: Key, cols: number) => ComponentChildren;
@@ -214,7 +217,7 @@ function LineButton({ k, n, rows, first }: { k: Key; n: number | null; rows: Row
       type="button"
       class="ln-btn"
       tabIndex={first ? 0 : -1}
-      aria-label={`Comment on ${k.side === "LEFT" ? "old " : ""}line ${k.line}`}
+      aria-label={`${rows.commenting ? "Comment on" : "Open"} ${k.side === "LEFT" ? "old " : ""}line ${k.line}`}
       onClick={(e) => rows.pick(k, e.shiftKey)}
       onKeyDown={(e) => {
         if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -377,7 +380,14 @@ function Split({ f, rows: cm }: { f: File; rows: Rows }) {
   );
 }
 
-function FileView(p: { ticket: number; repo: string; label: string; f: File; split: boolean; reload: () => void; cm: Commenting | undefined; current: boolean; gh: GhComment[] }) {
+/** A line's place in the code viewer: at the PR's head on the RIGHT side, its base on the LEFT, with its hunk highlighted. */
+function viewerHref(at: { project: string; repo: string; base: string; head: string }, f: File, k: Key): string | null {
+  const hunk = f.hunks.find((h) => h.lines.some((l) => keyOf(l).side === k.side && keyOf(l).line === k.line));
+  if (hunk === undefined) return null;
+  return codeHref(diffLineLink({ ...at, path: f.path, oldPath: f.oldPath, side: k.side, line: k.line, hunk: hunk.lines }));
+}
+
+function FileView(p: { ticket: number; project: string | undefined; repo: string; base: string; head: string; label: string; f: File; split: boolean; reload: () => void; cm: Commenting | undefined; current: boolean; gh: GhComment[] }) {
   const { f } = p;
   // Folded to begin with: lockfiles and generated files, and files already viewed.
   const [open, setOpen] = useState(!f.collapsed && !f.viewed);
@@ -390,8 +400,9 @@ function FileView(p: { ticket: number; repo: string; label: string; f: File; spl
   const mine = (p.cm?.comments ?? []).filter((c) => c.repo === p.repo && c.path === f.path);
   const rows: Rows = {
     picked,
+    commenting: p.cm !== undefined,
     pick: (k, extend) => {
-      if (p.cm === undefined) return;
+      if (p.cm === undefined && p.project === undefined) return;
       // Shift-click extends a pick on the same side into a range.
       if (extend && picked !== null && picked.side === k.side) setPicked({ side: k.side, start: Math.min(picked.start, k.line), end: Math.max(picked.end, k.line) });
       else setPicked({ side: k.side, start: k.line, end: k.line });
@@ -400,6 +411,7 @@ function FileView(p: { ticket: number; repo: string; label: string; f: File; spl
       const here = mine.filter((c) => c.side === k.side && c.line === k.line);
       const threads = p.gh.filter((c) => c.reply_to === null && c.side === k.side && c.line === k.line);
       const box = picked !== null && picked.side === k.side && picked.end === k.line;
+      const href = box && p.project !== undefined ? viewerHref({ project: p.project, repo: p.repo, base: p.base, head: p.head }, f, k) : null;
       if (here.length === 0 && threads.length === 0 && !box) return null;
       const where = (s: number, e: number) => `${s === e ? `line ${e}` : `lines ${s}–${e}`}${k.side === "LEFT" ? " (old)" : ""}`;
       return (
@@ -419,6 +431,16 @@ function FileView(p: { ticket: number; repo: string; label: string; f: File; spl
               </div>
             ))}
             {box && (
+              <div class="line-menu">
+                {href !== null && <a href={href}>Open in code viewer</a>}
+                {p.cm === undefined && (
+                  <button type="button" class="link-button" onClick={() => setPicked(null)}>
+                    Close
+                  </button>
+                )}
+              </div>
+            )}
+            {box && p.cm !== undefined && (
               <Composer
                 at={where(picked.start, picked.end)}
                 cancel={() => setPicked(null)}
@@ -496,7 +518,7 @@ export const typing = (e: KeyboardEvent) => {
  * files, v marks the current one viewed. `onHeads` hears each PR's head, so a
  * review is for what was shown.
  */
-export function DiffView({ ticket, phone, cm, onHeads }: { ticket: number; phone: boolean; cm?: Commenting; onHeads?: (heads: Record<string, string>) => void }) {
+export function DiffView({ ticket, project, phone, cm, onHeads }: { ticket: number; project?: string; phone: boolean; cm?: Commenting; onHeads?: (heads: Record<string, string>) => void }) {
   const [mode, setMode] = useState<"all" | "since">("all");
   const [d, setD] = useState<Diff | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -590,9 +612,9 @@ export function DiffView({ ticket, phone, cm, onHeads }: { ticket: number; phone
         </div>
       )}
       {shown.map(({ r, f }) => (
-        <FileView key={`${r.repo} ${f.path} ${f.blob}`} ticket={ticket} repo={r.repo} label={many ? `${r.dir}/` : ""} f={f} split={split && !phone} reload={load} cm={cm} current={!phone && files[at]?.f === f} gh={r.github.comments.filter((c) => c.path === f.path)} />
+        <FileView key={`${r.repo} ${f.path} ${f.blob}`} ticket={ticket} project={project} repo={r.repo} base={r.from} head={r.head} label={many ? `${r.dir}/` : ""} f={f} split={split && !phone} reload={load} cm={cm} current={!phone && files[at]?.f === f} gh={r.github.comments.filter((c) => c.path === f.path)} />
       ))}
-      {!phone && files.length > 1 && <p class="hint">j and k move between files; v marks one viewed. Click a line number to comment.</p>}
+      {!phone && files.length > 1 && <p class="hint">j and k move between files; v marks one viewed. Click a line number to comment or open it in the code viewer.</p>}
     </section>
   );
 }

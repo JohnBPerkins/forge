@@ -178,6 +178,38 @@ a:hover { color: #7db5ff; }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .empty { margin: 48px 24px; text-align: center; color: var(--text-2); line-height: 1.5; }
 
+/* A project's pages, and the list's filters and search. */
+.tabs { display: flex; gap: 2px; padding: 0 12px 8px; flex-wrap: wrap; }
+.tabs a { padding: 3px 10px; border-radius: 6px; color: var(--text-2); text-decoration: none; font-size: 12px; }
+.tabs a:hover { background: var(--hover); color: var(--text); }
+.tabs a[aria-current="page"] { background: var(--nav-on); color: var(--text); font-weight: 600; }
+.filters { display: flex; gap: 4px; align-items: center; padding: 0 12px 8px; flex-wrap: wrap; }
+.chip { padding: 2px 9px; border: 1px solid var(--group-ring); border-radius: 11px; background: transparent; color: var(--text-2); font-size: 12px; }
+.chip:hover { color: var(--text); }
+.chip[aria-pressed="true"] { background: var(--nav-on); border-color: transparent; color: var(--text); }
+.search { flex: 1 1 140px; min-width: 0; height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: var(--entry); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.link-button.more { align-self: center; margin: 10px 0; }
+.counts { list-style: none; margin: 4px 16px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.extra { margin-bottom: 18px; }
+.nav.go-to { margin-top: -30px; box-shadow: 0 0 0 1px var(--group-ring); color: var(--text-2); }
+/* ⌘K: go to a ticket, a project or a page. */
+.modal.jump { width: min(560px, 100%); align-self: flex-start; margin-top: 12vh; }
+.modal.jump input { padding: 7px 10px; border-radius: 6px; border: 1px solid var(--group-ring); background: var(--entry); color: var(--text); }
+.jump-results { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; max-height: 50vh; overflow-y: auto; }
+.jump-results a { display: flex; gap: 8px; align-items: baseline; padding: 6px 8px; border-radius: 6px; color: var(--text); text-decoration: none; }
+.jump-results a.on, .jump-results a:hover { background: var(--accent); color: #ffffff; }
+.jump-results a.on .dim, .jump-results a:hover .dim { color: rgba(255, 255, 255, 0.9); }
+.jump-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runs { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.note-box.edit input { width: 100%; padding: 4px 6px; border: 0; border-radius: 5px; background: var(--entry); color: var(--text); }
+.note-box.edit textarea { padding: 4px 6px; border-radius: 5px; background: var(--entry); resize: vertical; }
+.note-box.edit textarea:focus-visible { outline: 3px solid var(--focus); }
+/* An epic's waves: each wave's tickets, with where each one is. */
+.waves { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.waves ul { margin: 2px 0 0; padding-left: 16px; }
+.waves li li { margin: 2px 0; color: var(--text-soft); }
+.state { font-size: 11px; color: var(--text-2); }
+
 /* Quick entry */
 .entry {
   margin: 0 10px 8px;
@@ -559,6 +591,9 @@ input.narrow { width: 4em; }
 .gh-block { display: flex; flex-direction: column; gap: 8px; }
 .comment-box textarea { width: 100%; }
 .comment-actions { display: flex; gap: 6px; }
+/* A picked line's menu (Ticket 36): open it in the code viewer. Cited code under problems and missed quiz questions. */
+.line-menu { display: flex; gap: 12px; align-items: baseline; padding: 4px 0; }
+.cites a { overflow-wrap: anywhere; }
 .diff-file.current { box-shadow: 0 0 0 1px var(--accent); }
 .mono { font-family: var(--mono); letter-spacing: 0.05em; }
 .hl-kw { color: #c792ea; }
@@ -599,4 +634,40 @@ input.narrow { width: 4em; }
 .code-hit { font-family: var(--mono); font-size: 12px; overflow: hidden; }
 .code-hit:hover { background: var(--hover); }
 .code-hit .code-ln { --ln-w: 7ch; background: transparent; position: static; }
+/* Navigation (Ticket 34): symbols from the index, a context menu, and the definitions or references panel under the file. */
+.code-text .sym { cursor: pointer; }
+.code-text .sym:hover { text-decoration: underline dotted; text-underline-offset: 2px; }
+.code-text .sym.def { font-weight: 600; }
+.code-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; min-width: 190px; padding: 4px; border-radius: 8px; border: 1px solid var(--group-ring); background: var(--entry); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); }
+.code-menu button { all: unset; display: flex; justify-content: space-between; gap: 16px; padding: 5px 10px; border-radius: 5px; font-size: 13px; color: var(--text); cursor: pointer; }
+.code-menu button:hover, .code-menu button:focus-visible { background: var(--hover); }
+.code-menu kbd { font-family: var(--mono); font-size: 11px; color: var(--text-2); }
+.code-nav { flex: 0 1 auto; max-height: 42%; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--divider); }
+.code-nav-head { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--divider); }
+.code-nav-head h2 { margin: 0; flex: 1 1 auto; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-nav-note { font-size: 12px; white-space: nowrap; }
+.code-nav-body { min-height: 0; overflow: auto; padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 8px; }
+.code-nav-body p { margin: 0; }
+.code-picks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.code-picks a { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 8px; border-radius: 5px; color: var(--text); text-decoration: none; font-size: 12px; }
+.code-picks a:hover, .code-picks a:focus-visible { background: var(--hover); }
+.code-pick-label { font-family: var(--mono); }
+/* Blame (Ticket 35): a gutter of commit groups left of the line numbers, and the card that says why lines are here. */
+.code-blame-toggle { margin-left: auto; }
+.blamed { --bl-w: 30ch; }
+.blamed .code-ln { left: var(--bl-w); }
+.code-blame { all: unset; flex: 0 0 auto; position: sticky; left: 0; z-index: 1; width: var(--bl-w); padding: 0 8px; overflow: hidden; text-overflow: ellipsis; color: var(--log-time); background: var(--log-bg); border-right: 1px solid var(--divider); cursor: pointer; }
+.code-blame.first { box-shadow: inset 0 1px var(--divider); color: var(--text-2); }
+.code-blame.forge.first { color: var(--accent-icon); }
+.code-blame:hover, .code-blame:focus-visible, .picked .code-blame { background: var(--hover); }
+.blame-links { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; }
+.code-nav-body .link-button { align-self: auto; }
+.link-button.on { color: var(--text); text-decoration: underline; }
+.blame-more { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.blame-more ol { margin: 0; padding-left: 20px; }
+.blame-text { margin: 0; white-space: pre-wrap; font-size: 12px; }
+.blame-log { max-height: 240px; }
+.blame-brief { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+.blame-brief dt { color: var(--text-2); }
+.blame-brief dd { margin: 0; white-space: pre-wrap; }
 .window.phone .list.code-side, .window.phone .detail.code-main { height: calc(100dvh - 92px); position: static; }

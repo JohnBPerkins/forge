@@ -5,7 +5,7 @@ import type { OwnerStep, PlannedEpic, PlannedTicket, Spec } from "../core/result
 import type { Occurrence, Problem, ProblemStatus } from "../core/problems";
 import type { Pause, Spent } from "../core/caps";
 import type { DiffLine, ProjectDetail as ProjectFile } from "../server/projects";
-import type { Board, Item, TicketDetail } from "../server/views";
+import type { Board, EpicPhase, EpicView, HistoryRow, Item, TicketDetail } from "../server/views";
 import type { Decision, DecisionKind, FocusQueue } from "../core/focus";
 import type { ArtifactRow, QuizResult, QuizView, Report } from "../core/artifacts";
 import type { JobView, Suggestion } from "../core/schedules";
@@ -17,7 +17,9 @@ import type { Period } from "../core/usage-time";
 import type { LimitsResponse, PlanPriceResponse, UsageResponse } from "../server/usage";
 import type { CodeBlameResponse, CodeFileResponse, CodeRepo, CodeReposResponse, CodeSearchFile, CodeSearchRepo, CodeSearchResponse, CodeTreeResponse } from "../server/code";
 import type { BlameRange, Ref, TreeEntry } from "../core/code";
+import type { NavDefinition, NavSymbol } from "./code-nav";
 
+export type { EpicPhase, EpicView, HistoryRow };
 export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedEpic, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
 export type { Decision, DecisionKind, FocusQueue };
 export type { ArtifactRow, QuizResult, QuizView, Report };
@@ -69,10 +71,18 @@ const post = <T,>(path: string, body?: unknown) => call<T>("POST", path, body);
 export const me = () => get<{ login: string }>("/api/me");
 export const board = () => get<Board>("/api/board");
 export const ticket = (id: number) => get<TicketDetail>(`/api/tickets/${id}`);
+const scoped = (project: string | null) => (project === null ? "" : `project=${encodeURIComponent(project)}`);
+/** Every epic, or a project's, with its tickets in waves. */
+export const epics = async (project: string | null) => (await get<{ epics: EpicView[] }>(`/api/epics?${scoped(project)}`)).epics;
+/** Finished tickets, newest first, a page at a time. */
+export const history = (project: string | null, q: string, offset: number) =>
+  get<{ rows: HistoryRow[]; more: boolean }>(`/api/history?${scoped(project)}&q=${encodeURIComponent(q)}&offset=${offset}`);
 export const runLog = async (runId: number, after: number) => (await get<{ lines: LogLine[] }>(`/api/runs/${runId}/log?after=${after}`)).lines;
 export const project = (name: string) => get<ProjectDetail>(`/api/projects/${encodeURIComponent(name)}`);
 
-export const addTicket = (t: { project: string; title: string; body?: string; accept?: string; ci?: string }) => post<{ ticket: Ticket }>("/api/tickets", t);
+export const addTicket = (t: { project: string; title: string; body?: string; accept?: string; ci?: string; after?: number[] }) => post<{ ticket: Ticket }>("/api/tickets", t);
+/** Change a queued ticket: its title, what the agent reads, its acceptance command, what it starts after. */
+export const editTicket = (id: number, f: { title?: string; body?: string; accept?: string | null; after?: number[] }) => call<{ ticket: Ticket }>("PUT", `/api/tickets/${id}`, f);
 export const addIdea = (text: string) => post<{ ticket: Ticket }>("/api/ideas", { text });
 export const sendBack = (id: number, note: string) => post(`/api/tickets/${id}/send-back`, { note });
 /** Typed artifacts (Phase 4 task 7): a quiz comes shuffled and without its key. */
@@ -155,7 +165,8 @@ export const drop = (id: number) => post(`/api/tickets/${id}/drop`);
 export const editBacklog = (id: number, f: { why?: string | null; size?: "S" | "M" | "L" | null; priority?: number; tags?: string[]; revisit_on?: string | null }) =>
   post<{ ticket: Ticket }>(`/api/tickets/${id}/backlog`, f);
 export const problems = () => get<{ problems: Problem[] }>("/api/problems");
-export const problem = (id: number) => get<{ problem: Problem; occurrences: Occurrence[] }>(`/api/problems/${id}`);
+/** A problem and its occurrences; `heads` is each occurrence run's head per repo, when Forge pushed it. */
+export const problem = (id: number) => get<{ problem: Problem; occurrences: (Occurrence & { heads: Record<string, string> })[] }>(`/api/problems/${id}`);
 export const noteProblem = (project: string, title: string, detail: string) => post<{ problem: Problem }>("/api/problems", { project, title, detail });
 export const problemStatus = (id: number, status: ProblemStatus, note: string | null) => post<{ problem: Problem }>(`/api/problems/${id}/status`, { status, note });
 export const addToBacklog = (project: string, text: string) => post<{ ticket: Ticket }>("/api/backlog", { project, text });
@@ -200,6 +211,21 @@ export const codeSearch = (project: string, s: CodeSearchQuery) => {
   for (const [repo, rev] of Object.entries(s.revs ?? {})) qs.set(`rev.${repo}`, rev);
   return get<CodeSearchResponse>(`/api/code/${encodeURIComponent(project)}/search?${qs.toString()}`);
 };
+/** Navigation (Ticket 33's routes): while the commit is still being indexed, each answers `{ indexing: true, sha }`; ask again. */
+export interface CodeIndexing {
+  indexing: true;
+  sha: string;
+}
+export type CodeSymbolsResponse = { sha: string; path: string; blob: string | null; symbols: NavSymbol[] } | CodeIndexing;
+export type CodeDefinitionResponse = { sha: string; name: string; definitions: NavDefinition[]; truncated: boolean; partial: boolean; pending: string[] } | CodeIndexing;
+export type CodeReferencesResponse = { sha: string; name: string; files: { path: string; references: NavSymbol[] }[]; truncated: boolean; partial: boolean } | CodeIndexing;
+/** A file's symbols, or only those under `line`:`col` (1-based). */
+export const codeSymbols = (project: string, repo: string, rev: string | undefined, path: string, line?: number, col?: number) =>
+  get<CodeSymbolsResponse>(codeRepoPath(project, repo, "symbols", { rev, path, line: line?.toString(), col: col?.toString() }));
+/** Definitions of `name`, best first; `path` is the file asking, which ranks its own and its imports' first. */
+export const codeDefinition = (project: string, repo: string, rev: string | undefined, name: string, path?: string) =>
+  get<CodeDefinitionResponse>(codeRepoPath(project, repo, "definition", { rev, name, path }));
+export const codeReferences = (project: string, repo: string, rev: string | undefined, name: string) => get<CodeReferencesResponse>(codeRepoPath(project, repo, "references", { rev, name }));
 export const limits = () => get<LimitsResponse>("/api/usage/limits");
 export const usage = (period: Period, project?: string) =>
   get<UsageResponse>(`/api/usage?period=${period}${project !== undefined && project !== "" ? `&project=${encodeURIComponent(project)}` : ""}`);

@@ -117,18 +117,91 @@ export interface NewTicket {
   accept?: string;
   /** The owner allows it to change CI, and why (Phase 4 task 17). */
   ci?: string;
+  /** Tickets (or epics) it starts after: each must be done (an epic, landed) first. */
+  after?: number[];
+}
+
+/** A change the owner asked for that Forge won't make: a bad dependency, or a ticket that can't be edited now. */
+export class TicketEditError extends Error {
+  override name = "TicketEditError";
+}
+
+/**
+ * Check what a ticket in `project` may start after: tickets that exist, in
+ * the same project, not closed (it would never start), and not waiting on
+ * `self` (it would never start either).
+ */
+export function checkAfter(db: Db, project: string, after: number[], self?: number): number[] {
+  const ids = [...new Set(after)];
+  for (const id of ids) {
+    const t = getTicket(db, id);
+    if (t === null) throw new TicketEditError(`there's no ticket #${id}`);
+    if (id === self) throw new TicketEditError(`#${id} can't start after itself`);
+    if (t.project !== project) throw new TicketEditError(`#${id} is in ${t.project === NO_PROJECT ? "no project" : t.project}, not ${project}`);
+    if (t.state === "closed") throw new TicketEditError(`#${id} is closed, so this would never start`);
+    if (self !== undefined && waitsOn(db, id, self)) throw new TicketEditError(`#${id} already waits for #${self}, so neither would start`);
+  }
+  return ids;
+}
+
+/** Whether ticket `id` waits, directly or not, for `target`. */
+function waitsOn(db: Db, id: number, target: number, seen = new Set<number>()): boolean {
+  if (seen.has(id)) return false;
+  seen.add(id);
+  const t = getTicket(db, id);
+  return t !== null && (JSON.parse(t.depends_on) as number[]).some((d) => d === target || waitsOn(db, d, target, seen));
 }
 
 export function addTicket(db: Db, t: NewTicket, at: Date = new Date()): Ticket {
   const now = at.toISOString();
   return db.transaction(() => {
+    const after = t.after === undefined ? [] : checkAfter(db, t.project, t.after);
     const row = db
-      .query<Ticket, [string, string, string, string | null, string | null, string, string]>(
-        `INSERT INTO tickets (project, title, body, accept, ci, state, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?) RETURNING *`,
+      .query<Ticket, [string, string, string, string | null, string | null, string, string, string]>(
+        `INSERT INTO tickets (project, title, body, accept, ci, depends_on, state, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?) RETURNING *`,
       )
-      .get(t.project, t.title, t.body ?? "", t.accept ?? null, t.ci ?? null, now, now) as Ticket;
-    recordEvent(db, { kind: "ticket.added", ticketId: row.id, data: { project: t.project, title: t.title, ...(t.ci !== undefined && { ci: t.ci }) } }, at);
+      .get(t.project, t.title, t.body ?? "", t.accept ?? null, t.ci ?? null, JSON.stringify(after), now, now) as Ticket;
+    recordEvent(db, { kind: "ticket.added", ticketId: row.id, data: { project: t.project, title: t.title, ...(t.ci !== undefined && { ci: t.ci }), ...(after.length > 0 && { after }) } }, at);
+    return row;
+  })();
+}
+
+export interface TicketEdit {
+  title?: string;
+  body?: string;
+  accept?: string | null;
+  after?: number[];
+}
+
+/**
+ * Change a queued ticket before an agent picks it up: its title, what the
+ * agent reads, its acceptance command, and what it starts after. Only a
+ * ticket (not an idea or an epic, which intake and planning write) and only
+ * while it's queued: a running agent has already read it.
+ */
+export function editQueued(db: Db, id: number, f: TicketEdit, at: Date = new Date()): Ticket {
+  return db.transaction(() => {
+    const t = getTicket(db, id);
+    if (t === null) throw new Error(`ticket ${id} not found`);
+    if (t.state !== "queued") throw new TicketEditError(`#${id} is ${t.state.replace("_", " ")}, not queued: only a queued ticket can be edited`);
+    if (t.type !== "ticket") throw new TicketEditError(`#${id} is an ${t.type}: Forge writes what its agent reads`);
+    const title = f.title?.trim();
+    if (title !== undefined && (title === "" || title.includes("\n"))) throw new TicketEditError("the title is one line, and not empty");
+    const accept = f.accept === undefined ? undefined : f.accept === null || f.accept.trim() === "" ? null : f.accept.trim();
+    const after = f.after === undefined ? undefined : checkAfter(db, t.project, f.after, id);
+    const next = {
+      title: title ?? t.title,
+      body: f.body === undefined ? t.body : f.body.trim(),
+      accept: accept === undefined ? t.accept : accept,
+      depends_on: after === undefined ? t.depends_on : JSON.stringify(after),
+    };
+    const changed = (Object.keys(next) as (keyof typeof next)[]).filter((k) => next[k] !== t[k]);
+    if (changed.length === 0) return t;
+    const row = db
+      .query<Ticket, [string, string, string | null, string, string, number]>("UPDATE tickets SET title = ?, body = ?, accept = ?, depends_on = ?, updated_at = ? WHERE id = ? RETURNING *")
+      .get(next.title, next.body, next.accept, next.depends_on, at.toISOString(), id) as Ticket;
+    recordEvent(db, { kind: "ticket.edited", ticketId: id, data: { changed: changed.map((k) => (k === "depends_on" ? "after" : k)) } }, at);
     return row;
   })();
 }

@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openState } from "../../src/core/db";
+import { openState, type Db } from "../../src/core/db";
+import { recordEvent } from "../../src/core/events";
+import { recordOrigins } from "../../src/core/provenance";
+import { startRun } from "../../src/core/runs";
+import { addTicket } from "../../src/core/tickets";
 import { paths } from "../../src/core/paths";
 import { git } from "../../src/git/git";
 import { OWNER_HEADER, startAdminServer, WRITE_HEADER, type AdminServer } from "../../src/server/admin";
@@ -12,15 +16,15 @@ import { tempDir } from "../helpers";
 
 const OWNER = "owner@example.com";
 
-/** Commit `files` in the working repo `dir`. */
-async function commit(dir: string, files: Record<string, string>, msg: string) {
+/** Commit `files` in the working repo `dir`, as Alice unless `who` says otherwise. */
+async function commit(dir: string, files: Record<string, string>, msg: string, who = "Alice") {
   for (const [p, body] of Object.entries(files)) {
     mkdirSync(join(dir, p, ".."), { recursive: true });
     writeFileSync(join(dir, p), body);
   }
   await git(dir, ["add", "-A"]);
   const date = "1700000000 +0000";
-  await git(dir, ["-c", "user.name=Alice", "-c", "user.email=alice@example.com", "commit", "--quiet", "-m", msg], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+  await git(dir, ["-c", `user.name=${who}`, "-c", `user.email=${who.toLowerCase()}@example.com`, "commit", "--quiet", "-m", msg], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
 }
 
 /** A working repo and its bare origin. */
@@ -59,6 +63,9 @@ let head = "";
 let first = "";
 const logged: string[] = [];
 let goneUrl = "";
+let db: Db;
+/** you/api's blame.ts: a commit by hand, an agent's commit and an epic's squash merge. */
+const shas = { human: "", agent: "", squash: "" };
 
 const enc = encodeURIComponent;
 const SITE = enc("you/site");
@@ -95,9 +102,16 @@ beforeAll(async () => {
   await git(site.work, ["branch", "feature", first]);
   await site.push();
   await commit(api.work, { "server.ts": "// the needle of the api\n" }, "api");
+  await commit(api.work, { "blame.ts": "one\ntwo\n" }, "by hand", "Bob");
+  shas.human = (await git(api.work, ["rev-parse", "HEAD"])).trim();
+  await commit(api.work, { "blame.ts": "one\ntwo\nthree\nfour\n" }, "add three and four", "Forge Agent");
+  shas.agent = (await git(api.work, ["rev-parse", "HEAD"])).trim();
+  await commit(api.work, { "blame.ts": "one\ntwo\nthree\nfour\nfive\n" }, "Epic: five (#1)", "Owner");
+  shas.squash = (await git(api.work, ["rev-parse", "HEAD"])).trim();
   await api.push();
 
-  server = startAdminServer({ db: openState(tempDir()), home, owners: [OWNER], sandboxes: 1, log: (l) => logged.push(l) }, 0);
+  db = openState(tempDir());
+  server = startAdminServer({ db, home, owners: [OWNER], sandboxes: 1, log: (l) => logged.push(l) }, 0);
 });
 
 afterAll(() => server?.stop());
@@ -174,7 +188,47 @@ describe("code viewer API: routes", () => {
   test("blame gives ranges of lines", async () => {
     const b = await get<CodeBlameResponse>(`/api/code/toy/${SITE}/blame?rev=main&path=README.md`);
     expect(b.sha).toBe(head);
-    expect(b.ranges).toEqual([{ start: 1, end: 2, commit: first, author: "Alice", authorTime: 1_700_000_000, summary: "first" }]);
+    expect(b.ranges).toEqual([{ start: 1, end: 2, commit: first, author: "Alice", authorTime: 1_700_000_000, summary: "first", origin: null }]);
+  });
+
+  test("blame joins an agent commit and an epic's squash merge to their tickets; another commit keeps its author", async () => {
+    // The provenance fixtures: an epic with a child, the child's run and brief, and where each commit came from.
+    const epic = addTicket(db, { project: "toy", title: "Epic of numbers" });
+    db.run("UPDATE tickets SET type = 'epic', plan = '[]' WHERE id = ?", [epic.id]);
+    const kid = addTicket(db, { project: "toy", title: "Add three and four" });
+    db.run("UPDATE tickets SET parent_id = ?, state = 'done' WHERE id = ?", [epic.id, kid.id]);
+    const run = startRun(db, kid.id, "implement");
+    recordEvent(db, { kind: "brief", ticketId: kid.id, runId: run.id, data: { by: "brief" } });
+    recordOrigins(db, { repo: "you/api", shas: [shas.agent], ticketId: kid.id, runId: run.id, kind: "agent" });
+    recordOrigins(db, { repo: "you/api", shas: [shas.squash], ticketId: epic.id, runId: null, kind: "pr_merge" });
+    // The same sha in another repo means nothing here.
+    recordOrigins(db, { repo: "you/site", shas: [shas.human], ticketId: kid.id, runId: run.id, kind: "agent" });
+
+    const b = await get<CodeBlameResponse>(`/api/code/toy/${enc("you/api")}/blame?rev=main&path=blame.ts`);
+    expect(b.ranges.map((r) => [r.start, r.end, r.commit])).toEqual([
+      [1, 2, shas.human],
+      [3, 4, shas.agent],
+      [5, 5, shas.squash],
+    ]);
+    const [human, agent, squash] = b.ranges;
+    expect(human).toMatchObject({ author: "Bob", summary: "by hand", origin: null });
+    expect(agent!.origin).toEqual({
+      kind: "agent",
+      ticket: { id: kid.id, title: "Add three and four", state: "done", project: "toy" },
+      run: { id: run.id, stage: "implement", started_at: run.started_at },
+      epic: { id: epic.id, title: "Epic of numbers", children: [] },
+      specTicketId: epic.id,
+      briefRunId: run.id,
+    });
+    expect(agent!.summary).toBe("add three and four");
+    expect(squash!.origin).toEqual({
+      kind: "pr_merge",
+      ticket: { id: epic.id, title: "Epic of numbers", state: "queued", project: "toy" },
+      run: null,
+      epic: { id: epic.id, title: "Epic of numbers", children: [{ id: kid.id, title: "Add three and four" }] },
+      specTicketId: epic.id,
+      briefRunId: null,
+    });
   });
 
   test("search groups matches by repo and path, and says if it's partial", async () => {
