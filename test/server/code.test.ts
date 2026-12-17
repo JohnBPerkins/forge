@@ -9,7 +9,9 @@ import { addTicket } from "../../src/core/tickets";
 import { paths } from "../../src/core/paths";
 import { git } from "../../src/git/git";
 import { OWNER_HEADER, startAdminServer, WRITE_HEADER, type AdminServer } from "../../src/server/admin";
-import { IMMUTABLE, type CodeBlameResponse, type CodeFileResponse, type CodeReposResponse, type CodeSearchResponse, type CodeTreeResponse } from "../../src/server/code";
+import { hostCodeGit } from "../../src/git/code-git";
+import type { CodeGit } from "../../src/core/code";
+import { IMMUTABLE, type CodeBlameResponse, type CodeDefinitionResponse, type CodeReferencesResponse, type CodeSymbolsResponse, type CodeFileResponse, type CodeReposResponse, type CodeSearchResponse, type CodeTreeResponse } from "../../src/server/code";
 import { tempDir } from "../helpers";
 
 const OWNER = "owner@example.com";
@@ -121,6 +123,9 @@ describe("code viewer API: who may call it", () => {
       ["GET", `/api/code/toy/${SITE}/tree`],
       ["GET", `/api/code/toy/${SITE}/file?path=README.md`],
       ["GET", `/api/code/toy/${SITE}/blame?path=README.md`],
+      ["GET", `/api/code/toy/${SITE}/symbols?path=src/a.ts`],
+      ["GET", `/api/code/toy/${SITE}/definition?name=needle`],
+      ["GET", `/api/code/toy/${SITE}/references?name=needle`],
       ["GET", "/api/code/toy/search?q=needle"],
       ["POST", "/api/code/toy/refresh"],
       ["GET", "/api/tickets"],
@@ -310,5 +315,92 @@ describe("code viewer API: errors", () => {
     const fresh = logged.slice(before).join("\n");
     expect(fresh).toContain("couldn't fetch you/gone:");
     expect(fresh).toContain(goneUrl.slice("file://".length));
+  });
+});
+
+describe("code viewer API: navigation", () => {
+  /** A navigation route's answer once its commit is indexed (polled while it says indexing). */
+  async function ready<T extends object>(path: string): Promise<Exclude<T, { indexing: true }>> {
+    for (let i = 0; i < 100; i++) {
+      const r = await get<T>(path);
+      if (!("indexing" in r)) return r as Exclude<T, { indexing: true }>;
+      await Bun.sleep(50);
+    }
+    throw new Error(`${path} was still indexing`);
+  }
+
+  test("definition: the same file first, then the rest of the repo", async () => {
+    const r = await ready<CodeDefinitionResponse>(`/api/code/toy/${SITE}/definition?rev=main&name=needle&path=src/a.ts`);
+    expect(r.sha).toBe(head);
+    expect(r.name).toBe("needle");
+    expect(r.definitions.map((d) => `${d.tier} ${d.repo} ${d.path}:${d.line}:${d.col} ${d.kind}`)).toEqual(["file you/site src/a.ts:1:7 constant", "repo you/site src/b.ts:1:14 constant"]);
+    expect(r.partial).toBe(false);
+  });
+
+  test("references, grouped by file; symbols at the cursor", async () => {
+    await commit(site.work, { "src/c.ts": "export function go() {}\ngo();\nfunction other() { go(); }\n" }, "third");
+    await site.push();
+    await call("POST", "/api/code/toy/refresh");
+    const refs = await ready<CodeReferencesResponse>(`/api/code/toy/${SITE}/references?rev=main&name=go`);
+    expect(refs.files).toEqual([
+      {
+        path: "src/c.ts",
+        references: [
+          { name: "go", kind: "call", role: "ref", line: 2, col: 1, endLine: 2, scope: null },
+          { name: "go", kind: "call", role: "ref", line: 3, col: 20, endLine: 3, scope: "other" },
+        ],
+      },
+    ]);
+    const at = await ready<CodeSymbolsResponse>(`/api/code/toy/${SITE}/symbols?rev=main&path=src/c.ts&line=1&col=18`);
+    expect(at.symbols).toEqual([{ name: "go", kind: "function", role: "def", line: 1, col: 17, endLine: 1, scope: null }]);
+    const all = await ready<CodeSymbolsResponse>(`/api/code/toy/${SITE}/symbols?rev=main&path=src/c.ts`);
+    expect(all.symbols.map((s) => `${s.role} ${s.name}`)).toEqual(["def go", "ref go", "def other", "ref go"]);
+  });
+
+  test("bad input is a 400 and an unknown repo a 404, before any indexing", async () => {
+    for (const path of [`/api/code/toy/${SITE}/definition?rev=main`, `/api/code/toy/${SITE}/definition?rev=main&name=a&path=${enc("../x")}`, `/api/code/toy/${SITE}/references?rev=main&name=${enc("a\nb")}`, `/api/code/toy/${SITE}/symbols?rev=main&path=${enc("../x")}`, `/api/code/toy/${SITE}/symbols?rev=main&path=a.ts&line=0`]) {
+      expect({ path, status: (await call("GET", path)).status }).toEqual({ path, status: 400 });
+    }
+    expect((await call("GET", `/api/code/toy/${enc("you/nope")}/definition?name=x`)).status).toBe(404);
+  });
+
+  test("while a commit is indexing the routes say so, and indexing goes on in the background", async () => {
+    // A second server whose git holds the blob reads until released, so the index can't finish in time.
+    const root = tempDir();
+    const home = join(root, ".forge");
+    mkdirSync(paths(home).projects, { recursive: true });
+    writeFileSync(join(paths(home).projects, "toy.yaml"), manifest("toy", [{ name: "you/site", url: `file://${site.origin}` }]));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let batches = 0;
+    const slow: CodeGit = {
+      ...hostCodeGit,
+      run: async (cwd, args, opts) => {
+        if (args.includes("--batch")) {
+          batches++;
+          await gate;
+        }
+        return hostCodeGit.run(cwd, args, opts);
+      },
+    };
+    const held = startAdminServer({ db: openState(tempDir()), home, owners: [OWNER], sandboxes: 1, codeGit: slow, log: (l) => logged.push(l) }, 0);
+    try {
+      const at = (p: string) => fetch(`${held.url}${p}`, { headers: { [OWNER_HEADER]: OWNER } }).then((r) => r.json() as Promise<Record<string, unknown>>);
+      expect(await at(`/api/code/toy/${SITE}/definition?rev=main&name=needle`)).toEqual({ indexing: true, sha: expect.stringMatching(/^[0-9a-f]{40}$/) });
+      expect(await at(`/api/code/toy/${SITE}/references?rev=main&name=needle`)).toMatchObject({ indexing: true });
+      expect(await at(`/api/code/toy/${SITE}/symbols?rev=main&path=src/a.ts`)).toMatchObject({ indexing: true });
+      // One index for the commit, however many callers asked.
+      expect(batches).toBe(1);
+      release();
+      let r: Record<string, unknown> = { indexing: true };
+      for (let i = 0; i < 100 && r.indexing === true; i++) {
+        await Bun.sleep(20);
+        r = await at(`/api/code/toy/${SITE}/definition?rev=main&name=needle`);
+      }
+      expect((r.definitions as unknown[]).length).toBe(2);
+      expect(batches).toBe(1);
+    } finally {
+      held.stop();
+    }
   });
 });

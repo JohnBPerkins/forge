@@ -3,8 +3,9 @@
 The code viewer lets the owner browse a project's repos in the app: branches
 and tags, directories, files, a search across every repo, and blame. Its git
 layer is `src/core/code.ts`, its API `src/server/code.ts`, and its screen
-`src/app/code.tsx`. Later tickets add navigation, blame and links from the
-rest of the app.
+`src/app/code.tsx`; its navigation index (definitions and references) is
+`src/core/nav.ts`. Later tickets add navigation to the screen, blame and links
+from the rest of the app.
 
 ## Where the code comes from
 
@@ -86,6 +87,109 @@ All take `{ home, db, credentials?, git }` and an optional `{ refresh }`.
   `caseSensitive`.
 - `blame(project, repo, sha, path)`: `blame --porcelain --no-textconv`, as
   ranges of lines `{ start, end, commit, author, authorTime, summary }`.
+
+## Navigation
+
+Go to definition and find references (Ticket 33): `src/core/nav.ts`, served by
+`src/server/code.ts`.
+
+### Decision: tree-sitter, not language servers
+
+The spec left open whether navigation comes from language servers (tsserver,
+pyright, gopls) or from tree-sitter. It's **tree-sitter**:
+
+- **Language servers would run untrusted code on Forge's machine.** They'd run
+  outside any sandbox, against code agents wrote. tsserver loads tsconfig
+  plugins, and gopls runs `go list` and build tooling, so either would execute
+  what's in the repo. That goes against rule 4 (checks run in Forge's process
+  without trusting what an agent wrote) and against this viewer's own rule that
+  nothing in a mirrored commit runs.
+- **They need a checkout plus installed dependencies for every ref.** The
+  mirrors are bare, and installing dependencies would run install scripts.
+- **They're heavy to keep running** across many repos and branches.
+
+tree-sitter parses blobs from the bare mirror in-process, in WebAssembly, with
+no checkout and nothing executed. Its results are **approximate**: a definition
+is found by its name (and shown with its scope), not by type, so `open` finds
+every method called `open`, ranked as below. The UI must say so.
+
+### Dependencies
+
+Pinned exactly so every grammar's ABI (14 or 15) loads in the runtime:
+
+| Package | Version | Why |
+| --- | --- | --- |
+| `web-tree-sitter` | 0.27.3 | the tree-sitter runtime in WebAssembly: parses in-process, with no native addon |
+| `tree-sitter-typescript` | 0.23.2 | `.ts`/`.mts`/`.cts` and `.tsx`, with prebuilt `tree-sitter-typescript.wasm` and `tree-sitter-tsx.wasm` |
+| `tree-sitter-javascript` | 0.25.0 | `.js`/`.jsx`/`.mjs`/`.cjs`, with a prebuilt `.wasm` |
+| `tree-sitter-python` | 0.25.0 | `.py`/`.pyi`, with a prebuilt `.wasm` |
+| `tree-sitter-go` | 0.25.0 | `.go`, with a prebuilt `.wasm` |
+
+Only the `.wasm` files are used; the packages' native bindings are never loaded,
+and Bun doesn't run their install scripts (none is in `trustedDependencies`).
+The runtime's `web-tree-sitter.wasm` and each grammar's `.wasm` are imported
+with `with { type: "file" }`, read with `Bun.file(path).bytes()` and passed as
+`wasmBinary` to `Parser.init` and to `Language.load`, so the compiled binary
+needs nothing beside it (`test/core/nav-compiled.test.ts` proves it).
+
+### The index
+
+Tags queries in `src/core/tags/*.scm` (after each grammar's `queries/tags.scm`,
+with the doc-comment captures dropped and module-level constants and TS types
+added) capture `@name` with `@definition.<kind>` or `@reference.<kind>`. Each
+file becomes rows of `code_symbols` (migration 25): name, kind, `def` or `ref`,
+1-based line and column of the name, a definition's last line, and its scope
+(the enclosing definition, such as a method's class; a Go method's receiver
+type). `code_indexed` records each blob parsed, even one with no symbols.
+
+Rows are keyed by **blob sha**, so a file unchanged across commits and branches
+is parsed once and shared.
+
+- `indexCommit(project, repo, sha)` lists the commit with `ls-tree -r`, keeps
+  regular files with a known extension, and parses only blobs not in
+  `code_indexed`, read in batches with `git cat-file --batch`. It yields to
+  the event loop between files. Files over 1 MB and binary files are skipped;
+  a parse is abandoned after 5 s; at most 20,000 symbols are kept per file.
+  It stops at **50,000 source files** per commit and reports `partial`.
+- `definitions(project, repo, sha, name, fromPath?)`: the same file first, then
+  files `fromPath` imports (TS/JS `./`/`../` imports with or without an
+  extension or `index`; Python `from .x import`; Go: its own package's folder
+  and folders its import paths end with), then the rest of the repo (same
+  language family first), then the project's other repos at their default
+  branch. Another repo not yet indexed starts indexing and is listed in
+  `pending`. At most 200. Imports are read from the first 64 KB of the file
+  only, with patterns that run in linear time, because the file may be one an
+  agent wrote to make a regex backtrack and stall the server's event loop.
+- `references(project, repo, sha, name)`: grouped by file, by path then line.
+  At most 2,000.
+- `symbolsAt(project, repo, sha, path, line?, col?)`: the symbols whose name
+  covers the position, or every symbol of the file.
+
+### Routes
+
+- `GET /api/code/:project/:repo/symbols?rev=&path=&line=&col=`: the symbols
+  under the cursor (all of the file's without `line`).
+- `GET /api/code/:project/:repo/definition?rev=&name=&path=`
+- `GET /api/code/:project/:repo/references?rev=&name=`
+
+`rev` defaults to the default branch. Each waits up to 300 ms for its commit's
+index; while the commit is still indexing it answers `{ indexing: true, sha }`
+and indexing goes on in the background, one run per commit at a time however
+many callers ask. The client asks again. A failed index is a 502 and is tried
+again on the next request.
+
+### Cost
+
+Measured with Bun 1.4.5 on the sandbox's x86-64 machine, from an empty index:
+
+| Fixture | Source files | First index | Rows | Next commit (1 file changed) | Again |
+| --- | --- | --- | --- | --- | --- |
+| Forge itself | 212 | 1.3 s | 27,371 | — | 5 ms |
+| Forge plus vendored `node_modules` (TypeScript, Playwright, …), ten copies each with a distinct header | 6,620 (6,380 parsed, 70 over 1 MB) | 65 s | 1,870,000 (403,613 definitions) | 91 ms, 415 rows | 22 ms |
+
+The large fixture's `state.db` grew to 327 MB, mostly references in big
+vendored bundles; a definition lookup there took 19 ms and references to a
+common name (`push`, 43 files) 79 ms. The process peaked at 278 MB resident.
 
 ## The screen
 

@@ -42,7 +42,7 @@ export interface TokenSource {
  */
 export interface CodeGit {
   /** Run git in `cwd`; kill it after `timeoutMs`, or once stdout passes `maxBytes`. */
-  run(cwd: string, args: string[], opts?: { timeoutMs?: number; maxBytes?: number }): Promise<GitRun>;
+  run(cwd: string, args: string[], opts?: { timeoutMs?: number; maxBytes?: number; stdin?: string }): Promise<GitRun>;
   /** Run git against the remote `url` with the credential for it (review.ts's fetchPr's: tokenForUrl and tokenEnv). */
   remote(cwd: string, url: string, args: string[], credentials: TokenSource | undefined): Promise<GitRun>;
 }
@@ -86,8 +86,8 @@ const SEARCH_MAX_BYTES = 4 * 1024 * 1024;
 /** A match's line is cut to this many characters. */
 const MATCH_TEXT_MAX = 1000;
 
-/** No hooks or fsmonitor. Forge's git never reads user config (git.ts). Defined here because review.ts's isn't exported. */
-const SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+/** No hooks or fsmonitor. Forge's git never reads user config (git.ts). Defined here because review.ts's isn't exported; nav.ts uses it too. */
+export const SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 const HEADS = "refs/forge/code/heads/";
 const TAGS = "refs/forge/code/tags/";
 const STAMP = "forge-fetched-at";
