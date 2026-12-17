@@ -2117,9 +2117,30 @@ function stepOf(item: Item): OwnerStep | null {
 /** An epic's plan: each ticket with what it changes, how it's checked and what it waits for. */
 function Plan({ item }: { item: Item }) {
   const plan = JSON.parse(item.plan!) as PlannedTicket[];
+  const shape = item.plan_shape;
+  const titled = (k: string) => plan.find((x) => x.key === k)?.title ?? k;
   return (
     <section class="block">
-      <h3>The plan: {plan.length} {plan.length === 1 ? "ticket" : "tickets"}</h3>
+      <h3>
+        The plan: {plan.length} {plan.length === 1 ? "ticket" : "tickets"}
+        {shape !== null && ` in ${shape.waves.length} ${shape.waves.length === 1 ? "wave" : "waves"}`}
+      </h3>
+      {shape !== null && shape.waves.length > 1 && (
+        <>
+          <p class="sub">Each wave starts once the one before it is done; tickets in a wave run side by side.</p>
+          <ol class="plan">
+            {shape.waves.map((w) => (
+              <li>{w.map(titled).join(" · ")}</li>
+            ))}
+          </ol>
+        </>
+      )}
+      {shape !== null && shape.clashes.length > 0 && (
+        <p class="sub">
+          Can't run together because they share files:{" "}
+          {shape.clashes.map((c) => `${titled(c.a)} and ${titled(c.b)} (${c.paths.join(", ")})`).join("; ")}
+        </p>
+      )}
       <ol class="plan">
         {plan.map((c) => (
           <li>

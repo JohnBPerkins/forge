@@ -27,11 +27,15 @@ const overlap = (a: string, b: string) => {
   return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
 };
 
+/** The paths in `a` that overlap one in `b`: the same file, or one inside a folder the other names. */
+export function overlappingPaths(a: string[], b: string[]): string[] {
+  return a.filter((x) => b.some((y) => overlap(x, y)));
+}
+
 /** `a`'s declared paths that overlap one of `b`'s. A writer with no declared paths overlaps nothing. */
 export function sharedPaths(a: Ticket, b: Ticket): string[] {
   if (a.project !== b.project) return [];
-  const pb = pathsOf(b);
-  return pathsOf(a).filter((x) => pb.some((y) => overlap(x, y)));
+  return overlappingPaths(pathsOf(a), pathsOf(b));
 }
 
 /** Whether two writers declared paths that overlap. */

@@ -11,6 +11,7 @@
  */
 import type { Db } from "./db";
 import { recordEvent } from "./events";
+import { renderShape } from "./plan-shape";
 import type { PlannedEpic, PlannedTicket, ReviewResult } from "./result";
 import { transition, type Ticket } from "./tickets";
 import { reportProblem } from "./problems";
@@ -83,7 +84,7 @@ export function renderPlan(plan: PlannedTicket[]): string {
     for (const h of c.hosts ?? []) lines.push(`   Network: ${h.host} (${h.why})`);
     if ((c.ci ?? null) !== null) lines.push(`   Changes CI: ${c.ci}`);
   });
-  return `${lines.join("\n")}\n`;
+  return `${lines.join("\n")}\n\n${renderShape(plan)}`;
 }
 
 /** A split as the plan reviewer reads it: each epic's spec and what it waits for. */

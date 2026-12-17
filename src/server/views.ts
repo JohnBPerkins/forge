@@ -10,7 +10,8 @@ import { describe } from "../core/describe";
 import { ticketArtifacts, type ArtifactRow } from "../core/artifacts";
 import { unmetDeps } from "../core/epics";
 import { backPressure } from "../core/focus";
-import type { Brief } from "../core/result";
+import { planShape, type PlanShape } from "../core/plan-shape";
+import type { Brief, PlannedTicket } from "../core/result";
 import { ticketEvents } from "../core/events";
 import { loadManifest, type Manifest } from "../core/manifest";
 import { allPrs, ticketPrs, type PrRow } from "../core/prs";
@@ -49,6 +50,8 @@ export interface Item extends Ticket {
   held: Pause | null;
   /** For Queued items: the tickets it waits for, and where each one is. */
   waiting_for: { id: number; state: string; title: string; paths: string[] }[];
+  /** For an epic with a plan: the waves its tickets run in, worked out by Forge. */
+  plan_shape: PlanShape | null;
 }
 
 export interface Board {
@@ -146,7 +149,8 @@ function toItem(db: Db, t: Ticket, prs: PrRow[], manifest: (p: string) => Manife
   if (kind === null) return null;
   const held = kind === "queued" ? (pauseOf(db, MACHINE) ?? pauseOf(db, projectScope(t.project))) : null;
   const waiting_for = kind === "queued" ? waitingFor(db, t) : [];
-  return { ...t, kind, prs, run: kind === "running" ? runInfo(db, t, manifest(t.project)) : null, position, held, waiting_for };
+  const plan_shape = t.plan === null ? null : planShape(JSON.parse(t.plan) as PlannedTicket[]);
+  return { ...t, kind, prs, run: kind === "running" ? runInfo(db, t, manifest(t.project)) : null, position, held, waiting_for, plan_shape };
 }
 
 export function board(db: Db, home: string, sandboxes: number, control = "local"): Board {
