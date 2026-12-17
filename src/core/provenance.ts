@@ -111,3 +111,13 @@ function ticketInfo(db: Db, ticketId: number): TicketInfo {
   const children = db.query<{ id: number }, [number]>("SELECT id FROM tickets WHERE parent_id = ? ORDER BY id").all(ticketId).map((c) => c.id);
   return { epic, briefRunId: brief?.run_id ?? null, specTicketId: own || epic === null ? ticketId : epic, children };
 }
+
+/**
+ * A run's head in each repo it pushed: the last of its agent commits, which
+ * are recorded oldest first. Empty for a run that pushed nothing.
+ */
+export function runHeads(db: Db, runId: number): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const r of db.query<{ repo: string; sha: string }, [number]>("SELECT repo, sha FROM commit_origins WHERE run_id = ? AND kind = 'agent' ORDER BY rowid").all(runId)) out[r.repo] = r.sha;
+  return out;
+}

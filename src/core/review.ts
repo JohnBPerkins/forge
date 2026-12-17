@@ -16,6 +16,7 @@
  */
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { citedPaths } from "../app/code-link";
 import { matchesAny } from "../checks/path-policy";
 import { tokenForUrl, type Credentials } from "../git/credentials";
 import { parseDiff, type DiffFile } from "../git/diff";
@@ -186,12 +187,12 @@ async function discussion(github: GitHubClient, pr: PrRow): Promise<RepoDiff["gi
   return { comments, notes };
 }
 
-/** Paths the latest brief cites, as written there (`site/src/feed.ts:12` gives `site/src/feed.ts`). */
+/** Paths the latest brief cites, as written there (`site/src/feed.ts:12` gives `site/src/feed.ts`); the rule is citedPaths, which problem links share. */
 function briefPaths(db: Db, ticketId: number): string[] {
   const b = ticketEvents(db, ticketId).filter((e) => e.kind === "brief").at(-1)?.data;
   if (b === undefined) return [];
   const text = [b.changed, b.risks, b.check, b.recommendation].map(String).join(" ");
-  return [...text.matchAll(/[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)+|[A-Za-z0-9_@-]+\.[A-Za-z0-9]+/g)].map((m) => m[0].replace(/[:.,;)]+$/, ""));
+  return citedPaths(text);
 }
 
 function rank(f: ReviewFile): number {

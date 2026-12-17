@@ -21,6 +21,7 @@ import { runLogAfter } from "../core/runlog";
 import { addToBacklog, BacklogError, checkFields, editItem, park, promote } from "../core/backlog";
 import { approveEpic, EpicError } from "../core/epics";
 import { listProblems, noteProblem, occurrences, ProblemError, setProblemStatus, type ProblemStatus } from "../core/problems";
+import { runHeads } from "../core/provenance";
 import type { HealthMonitor } from "../core/health";
 import { checkPassphrase, hasPassphrase, MAX_SANDBOXES, reviewBudget, sandboxesAtOnce, setPassphrase, setReviewBudget, setSandboxesAtOnce, SettingsError } from "../core/settings";
 import { markSeen, unseenSummary } from "../core/summaries";
@@ -47,6 +48,9 @@ import type { NewRepos } from "../core/config";
 import { previewEdit, ProjectEditError, readProject, saveProject } from "./projects";
 import { limitsResponse, savePlanPrice, UsageRequestError, usageResponse } from "./usage";
 import { board, epics, history, ticketDetail } from "./views";
+import { codeRoutes } from "./code";
+import type { CodeGit } from "../core/code";
+import { hostCodeGit } from "../git/code-git";
 
 /** The header `tailscale serve` sets to the caller's login. */
 export const OWNER_HEADER = "Tailscale-User-Login";
@@ -97,6 +101,10 @@ export interface AdminDeps {
   health?: HealthMonitor;
   /** The gitleaks binary, for scanning what the owner pastes back to an agent. */
   gitleaks?: string;
+  /** Git for the code viewer's mirrors; the host's by default. */
+  codeGit?: CodeGit;
+  /** Where the code viewer logs git's errors, which the app never sees; stderr by default. */
+  log?: (line: string) => void;
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -203,6 +211,8 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
     ["GET", /^\/api\/me$/, (_r, _u, login) => json({ login })],
     ["GET", /^\/api\/board$/, () => json(board(db, deps.home, sandboxesAtOnce(db, deps.sandboxes), deps.control_source))],
     ["GET", /^\/api\/tickets$/, () => json({ tickets: listTickets(db) })],
+    // The code viewer (backlog Ticket 30).
+    ...codeRoutes({ home: deps.home, db, credentials: deps.credentials, git: deps.codeGit ?? hostCodeGit, now, ...(deps.log !== undefined && { log: deps.log }) }),
     [
       "GET",
       /^\/api\/history$/,
@@ -748,7 +758,8 @@ export function adminHandler(deps: AdminDeps): (req: Request, server?: Server<un
       (_r, _u, _l, m) => {
         const p = listProblems(db).find((x) => x.id === Number(m[1]));
         if (p === undefined) throw new HttpError(404, "no such problem");
-        return json({ problem: p, occurrences: occurrences(db, p.id) });
+        // Each occurrence's run head per repo, when Forge pushed it, so citations in its detail open at that commit.
+        return json({ problem: p, occurrences: occurrences(db, p.id).map((o) => ({ ...o, heads: o.run_id === null ? {} : runHeads(db, o.run_id) })) });
       },
     ],
     [

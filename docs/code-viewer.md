@@ -2,8 +2,9 @@
 
 The code viewer lets the owner browse a project's repos in the app: branches
 and tags, directories, files, a search across every repo, and blame. Its git
-layer is `src/core/code.ts`. Later tickets add the API, the UI and more to this
-page.
+layer is `src/core/code.ts`, its API `src/server/code.ts`, and its screen
+`src/app/code.tsx`. Later tickets add navigation, blame and links from the
+rest of the app.
 
 ## Where the code comes from
 
@@ -85,3 +86,118 @@ All take `{ home, db, credentials?, git }` and an optional `{ refresh }`.
   `caseSensitive`.
 - `blame(project, repo, sha, path)`: `blame --porcelain --no-textconv`, as
   ranges of lines `{ start, end, commit, author, authorTime, summary }`.
+
+## The screen
+
+`src/app/code.tsx`, the `code` view of the app: the Code entry in the sidebar
+(and the phone's menu), or Browse code on a project's Rules and limits.
+
+- **Links.** Every state is a hash URL, built and read by the pure
+  `codeHref` and `parseCodeHash` in `src/app/code-link.ts`:
+  `#/code/<project>/<repo>/<rev>/<path>?L=12-30&q=<search>`. The project, repo
+  (`owner/name`, so its slash is `%2F`) and rev are one encoded segment each;
+  the path keeps its slashes and each part is encoded, so spaces, `#`, `?` and
+  unicode survive. A link may stop early: a project opens its first repo, a
+  repo its default branch. `L` is one line (`L=12`) or a range, and is only kept
+  with a path. `main.tsx` opens the viewer from the hash on load and on
+  `hashchange`; the other views still live only in state. Leaving the viewer
+  clears the hash with a new history entry, so Back returns to the code.
+- **Picking.** A project, a repo, then a branch or tag, or a pasted commit.
+  Fetch asks every repo of the project to fetch now (`POST …/refresh`).
+- **Tree.** Loaded a folder at a time as folders open; the folders above an
+  opened file open by themselves. The file filter (`t`) matches paths and
+  fetches folders not seen yet, a few at a time, up to 400 folders.
+- **File.** Highlighted with `src/app/highlight.ts` (shared with the diff
+  viewer). Windowed: rows are one fixed height (18px, `ROW`), and only the
+  rows on screen plus 60 above and below (`MARGIN`) are drawn, so a 20,000-line
+  file costs the same as a short one. `?L=` lines are marked and scrolled a
+  third of the way down. Clicking a line number sets `L` to it, and shift-click
+  stretches from the first picked line; these replace the history entry rather
+  than add one. Binary files and truncated files show a notice.
+- **Search** (`/`) runs over every repo of the project: the repo on screen at
+  its rev, the others at their default branch. Results are grouped by repo,
+  then file, and each opens the file at its line.
+- **Keys.** `t` the file filter, `/` the search, Esc closes: a text field, then
+  the search, then the filter, then (on a phone) the file.
+- **Phone.** The tree and the file take turns filling the screen, as the
+  other views' list and detail do; ‹ Files goes back.
+- **Navigation** (Ticket 34). The file's symbols come from the navigation
+  index's `symbols` route (Ticket 33) and are drawn as `.sym` spans on the
+  visible rows, so they show as clickable; a column that doesn't land on the
+  name (the index may count bytes) falls back to the nearest whole word.
+  Cmd/Ctrl-click or F12 (at the caret) goes to the definition: one answer
+  opens straight away, several show a picker of repo, path and line in the
+  server's ranked order (this file, imported, this repo, another repo).
+  Shift-F12, or Find references in the right-click menu, opens a panel under
+  the file with the references grouped by file, previewed from the first 30
+  files; opening one updates the hash link. Alt-Left/Right step back and
+  forward through these jumps (`visit` and `step`, capped at 100); the hash
+  still gives the browser's Back. While a commit indexes the panel says
+  "Indexing… (results may be partial)" and asks again after 1 s, 1.5 s, …
+  up to 10 s. Results are found by name, and the panel says "by name, not
+  type". The pure parts are `src/app/code-nav.ts`; the references reuse the
+  search's per-file result list (`FileHits`). Esc closes the panel.
+
+## Blame
+
+Blame (Ticket 35) knows which lines Forge wrote. `GET
+/api/code/:project/:repo/blame?rev=&path=` returns `blame`'s ranges, and each
+range's commit is looked up with `originsOf` (`src/core/provenance.ts`) in the
+`commit_origins` table, for that repo only. A range then carries an `origin`:
+
+- `kind`: `agent`, `epic_merge` or `pr_merge` (below);
+- `ticket`: its id, title, state and project;
+- `run`: its id, stage and `started_at`, or null;
+- `epic`: the ticket's epic (id, title), or, when the ticket is itself an epic
+  (its squash-merged PR), the epic with its `children`, whose work the lines
+  hold;
+- `specTicketId`: whose spec applies, the ticket's own, or its epic's plan when
+  only the epic has one;
+- `briefRunId`: the run that wrote the ticket's latest brief, or null.
+
+A commit Forge has no record of has `origin: null` and shows its git author,
+time and summary, as plain blame does.
+
+### Which sha maps to what
+
+| Kind | The sha | Recorded when | Maps to |
+| --- | --- | --- | --- |
+| `agent` | each commit an agent made in its sandbox | Forge has run its checks and pushed them to `agent/<id>` | the ticket and the run that made it |
+| `epic_merge` | the merge of a child ticket into its epic's branch | the child merges into `agent/<epic>` | the child ticket and its run |
+| `pr_merge` | the PR's commit on the default branch: a merge, squash or rebase commit | Forge sees the PR merged on GitHub | the ticket whose PR it was; for an epic, the epic with its children |
+
+One sha can hold several kinds (a fast-forward epic merge is also the agent's
+commit); the most specific wins: `agent`, then `epic_merge`, then `pr_merge`.
+So with a merge commit or a rebase, the default branch keeps the agent's own
+commits and blame names each child ticket. With a squash, only the squash
+commit is on the default branch, and its lines name the epic, with a list of
+its children.
+
+### The screen
+
+A **Blame** button in the file's header adds a gutter (asked for once, the
+first time it's turned on). Consecutive lines from one commit are one group
+(`groupBlame` in `src/app/code-blame.ts`). Its first line shows
+`#<ticket> <short title>` for Forge's lines or `<author> · <age>` for the
+others, and the summary and short sha on hover. Clicking a group opens a card
+under the file, "Why is this here". It shows the ticket (title, state, and
+whether the lines came from a merge), its epic or children, the run with its
+log, the spec (the epic's plan or the ticket's body) and the brief, then the
+commit summary, date and sha, and **View the diff**.
+
+Tickets open the way the Usage screen opens them (`openTicket`): a ticket
+still on the board opens in its project, and View the diff then shows its PR's
+diff viewer. A closed ticket isn't on the board, so its log, spec, brief and
+diff unfold inside the card. The diff viewer shows only open PRs, so a merged
+ticket's diff there is empty.
+
+## Bundle budget
+
+`test/server/app.test.ts` caps the app's bundle (JS and CSS) at 200,000
+bytes. It was 134,875 B before the viewer's screen and is **150,922 B** after
+it (JS 124,831 B, CSS 26,091 B), measured on a fresh build with Bun 1.4.5.
+Navigation (nav-ui) brought it to **160,861 B** (JS 133,172 B, CSS 27,689 B).
+Blame (Ticket 35) brought it to **167,283 B** (JS 138,493 B, CSS 28,790 B).
+That leaves about 32 KB for the rest of the viewer: open-from-everywhere runs
+`app.test.ts` too. A lazy chunk doesn't help: Bun's
+HTML-import bundler inlines `import()` into the one chunk.

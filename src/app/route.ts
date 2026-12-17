@@ -4,8 +4,11 @@
  * ticket wherever it is; the app sends it to the view that has it.
  */
 
-/** The sidebar's places. work, epics, history and rules can be scoped to a project; rules must be. */
-export const SECTIONS = ["needs_you", "work", "epics", "history", "rules", "problems", "usage", "schedules", "settings"] as const;
+/**
+ * The sidebar's places. work, epics, history and rules can be scoped to a project; rules must be.
+ * code is the code viewer, whose own links (`#/code/<project>/…`, src/app/code-link.ts) say where in it.
+ */
+export const SECTIONS = ["needs_you", "work", "epics", "history", "rules", "problems", "usage", "code", "schedules", "settings"] as const;
 export type Section = (typeof SECTIONS)[number];
 
 /** Which of the work is listed: active (needs you, running, queued), the backlog, or everything. */
@@ -31,6 +34,7 @@ const SLUG: Record<Section, string> = {
   rules: "rules",
   problems: "problems",
   usage: "usage",
+  code: "code",
   schedules: "schedules",
   settings: "settings",
 };

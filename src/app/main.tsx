@@ -9,6 +9,8 @@ import { checkLine, type CheckResult } from "../checks/types";
 import * as api from "./api";
 import { Usage } from "./usage";
 import { DiffView, type Commenting } from "./diff";
+import { CodeView } from "./code";
+import { citationLink, citations, citeLink, codeHref, formatLines, parseCodeHash, type CodeLink } from "./code-link";
 import type { Board, Decision, DecisionKind, DiffLine, EpicPhase, EpicView, FocusQueue, HistoryRow, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
 import { HOME, parseHash, ticketHref, ticketList, ticketRefs, toHash, type Route, type Section, type Show } from "./route";
 
@@ -24,6 +26,7 @@ const ICONS = {
   folder: "M1.8 4.2c0-.6.4-1 1-1h3.3l1.4 1.5h5.7c.6 0 1 .4 1 1v6.6c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1z",
   plus: "M8 4v8M4 8h8",
   compose: "M9.5 2.5h-6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-6M12.2 1.8l2 2L8 10H6V8z",
+  code: "M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3l-2 10",
 };
 
 /** The sidebar's places, in order. The first four list tickets; Work, Epics and History can be a project's. */
@@ -34,6 +37,7 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: "history", label: "History" },
   { id: "problems", label: "Problems" },
   { id: "usage", label: "Usage" },
+  { id: "code", label: "Code" },
   { id: "schedules", label: "Schedules" },
   { id: "settings", label: "Settings" },
 ];
@@ -177,7 +181,10 @@ function App() {
   const [refused, setRefused] = useState<string | null>(null);
   const [b, setBoard] = useState<Board | null>(null);
   // Where the app is lives in the URL's hash, so reloading, Back and pasted links work.
+  // The code viewer's links (#/code/…) are its own: they say where in the code it is.
+  const [codeLink, setCodeLink] = useState<CodeLink | null>(() => parseCodeHash(location.hash));
   const [route, setRoute] = useState<Route>(() => {
+    if (codeLink !== null) return { ...HOME, section: "code" };
     const r = parseHash(location.hash);
     return "ticket" in r ? HOME : r;
   });
@@ -190,6 +197,12 @@ function App() {
   });
   useEffect(() => {
     const read = () => {
+      const l = parseCodeHash(location.hash);
+      if (l !== null) {
+        setCodeLink(l);
+        setRoute((r) => ({ ...r, section: "code", project: null, pick: null }));
+        return;
+      }
       const r = parseHash(location.hash);
       if ("ticket" in r) setJump(r.ticket);
       else setRoute(r);
@@ -213,6 +226,20 @@ function App() {
   const view = route.section;
   const pick = route.pick;
   const setPick = (id: number | null) => go({ pick: id }, true);
+  /** Open the code viewer at a link: a new step in the browser's history, or in place of this one. */
+  const goCode = useCallback((l: CodeLink, replace = false) => {
+    const href = codeHref(l);
+    if (replace) window.history.replaceState(null, "", href);
+    else if (location.hash !== href) window.history.pushState(null, "", href);
+    setCodeLink(parseCodeHash(href));
+    const next: Route = { ...here.current, section: "code", project: null, pick: null };
+    here.current = next;
+    setRoute(next);
+  }, []);
+  /** A ticket named somewhere else (the code viewer's blame, Usage): open it wherever it is. */
+  const openTicket = (_project: string, id: number) => {
+    location.hash = ticketHref(id);
+  };
   const [tick, setTick] = useState(0);
   const [entry, setEntry] = useState(false);
   // ⌘K's box for going to a ticket, a project or a page.
@@ -365,9 +392,10 @@ function App() {
     );
   }
 
-  /** A place in the sidebar: its first page, nothing picked. */
+  /** A place in the sidebar: its first page, nothing picked. The code viewer reopens where it was. */
   const choose = (section: Section, project: string | null = null) => {
-    go({ section, project, pick: null, show: "active", q: "" });
+    if (section === "code") goCode(codeLink ?? { project: project ?? b?.projects[0]?.name ?? "" });
+    else go({ section, project, pick: null, show: "active", q: "" });
     setNewProject(false);
     setPhoneOpen(false);
   };
@@ -416,7 +444,8 @@ function App() {
             : "Nothing has finished yet.";
 
   // On a phone, the list or the open item fills the screen, never both.
-  const showDetail = phone && phoneOpen && (current !== null || view === "rules");
+  const showDetail =
+    phone && (view === "code" ? codeLink !== null && (codeLink.path !== undefined || codeLink.q !== undefined) : phoneOpen && (current !== null || view === "rules"));
   return (
     <div class={phone ? "window phone" : "window"}>
       {asking !== null && <SignInAgain why={asking.why} done={asking.done} openSettings={() => (asking.done(false), choose("settings"))} />}
@@ -439,7 +468,19 @@ function App() {
         />
       )}
       <div class={phone ? (showDetail ? "panes detail-open" : "panes list-open") : "panes"}>
-        {view === "problems" ? (
+        {view === "code" ? (
+          codeLink === null || codeLink.project === "" ? (
+            <div class="detail-empty">Add a project to browse its code.</div>
+          ) : (
+            <CodeView
+              link={codeLink}
+              projects={b?.projects.map((p) => p.name) ?? []}
+              phone={phone}
+              go={goCode}
+              opener={{ isOpen: (project, id) => b?.items.some((i) => i.id === id && i.project === project) ?? false, openTicket }}
+            />
+          )
+        ) : view === "problems" ? (
           <Problems projects={b?.projects.map((p) => p.name) ?? []} reload={load} />
         ) : view === "settings" ? (
           <Settings reload={load} />
@@ -449,7 +490,7 @@ function App() {
           <Usage
             projects={b?.projects.map((p) => p.name) ?? []}
             isOpen={(project, id) => b?.items.some((i) => i.id === id && i.project === project) ?? false}
-            openTicket={(_project, id) => (location.hash = ticketHref(id))}
+            openTicket={openTicket}
           />
         ) : listed ? (
           <>
@@ -594,7 +635,7 @@ function App() {
             </button>
           )}
           {view === "rules" && projectName !== null ? (
-            <Rules key={projectName} name={projectName} reload={load} control={b?.machine.control ?? "local"} />
+            <Rules key={projectName} name={projectName} reload={load} control={b?.machine.control ?? "local"} openCode={() => goCode({ project: projectName })} />
           ) : epic !== null ? (
             <TicketPane key={epic.id} id={epic.id} board={b} tick={tick} reload={load} extra={<EpicProgress e={epic} />} />
           ) : view === "history" && current !== null ? (
@@ -1228,8 +1269,40 @@ function Problems({ projects, reload }: { projects: string[]; reload: () => void
   );
 }
 
+/**
+ * The `path:line` citations in an occurrence's detail, as links to the code
+ * viewer at its run's head (or the default branch). The project's repos load
+ * only when something is cited.
+ */
+function OccurrenceCites({ project, detail, heads, repos }: { project: string; detail: string; heads: Record<string, string>; repos: api.CodeRepo[] | null }) {
+  if (project === "" || repos === null) return null;
+  const names = repos.map((r) => r.name);
+  const defaults = Object.fromEntries(repos.flatMap((r) => (r.default === null ? [] : [[r.name, r.default]])));
+  const links = citations(detail).flatMap((c) => {
+    const l = citationLink(project, c, names, heads, defaults);
+    return l === null ? [] : [{ c, href: codeHref(l) }];
+  });
+  if (links.length === 0) return null;
+  return (
+    <p class="sub cites">
+      Open in code viewer:{" "}
+      {links.map(({ c, href }, i) => (
+        <>
+          {i > 0 && ", "}
+          <a href={href}>{c.text}</a>
+        </>
+      ))}
+    </p>
+  );
+}
+
 function ProblemDetail({ id, changed }: { id: number; changed: () => void }) {
-  const [d, setD] = useState<{ problem: Problem; occurrences: Occurrence[] } | null>(null);
+  const [d, setD] = useState<{ problem: Problem; occurrences: (Occurrence & { heads: Record<string, string> })[] } | null>(null);
+  const [repos, setRepos] = useState<api.CodeRepo[] | null>(null);
+  const cites = d !== null && d.problem.project !== "" && d.occurrences.some((o) => citations(o.detail).length > 0);
+  useEffect(() => {
+    if (cites && repos === null) api.codeRepos(d!.problem.project).then((r) => setRepos(r.repos), () => {});
+  }, [cites, d?.problem.project]);
   const [why, setWhy] = useState("");
   const [error, busy, act] = useAction(() => {
     api.problem(id).then(setD, () => {});
@@ -1283,6 +1356,7 @@ function ProblemDetail({ id, changed }: { id: number; changed: () => void }) {
               {o.run_id !== null && `, run ${o.run_id}`}
             </p>
             {o.detail.trim() !== "" && <pre class="log">{o.detail}</pre>}
+            <OccurrenceCites project={p.project} detail={o.detail} heads={o.heads} repos={repos} />
           </div>
         ))}
       </section>
@@ -1368,6 +1442,7 @@ function PhoneNav(p: { board: Board | null; route: Route; choose: (s: Section, p
     ["history", "History"],
     ["problems", "Problems"],
     ["usage", "Usage"],
+    ["code", "Code"],
     ["schedules", "Schedules"],
     ["settings", "Settings"],
     ...(b?.projects ?? []).map((x): [string, string] => [`project:${x.name}`, `Project: ${x.name}`]),
@@ -2367,17 +2442,23 @@ function ArtifactViewer({ id, close }: { id: number; close: () => void }) {
           </button>
         </div>
         {error !== null && <p class="error">{error}</p>}
-        {a !== null && (a.artifact.type === "quiz" ? <QuizForm id={a.artifact.id} quiz={a.view as api.QuizView} results={a.results} /> : <ReportView report={a.view as api.Report} />)}
+        {a !== null && (a.artifact.type === "quiz" ? <QuizForm id={a.artifact.id} project={a.artifact.project} quiz={a.view as api.QuizView} results={a.results} close={close} /> : <ReportView report={a.view as api.Report} />)}
       </div>
     </div>
   );
 }
 
-function QuizForm({ id, quiz, results }: { id: number; quiz: api.QuizView; results: api.ArtifactView["results"] }) {
+function QuizForm({ id, project, quiz, results, close }: { id: number; project: string; quiz: api.QuizView; results: api.ArtifactView["results"]; close: () => void }) {
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [graded, setGraded] = useState<api.QuizResult | null>(null);
+  const [defaults, setDefaults] = useState<Record<string, string>>({});
   const [error, busy, act] = useAction();
   const byId = graded === null ? null : new Map(graded.questions.map((q) => [q.id, q]));
+  // A missed question's cites without a rev open at the default branch: load the repos once, only then.
+  const needDefaults = graded !== null && project !== "" && quiz.questions.some((q) => byId?.get(q.id)?.correct === false && (q.cites ?? []).some((c) => c.rev === undefined));
+  useEffect(() => {
+    if (needDefaults) api.codeRepos(project).then((r) => setDefaults(Object.fromEntries(r.repos.flatMap((x) => (x.default === null ? [] : [[x.name, x.default]])))), () => {});
+  }, [needDefaults, project]);
   return (
     <form
       class="quiz"
@@ -2399,6 +2480,7 @@ function QuizForm({ id, quiz, results }: { id: number; quiz: api.QuizView; resul
               </label>
             ))}
             {r !== undefined && <p class="dim">{r.explanation}</p>}
+            {r !== undefined && !r.correct && project !== "" && <Reread project={project} cites={q.cites ?? []} defaults={defaults} close={close} />}
           </fieldset>
         );
       })}
@@ -2416,6 +2498,28 @@ function QuizForm({ id, quiz, results }: { id: number; quiz: api.QuizView; resul
       {error !== null && <p class="error">{error}</p>}
       {results.length > 0 && graded === null && <p class="dim">Answered before: {results.map((r) => `${r.score}/${r.total} ${ago(r.created_at)}`).join(", ")}</p>}
     </form>
+  );
+}
+
+/** A missed question's cites: each opens the code viewer with its lines highlighted. */
+function Reread({ project, cites, defaults, close }: { project: string; cites: NonNullable<api.QuizView["questions"][number]["cites"]>; defaults: Record<string, string>; close: () => void }) {
+  const links = cites.flatMap((c) => {
+    const l = citeLink(project, c, defaults);
+    return l === null ? [] : [{ href: codeHref(l), label: `${c.repo.split("/")[1]}/${c.path}${c.lines === undefined ? "" : `:${formatLines(c.lines)}`}` }];
+  });
+  if (links.length === 0) return null;
+  return (
+    <p class="sub cites">
+      Reread these lines:{" "}
+      {links.map(({ href, label }, i) => (
+        <>
+          {i > 0 && ", "}
+          <a href={href} onClick={close}>
+            {label}
+          </a>
+        </>
+      ))}
+    </p>
   );
 }
 
@@ -2688,7 +2792,7 @@ function PullRequest(p: { item: Item; d: TicketDetail | null; cm: Commenting; on
       </ul>
       {d !== null && <Checks checks={d.checks} />}
       {/* Drawn again after an approval, which marks this head reviewed. */}
-      <DiffView key={d?.approved_at ?? ""} ticket={item.id} phone={phone} cm={p.cm} onHeads={p.onHeads} />
+      <DiffView key={d?.approved_at ?? ""} ticket={item.id} project={item.project} phone={phone} cm={p.cm} onHeads={p.onHeads} />
       <div class="note-box">
         <label for="note">Your review</label>
         <textarea id="note" rows={3} placeholder="Optional. Posted to the PR; on Send back, the next agent reads it with your line comments." value={p.note} onInput={(e) => p.setNote((e.target as HTMLTextAreaElement).value)} />
@@ -3015,7 +3119,7 @@ function GitHubSetup({ name, enforce }: { name: string; enforce: boolean }) {
   );
 }
 
-function Rules({ name, reload, control }: { name: string; reload: () => void; control: string }) {
+function Rules({ name, reload, control, openCode }: { name: string; reload: () => void; control: string; openCode: () => void }) {
   const [p, setProject] = useState<ProjectDetail | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [review, setReview] = useState<{ diff: DiffLine[]; problems: string[] } | null>(null);
@@ -3059,6 +3163,11 @@ function Rules({ name, reload, control }: { name: string; reload: () => void; co
           Edit rules
         </button>
         {pauseButton}
+        {p.exists && (
+          <button type="button" class="btn" onClick={openCode}>
+            Browse code
+          </button>
+        )}
       </>
     ) : review === null ? (
       <>
