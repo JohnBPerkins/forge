@@ -5,7 +5,7 @@ import type { OwnerStep, PlannedEpic, PlannedTicket, Spec } from "../core/result
 import type { Occurrence, Problem, ProblemStatus } from "../core/problems";
 import type { Pause, Spent } from "../core/caps";
 import type { DiffLine, ProjectDetail as ProjectFile } from "../server/projects";
-import type { Board, Item, TicketDetail } from "../server/views";
+import type { Board, EpicPhase, EpicView, HistoryRow, Item, TicketDetail } from "../server/views";
 import type { Decision, DecisionKind, FocusQueue } from "../core/focus";
 import type { ArtifactRow, QuizResult, QuizView, Report } from "../core/artifacts";
 import type { JobView, Suggestion } from "../core/schedules";
@@ -19,6 +19,7 @@ import type { CodeBlameResponse, CodeFileResponse, CodeRepo, CodeReposResponse, 
 import type { BlameRange, Ref, TreeEntry } from "../core/code";
 import type { NavDefinition, NavSymbol } from "./code-nav";
 
+export type { EpicPhase, EpicView, HistoryRow };
 export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedEpic, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
 export type { Decision, DecisionKind, FocusQueue };
 export type { ArtifactRow, QuizResult, QuizView, Report };
@@ -70,10 +71,18 @@ const post = <T,>(path: string, body?: unknown) => call<T>("POST", path, body);
 export const me = () => get<{ login: string }>("/api/me");
 export const board = () => get<Board>("/api/board");
 export const ticket = (id: number) => get<TicketDetail>(`/api/tickets/${id}`);
+const scoped = (project: string | null) => (project === null ? "" : `project=${encodeURIComponent(project)}`);
+/** Every epic, or a project's, with its tickets in waves. */
+export const epics = async (project: string | null) => (await get<{ epics: EpicView[] }>(`/api/epics?${scoped(project)}`)).epics;
+/** Finished tickets, newest first, a page at a time. */
+export const history = (project: string | null, q: string, offset: number) =>
+  get<{ rows: HistoryRow[]; more: boolean }>(`/api/history?${scoped(project)}&q=${encodeURIComponent(q)}&offset=${offset}`);
 export const runLog = async (runId: number, after: number) => (await get<{ lines: LogLine[] }>(`/api/runs/${runId}/log?after=${after}`)).lines;
 export const project = (name: string) => get<ProjectDetail>(`/api/projects/${encodeURIComponent(name)}`);
 
-export const addTicket = (t: { project: string; title: string; body?: string; accept?: string; ci?: string }) => post<{ ticket: Ticket }>("/api/tickets", t);
+export const addTicket = (t: { project: string; title: string; body?: string; accept?: string; ci?: string; after?: number[] }) => post<{ ticket: Ticket }>("/api/tickets", t);
+/** Change a queued ticket: its title, what the agent reads, its acceptance command, what it starts after. */
+export const editTicket = (id: number, f: { title?: string; body?: string; accept?: string | null; after?: number[] }) => call<{ ticket: Ticket }>("PUT", `/api/tickets/${id}`, f);
 export const addIdea = (text: string) => post<{ ticket: Ticket }>("/api/ideas", { text });
 export const sendBack = (id: number, note: string) => post(`/api/tickets/${id}/send-back`, { note });
 /** Typed artifacts (Phase 4 task 7): a quiz comes shuffled and without its key. */

@@ -8,7 +8,7 @@ import { MACHINE, pauseOf, pauses, projectScope, type Pause } from "../core/caps
 import type { Db } from "../core/db";
 import { describe } from "../core/describe";
 import { ticketArtifacts, type ArtifactRow } from "../core/artifacts";
-import { unmetDeps } from "../core/epics";
+import { epicLanded, epicSpend, unmetDeps } from "../core/epics";
 import { backPressure } from "../core/focus";
 import { planShape, type PlanShape } from "../core/plan-shape";
 import type { Brief, PlannedTicket } from "../core/result";
@@ -24,9 +24,13 @@ import { listProjects } from "./projects";
 /**
  * Where an item shows in the main window. `needs_you` covers tickets Forge
  * stopped on (needs_you or failed); `pr` is a done ticket whose pull request
- * is still open, which you review on GitHub.
+ * is still open, which you review on GitHub. `done` and `closed` are finished
+ * work: never on the board, only in History and a ticket's own page.
  */
-export type ItemKind = "needs_you" | "pr" | "running" | "queued" | "backlog";
+export type ItemKind = "needs_you" | "pr" | "running" | "queued" | "backlog" | "done" | "closed";
+
+/** The kinds on the board: work that isn't finished. */
+export const OPEN_KINDS: readonly ItemKind[] = ["needs_you", "pr", "running", "queued", "backlog"];
 
 export interface RunInfo {
   id: number;
@@ -64,9 +68,14 @@ export interface Board {
 }
 
 export interface TicketDetail {
-  item: Item | null;
+  item: Item;
   ticket: Ticket;
-  runs: Run[];
+  /** Its runs, oldest first, each with what it spent. */
+  runs: (Run & { spend_usd: number })[];
+  /** What it starts after, and where each one is. */
+  after: { id: number; title: string; state: Ticket["state"] }[];
+  /** Unfinished tickets that start after it. */
+  unblocks: { id: number; title: string; state: Ticket["state"] }[];
   /** The checks from the latest run that ran any, one line each. */
   checks: CheckResult[];
   /** The agent's report from the latest run that wrote one. */
@@ -112,7 +121,7 @@ function runInfo(db: Db, ticket: Ticket, manifest: Manifest | null): RunInfo | n
   };
 }
 
-function kindOf(t: Ticket, prs: PrRow[]): ItemKind | null {
+function kindOf(t: Ticket, prs: PrRow[]): ItemKind {
   switch (t.state) {
     case "needs_you":
     case "failed":
@@ -122,9 +131,9 @@ function kindOf(t: Ticket, prs: PrRow[]): ItemKind | null {
     case "queued":
       return "queued";
     case "done":
-      return prs.some((p) => p.state === "open") ? "pr" : null;
+      return prs.some((p) => p.state === "open") ? "pr" : "done";
     case "closed":
-      return null;
+      return "closed";
     case "parked":
       return "backlog";
   }
@@ -144,9 +153,8 @@ function waitingFor(db: Db, t: Ticket): Item["waiting_for"] {
   return [...deps, ...clashes];
 }
 
-function toItem(db: Db, t: Ticket, prs: PrRow[], manifest: (p: string) => Manifest | null, position: number | null): Item | null {
+function toItem(db: Db, t: Ticket, prs: PrRow[], manifest: (p: string) => Manifest | null, position: number | null): Item {
   const kind = kindOf(t, prs);
-  if (kind === null) return null;
   const held = kind === "queued" ? (pauseOf(db, MACHINE) ?? pauseOf(db, projectScope(t.project))) : null;
   const waiting_for = kind === "queued" ? waitingFor(db, t) : [];
   const plan_shape = t.plan === null ? null : planShape(JSON.parse(t.plan) as PlannedTicket[]);
@@ -162,8 +170,8 @@ export function board(db: Db, home: string, sandboxes: number, control = "local"
   const queued = queueOrder(db, db.query<Ticket, []>("SELECT * FROM tickets WHERE state = 'queued'").all());
   const position = new Map(queued.map((t, i) => [t.id, i + 1]));
   const items = [...listTickets(db).filter((t) => t.state !== "queued"), ...queued]
-    .map((t) => toItem(db, t, prsByTicket.get(t.id) ?? [], manifest, position.get(t.id) ?? null))
-    .filter((i): i is Item => i !== null);
+    .filter((t) => OPEN_KINDS.includes(kindOf(t, prsByTicket.get(t.id) ?? [])))
+    .map((t) => toItem(db, t, prsByTicket.get(t.id) ?? [], manifest, position.get(t.id) ?? null));
 
   const needs = new Map<string, number>();
   for (const i of items) if (i.kind === "needs_you" || i.kind === "pr") needs.set(i.project, (needs.get(i.project) ?? 0) + 1);
@@ -192,7 +200,15 @@ export function ticketDetail(db: Db, home: string, id: number): TicketDetail | n
         ).get(ticket.priority, ticket.priority, ticket.id)?.n ?? null
       : null;
   const item = toItem(db, ticket, ticketPrs(db, id), manifests(home), position);
-  const runs = db.query<Run, [number]>("SELECT * FROM runs WHERE ticket_id = ? ORDER BY id").all(id);
+  const runs = db
+    .query<Run & { spend_usd: number }, [number]>("SELECT runs.*, COALESCE((SELECT SUM(api_cost_usd) FROM spend WHERE spend.run_id = runs.id), 0) AS spend_usd FROM runs WHERE ticket_id = ? ORDER BY id")
+    .all(id);
+  type Other = TicketDetail["after"][number];
+  const deps = JSON.parse(ticket.depends_on) as number[];
+  const after = deps.length === 0 ? [] : db.query<Other, []>(`SELECT id, title, state FROM tickets WHERE id IN (${deps.map(Number).join(",")}) ORDER BY id`).all();
+  const unblocks = db
+    .query<Other, [number]>("SELECT id, title, state FROM tickets WHERE state NOT IN ('done', 'closed') AND EXISTS (SELECT 1 FROM json_each(tickets.depends_on) WHERE value = ?) ORDER BY id")
+    .all(id);
 
   const checkRun = events.filter((e) => e.kind === "check").at(-1)?.run_id;
   const checks = events.filter((e) => e.kind === "check" && e.run_id === checkRun).map((e) => e.data as unknown as CheckResult);
@@ -204,6 +220,8 @@ export function ticketDetail(db: Db, home: string, id: number): TicketDetail | n
     item,
     ticket,
     runs,
+    after,
+    unblocks,
     checks,
     result,
     history: events.map((e) => ({ id: e.id, at: e.at, run_id: e.run_id, kind: e.kind, text: describe(e) })),
@@ -212,6 +230,162 @@ export function ticketDetail(db: Db, home: string, id: number): TicketDetail | n
     approved_at: approvedSinceRun(events),
     approved_on_github: approvedOnGitHub(events),
   };
+}
+
+/** A finished ticket, for History: how it ended, its PRs, and what it took. */
+export interface HistoryRow {
+  id: number;
+  type: Ticket["type"];
+  project: string;
+  title: string;
+  parent_id: number | null;
+  /** merged: every PR merged. closed: rejected, removed or dropped. done: finished another way (no PR, or its PR closed). */
+  outcome: "merged" | "closed" | "done";
+  reason: string | null;
+  created_at: string;
+  finished_at: string;
+  prs: PrRow[];
+  runs: number;
+  /** Agent time across its runs, in minutes. */
+  minutes: number;
+  spend_usd: number;
+}
+
+export const HISTORY_PAGE = 50;
+
+/**
+ * Finished tickets, newest first: done (with no PR still open) or closed.
+ * Epics aren't here; the Epics view has them. `q` matches `#12`, `12` or
+ * words in the title.
+ */
+export function history(db: Db, o: { project?: string; q?: string; offset?: number } = {}): { rows: HistoryRow[]; more: boolean } {
+  const where = ["state IN ('done', 'closed')", "type != 'epic'", "NOT EXISTS (SELECT 1 FROM prs WHERE prs.ticket_id = tickets.id AND prs.state = 'open')"];
+  const args: (string | number)[] = [];
+  if (o.project !== undefined && o.project !== "") {
+    where.push("project = ?");
+    args.push(o.project);
+  }
+  const q = o.q?.trim() ?? "";
+  if (q !== "") {
+    const id = /^#?(\d+)$/.exec(q)?.[1];
+    const like = "title LIKE ? ESCAPE '\\'";
+    where.push(id !== undefined ? `(id = ? OR ${like})` : like);
+    if (id !== undefined) args.push(Number(id));
+    args.push(`%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`);
+  }
+  const tickets = db
+    .query<Ticket, (string | number)[]>(`SELECT * FROM tickets WHERE ${where.join(" AND ")} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`)
+    .all(...args, HISTORY_PAGE + 1, o.offset ?? 0);
+  const rows = tickets.slice(0, HISTORY_PAGE).map((t): HistoryRow => {
+    const prs = ticketPrs(db, t.id);
+    const runs = db.query<Run, [number]>("SELECT * FROM runs WHERE ticket_id = ?").all(t.id);
+    const minutes = runs.reduce((n, r) => n + (r.ended_at === null ? 0 : (Date.parse(r.ended_at) - Date.parse(r.started_at)) / 60_000), 0);
+    const spend = db.query<{ usd: number | null }, [number]>("SELECT SUM(api_cost_usd) AS usd FROM spend WHERE ticket_id = ?").get(t.id)?.usd ?? 0;
+    const outcome = t.state === "closed" ? "closed" : prs.length > 0 && prs.every((p) => p.state === "merged") ? "merged" : "done";
+    return { id: t.id, type: t.type, project: t.project, title: t.title, parent_id: t.parent_id, outcome, reason: t.reason, created_at: t.created_at, finished_at: t.updated_at, prs, runs: runs.length, minutes: Math.round(minutes), spend_usd: spend };
+  });
+  return { rows, more: tickets.length > HISTORY_PAGE };
+}
+
+/**
+ * Where an epic is, in the owner's words: waiting to be planned, planning,
+ * its plan waiting for approval, stopped for something else, its tickets
+ * being built, its PR open, landed, closed, or parked in the backlog.
+ */
+export type EpicPhase = "waiting" | "planning" | "plan_ready" | "needs_you" | "building" | "pr_open" | "landed" | "closed" | "backlog";
+
+export interface EpicChild {
+  id: number;
+  type: Ticket["type"];
+  title: string;
+  kind: ItemKind;
+  /** 0-based wave, from its dependencies and declared paths. */
+  wave: number;
+  prs: PrRow[];
+}
+
+export interface EpicView {
+  id: number;
+  project: string;
+  title: string;
+  state: Ticket["state"];
+  reason: string | null;
+  phase: EpicPhase;
+  /** The epic it's a part of, for a split's part. */
+  parent_id: number | null;
+  created_at: string;
+  updated_at: string;
+  /** Its tickets (or a split's epics), in the order they were made. */
+  children: EpicChild[];
+  /** How many children are finished (done or closed), of how many. */
+  finished: number;
+  /** The wave the next unfinished child is in, 0-based, or null when nothing is left. */
+  wave_now: number | null;
+  waves: number;
+  spend_usd: number;
+  spend_limit_usd: number | null;
+  prs: PrRow[];
+}
+
+function phaseOf(db: Db, e: Ticket, prs: PrRow[]): EpicPhase {
+  switch (e.state) {
+    case "closed":
+      return "closed";
+    case "parked":
+      return "backlog";
+    case "queued":
+      return "waiting";
+    case "running":
+      return "planning";
+    case "needs_you":
+    case "failed":
+      return e.state === "needs_you" && (e.plan !== null || e.split !== null) ? "plan_ready" : "needs_you";
+    case "done":
+      return prs.some((p) => p.state === "open") ? "pr_open" : epicLanded(db, e.id) ? "landed" : "building";
+  }
+}
+
+/** Every epic, newest first, with its tickets in waves and how far along it is. */
+export function epics(db: Db, home: string, project?: string): EpicView[] {
+  const manifest = manifests(home);
+  const rows =
+    project === undefined || project === ""
+      ? db.query<Ticket, []>("SELECT * FROM tickets WHERE type = 'epic' ORDER BY id DESC").all()
+      : db.query<Ticket, [string]>("SELECT * FROM tickets WHERE type = 'epic' AND project = ? ORDER BY id DESC").all(project);
+  return rows.map((e) => {
+    const kids = db.query<Ticket, [number]>("SELECT * FROM tickets WHERE parent_id = ? ORDER BY id").all(e.id);
+    const ids = new Set(kids.map((k) => String(k.id)));
+    // Waves from the children as they are, deps on anything outside the epic left out.
+    const shape = planShape(
+      kids.map((k) => ({ key: String(k.id), paths: JSON.parse(k.paths) as string[], depends_on: (JSON.parse(k.depends_on) as number[]).map(String).filter((d) => ids.has(d)) })),
+    );
+    const waveOf = new Map(shape.waves.flatMap((w, i) => w.map((k) => [Number(k), i] as const)));
+    const children = kids.map((k): EpicChild => {
+      const prs = ticketPrs(db, k.id);
+      return { id: k.id, type: k.type, title: k.title, kind: kindOf(k, prs), wave: waveOf.get(k.id) ?? 0, prs };
+    });
+    const isFinished = (c: EpicChild) => c.kind === "done" || c.kind === "closed";
+    const left = children.filter((c) => !isFinished(c)).map((c) => c.wave);
+    const prs = ticketPrs(db, e.id);
+    return {
+      id: e.id,
+      project: e.project,
+      title: e.title,
+      state: e.state,
+      reason: e.reason,
+      phase: phaseOf(db, e, prs),
+      parent_id: e.parent_id,
+      created_at: e.created_at,
+      updated_at: e.updated_at,
+      children,
+      finished: children.filter(isFinished).length,
+      wave_now: left.length === 0 ? null : Math.min(...left),
+      waves: shape.waves.length,
+      spend_usd: epicSpend(db, e.id),
+      spend_limit_usd: manifest(e.project)?.limits.spend_per_epic_usd ?? null,
+      prs,
+    };
+  });
 }
 
 /** The latest approval on GitHub given after its latest run started (by GitHub's time, not when Forge noticed). */

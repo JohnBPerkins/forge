@@ -12,7 +12,13 @@ export function describe(e: ForgeEvent): string[] {
   const d = e.data;
   switch (e.kind) {
     case "ticket.added":
-      return [d.type === "idea" ? `idea added: ${s(d.title)}` : `added to ${s(d.project)}: ${s(d.title)}`];
+      return [
+        d.type === "idea"
+          ? `idea added: ${s(d.title)}`
+          : `added to ${s(d.project)}: ${s(d.title)}${Array.isArray(d.after) && d.after.length > 0 ? `, after ${d.after.map((x) => `#${s(x)}`).join(", ")}` : ""}`,
+      ];
+    case "ticket.edited":
+      return [`edited by you: ${Array.isArray(d.changed) ? d.changed.map(s).join(", ") : ""}`];
     case "ticket.state":
       return [`${s(d.from)} -> ${s(d.to)}${d.reason !== null && d.reason !== undefined ? `: ${s(d.reason)}` : ""}`];
     case "ticket.claimed":

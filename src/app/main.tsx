@@ -11,18 +11,14 @@ import { Usage } from "./usage";
 import { DiffView, type Commenting } from "./diff";
 import { CodeView } from "./code";
 import { citationLink, citations, citeLink, codeHref, formatLines, parseCodeHash, type CodeLink } from "./code-link";
-import type { Board, Decision, DecisionKind, DiffLine, FocusQueue, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
-
-/** The code viewer is the one view with a URL: `#/code/…` (src/app/code-link.ts). The others live only in state. */
-type View = "needs_you" | "running" | "queued" | "backlog" | "problems" | "usage" | "schedules" | "settings" | "code" | `p:${string}`;
-/** A ticket id, or "rules" for a project's rules. */
-type Pick = number | "rules" | null;
+import type { Board, Decision, DecisionKind, DiffLine, EpicPhase, EpicView, FocusQueue, HistoryRow, Item, LogLine, Occurrence, OwnerStep, PlannedEpic, PlannedTicket, Problem, ProblemStatus, ProjectDetail, Spec, TicketDetail } from "./api";
+import { HOME, parseHash, ticketHref, ticketList, ticketRefs, toHash, type Route, type Section, type Show } from "./route";
 
 const ICONS = {
   needs_you: "M2 9.5l1.8-5.6c.1-.4.5-.7 1-.7h6.4c.5 0 .9.3 1 .7L14 9.5v3.3c0 .5-.4.9-.9.9H2.9c-.5 0-.9-.4-.9-.9zM2 9.5h3.6l.8 1.6h3.2l.8-1.6H14",
-  running: "M13.2 6.3A5.4 5.4 0 0 0 3.4 4.6M2.8 9.7a5.4 5.4 0 0 0 9.8 1.7M3.2 2.2v2.6h2.6M12.8 13.8v-2.6h-2.6",
-  queued: "M8 2.4a5.6 5.6 0 1 1 0 11.2A5.6 5.6 0 0 1 8 2.4zM8 5v3.2l2.1 1.3",
-  backlog: "M2 3.2h12v3H2zM3 6.2v6.6h10V6.2M6.4 8.8h3.2",
+  work: "M5.6 4h8M5.6 8h8M5.6 12h8M2.4 4h.6M2.4 8h.6M2.4 12h.6",
+  epics: "M8 2.2l6 3.1-6 3.1-6-3.1zM2 8.3l6 3.1 6-3.1M2 11.1l6 3.1 6-3.1",
+  history: "M2.7 8a5.3 5.3 0 1 0 1.5-3.7M2.4 2.4v2.9h2.9M8 5v3.2l2.1 1.3",
   problems: "M8 2.2l6.2 11H1.8zM8 6.4v3.4M8 11.6v.4",
   usage: "M2.5 13.5h11M4 11V8M7 11V4.5M10 11V6.5M13 11V3",
   schedules: "M2.5 4h11v9.5h-11zM2.5 6.8h11M5.2 2.5V5M10.8 2.5V5M5 9.3h1.4M7.3 9.3h1.4M9.6 9.3h1.4M5 11.4h1.4M7.3 11.4h1.4",
@@ -33,18 +29,68 @@ const ICONS = {
   code: "M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3l-2 10",
 };
 
-const BOARD_VIEWS: { id: "needs_you" | "running" | "queued" | "backlog"; label: string }[] = [
+/** The sidebar's places, in order. The first four list tickets; Work, Epics and History can be a project's. */
+const SECTIONS: { id: Section; label: string }[] = [
   { id: "needs_you", label: "Needs you" },
-  { id: "running", label: "Running" },
-  { id: "queued", label: "Queued" },
+  { id: "work", label: "Work" },
+  { id: "epics", label: "Epics" },
+  { id: "history", label: "History" },
+  { id: "problems", label: "Problems" },
+  { id: "usage", label: "Usage" },
+  { id: "code", label: "Code" },
+  { id: "schedules", label: "Schedules" },
+  { id: "settings", label: "Settings" },
+];
+const PROJECT_TABS: { id: Section; label: string }[] = [
+  { id: "work", label: "Work" },
+  { id: "epics", label: "Epics" },
+  { id: "history", label: "History" },
+  { id: "rules", label: "Rules" },
+];
+const labelOf = (s: Section) => SECTIONS.find((x) => x.id === s)?.label ?? PROJECT_TABS.find((x) => x.id === s)?.label ?? "";
+
+/** The Work list's groups, in the order a ticket moves through them, and which filter shows each. */
+const GROUPS: { kinds: Item["kind"][]; label: string; show: Show[] }[] = [
+  { kinds: ["needs_you", "pr"], label: "Needs you", show: ["active", "all"] },
+  { kinds: ["running"], label: "Running", show: ["active", "all"] },
+  { kinds: ["queued"], label: "Queued", show: ["active", "all"] },
+  { kinds: ["backlog"], label: "Backlog", show: ["backlog", "all"] },
+];
+const SHOWS: { id: Show; label: string }[] = [
+  { id: "active", label: "Active" },
   { id: "backlog", label: "Backlog" },
+  { id: "all", label: "All" },
 ];
 
-const EMPTY: Record<string, string> = {
-  needs_you: "Nothing needs you. Forge brings tickets here when it stops on them, and pull requests once their checks pass.",
-  running: "No agent is running. Queued tickets start as soon as a sandbox is free.",
-  queued: "Nothing is queued. Add a ticket with the button above.",
+const NOTHING_NEEDS_YOU = "Nothing needs you. Forge brings tickets here when it stops on them, and pull requests once their checks pass.";
+const EMPTY_WORK: Record<Show, string> = {
+  active: "Nothing is running or queued. Add a ticket with the button above, or promote one from the backlog.",
   backlog: "The backlog is empty. Park work that's good but not for now, from Needs you or the queue, or add it with the button above.",
+  all: "No open work. Add a ticket with the button above.",
+};
+
+const PHASE: Record<EpicPhase, string> = {
+  waiting: "Waiting to be planned",
+  planning: "Planning",
+  plan_ready: "Plan ready for you",
+  needs_you: "Needs you",
+  building: "Building",
+  pr_open: "Pull request open",
+  landed: "Landed",
+  closed: "Closed",
+  backlog: "In the backlog",
+};
+/** An epic that's over: shown under Active only while it isn't. */
+const epicOver = (e: EpicView) => e.phase === "landed" || e.phase === "closed" || e.phase === "backlog";
+
+const KIND: Record<Item["kind"], string> = {
+  needs_you: "needs you",
+  pr: "PR open",
+  running: "running",
+  queued: "queued",
+  backlog: "parked",
+  done: "done",
+  closed: "closed",
 };
 
 function Icon({ d, color = "currentColor", size = 16 }: { d: string; color?: string; size?: number }) {
@@ -67,17 +113,30 @@ function ago(iso: string, now = Date.now()): string {
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 const money = (n: number) => `$${n.toFixed(2)}`;
 
-function inView(i: Item, view: View): boolean {
-  if (view.startsWith("p:")) return i.project === view.slice(2);
-  return view === "needs_you" ? i.kind === "needs_you" || i.kind === "pr" : i.kind === view;
+const needsYou = (i: Item) => i.kind === "needs_you" || i.kind === "pr";
+
+/** Whether a ticket matches a search: `#12` or `12` is that ticket, anything else is words in its title. */
+function matches(i: { id: number; title: string }, q: string): boolean {
+  const s = q.trim().toLowerCase();
+  if (s === "") return true;
+  const n = /^#?(\d+)$/.exec(s)?.[1];
+  return n !== undefined ? i.id === Number(n) : i.title.toLowerCase().includes(s);
 }
 
-/** Needs you shows the newest first, so the oldest is at the bottom; queues run top to bottom. */
-function listFor(b: Board, view: View): Item[] {
-  const items = b.items.filter((i) => inView(i, view));
-  if (view === "queued") return items.sort((a, c) => (a.position ?? 0) - (c.position ?? 0));
-  if (view === "backlog") return items.sort((a, c) => c.priority - a.priority || c.updated_at.localeCompare(a.updated_at));
+/** Needs you shows the newest first, so the oldest is at the bottom; queues run top to bottom; the backlog by priority. */
+function sorted(items: Item[]): Item[] {
+  const kind = items[0]?.kind;
+  if (kind === "queued") return items.sort((a, c) => (a.position ?? 0) - (c.position ?? 0));
+  if (kind === "backlog") return items.sort((a, c) => c.priority - a.priority || c.updated_at.localeCompare(a.updated_at));
   return items.sort((a, c) => c.updated_at.localeCompare(a.updated_at));
+}
+
+/** The Work list for a route: its project's open tickets that match, in groups, empty groups left out. */
+function workGroups(b: Board, r: Route): { label: string; items: Item[] }[] {
+  const mine = b.items.filter((i) => (r.project === null || i.project === r.project) && matches(i, r.q));
+  return GROUPS.filter((g) => g.show.includes(r.show))
+    .map((g) => ({ label: g.label, items: sorted(mine.filter((i) => g.kinds.includes(i.kind))) }))
+    .filter((g) => g.items.length > 0);
 }
 
 function subline(i: Item): string {
@@ -96,19 +155,95 @@ function timeOf(i: Item): string {
   return ago(i.updated_at);
 }
 
+/** A finished ticket's line in History: how it ended, its PRs, and what it took. */
+function historyLine(h: HistoryRow): string {
+  const ended = h.outcome === "merged" ? `merged ${h.prs.map((p) => `#${p.number}`).join(", ")}` : h.outcome === "closed" ? (h.reason ?? "closed") : (h.reason ?? "done");
+  const took = h.runs === 0 ? "" : ` · ${h.runs} ${h.runs === 1 ? "run" : "runs"}, ${h.minutes} min, ${money(h.spend_usd)}`;
+  return `#${h.id} in ${h.project === "" ? "no project" : h.project} · ${ended}${took}`;
+}
+
+/** An epic's line: where it's at and how far along. */
+function epicLine(e: EpicView): string {
+  const n = e.children.length;
+  const along = n === 0 ? "" : ` · ${e.finished} of ${n} finished${e.wave_now !== null && e.waves > 1 ? `, wave ${e.wave_now + 1} of ${e.waves}` : ""}`;
+  return `#${e.id} in ${e.project}${along}`;
+}
+
+/** Text with each `#12` a link to that ticket. */
+function Linked({ text }: { text: string }) {
+  return <>{ticketRefs(text).map((p) => (typeof p === "string" ? p : <a href={ticketHref(p.id)}>#{p.id}</a>))}</>;
+}
+
 const spendPct = (i: Item) =>
   i.run !== null && i.run.spend_limit_usd !== null && i.run.spend_limit_usd > 0 ? Math.min(100, Math.round((i.run.spend_usd / i.run.spend_limit_usd) * 100)) : 0;
 
 function App() {
   const [refused, setRefused] = useState<string | null>(null);
   const [b, setBoard] = useState<Board | null>(null);
+  // Where the app is lives in the URL's hash, so reloading, Back and pasted links work.
+  // The code viewer's links (#/code/…) are its own: they say where in the code it is.
   const [codeLink, setCodeLink] = useState<CodeLink | null>(() => parseCodeHash(location.hash));
-  const [view, setView] = useState<View>(() => (codeLink !== null ? "code" : "needs_you"));
-  /** The view before the code viewer, to go back to when its link is left (the browser's Back). */
-  const before = useRef<View>("needs_you");
-  const [pick, setPick] = useState<Pick>(null);
+  const [route, setRoute] = useState<Route>(() => {
+    if (codeLink !== null) return { ...HOME, section: "code" };
+    const r = parseHash(location.hash);
+    return "ticket" in r ? HOME : r;
+  });
+  const here = useRef(route);
+  here.current = route;
+  // A link to one ticket (#/t/33), until Forge has worked out which view has it.
+  const [jump, setJump] = useState<number | null>(() => {
+    const r = parseHash(location.hash);
+    return "ticket" in r ? r.ticket : null;
+  });
+  useEffect(() => {
+    const read = () => {
+      const l = parseCodeHash(location.hash);
+      if (l !== null) {
+        setCodeLink(l);
+        setRoute((r) => ({ ...r, section: "code", project: null, pick: null }));
+        return;
+      }
+      const r = parseHash(location.hash);
+      if ("ticket" in r) setJump(r.ticket);
+      else setRoute(r);
+    };
+    window.addEventListener("hashchange", read);
+    window.addEventListener("popstate", read);
+    return () => {
+      window.removeEventListener("hashchange", read);
+      window.removeEventListener("popstate", read);
+    };
+  }, []);
+  /** Go somewhere: a new step in the browser's history, or in place (picking a row). */
+  const go = useCallback((to: Partial<Route>, inPlace = false) => {
+    const next = { ...here.current, ...to };
+    const hash = toHash(next);
+    if (inPlace) window.history.replaceState(null, "", hash);
+    else if (location.hash !== hash) window.history.pushState(null, "", hash);
+    here.current = next;
+    setRoute(next);
+  }, []);
+  const view = route.section;
+  const pick = route.pick;
+  const setPick = (id: number | null) => go({ pick: id }, true);
+  /** Open the code viewer at a link: a new step in the browser's history, or in place of this one. */
+  const goCode = useCallback((l: CodeLink, replace = false) => {
+    const href = codeHref(l);
+    if (replace) window.history.replaceState(null, "", href);
+    else if (location.hash !== href) window.history.pushState(null, "", href);
+    setCodeLink(parseCodeHash(href));
+    const next: Route = { ...here.current, section: "code", project: null, pick: null };
+    here.current = next;
+    setRoute(next);
+  }, []);
+  /** A ticket named somewhere else (the code viewer's blame, Usage): open it wherever it is. */
+  const openTicket = (_project: string, id: number) => {
+    location.hash = ticketHref(id);
+  };
   const [tick, setTick] = useState(0);
   const [entry, setEntry] = useState(false);
+  // ⌘K's box for going to a ticket, a project or a page.
+  const [jumping, setJumping] = useState(false);
   const [newProject, setNewProject] = useState(false);
   // Focus mode is the default way through Needs you (Phase 4 task 4); the plain list is a click away.
   const [focusMode, setFocusMode] = useState(true);
@@ -159,18 +294,65 @@ function App() {
     };
   }, [load]);
 
+  // Epics and History come from their own requests, not the board.
+  const [epicList, setEpicList] = useState<{ project: string | null; epics: EpicView[] } | null>(null);
+  useEffect(() => {
+    if (view !== "epics") return;
+    let alive = true;
+    api.epics(route.project).then((epics) => alive && setEpicList({ project: route.project, epics }), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [view, route.project, tick]);
+  const [hist, setHist] = useState<{ key: string; rows: HistoryRow[]; more: boolean } | null>(null);
+  const histKey = `${route.project ?? ""}\n${route.q}`;
+  useEffect(() => {
+    if (view !== "history") return;
+    let alive = true;
+    api.history(route.project, route.q, 0).then((r) => alive && setHist({ key: histKey, ...r }), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [view, histKey]);
+  const moreHistory = () => {
+    if (hist === null) return;
+    void api.history(route.project, route.q, hist.rows.length).then((r) => setHist((h) => (h?.key === histKey ? { key: histKey, rows: [...h.rows, ...r.rows], more: r.more } : h)), () => {});
+  };
+  const epicsShown = (epicList?.project === route.project ? epicList.epics : null)?.filter((e) => (route.show === "all" || !epicOver(e)) && matches(e, route.q)) ?? null;
+  const histShown = hist?.key === histKey ? hist : null;
+
+  // A link to one ticket: open it where it lives. Open work in Work, an epic in Epics, finished work in History.
+  useEffect(() => {
+    if (jump === null || b === null) return;
+    const land = (to: Partial<Route>) => {
+      setJump(null);
+      setPhoneOpen(true);
+      go({ project: null, show: "active", q: "", ...to, pick: jump }, true);
+    };
+    const open = b.items.find((i) => i.id === jump);
+    if (open?.type === "epic") return land({ section: "epics", show: "all" });
+    if (open !== undefined) return land({ section: "work", show: open.kind === "backlog" ? "backlog" : "active" });
+    api.ticket(jump).then(
+      (d) => land(d.item.type === "epic" ? { section: "epics", show: "all" } : { section: "history" }),
+      () => land({ section: "work" }),
+    );
+  }, [jump, b, go]);
+
   const focusing = view === "needs_you" && focusMode && queue !== null;
+  const groups = useMemo(() => (b === null || view !== "work" ? [] : workGroups(b, route)), [b, view, route]);
   const list = useMemo(() => {
     if (b === null) return [];
-    if (!focusing) return listFor(b, view);
+    if (view === "work") return groups.flatMap((g) => g.items);
+    if (view !== "needs_you") return [];
+    if (!focusing) return sorted(b.items.filter(needsYou));
     // The queue's order: its decisions, then what's deferred.
     const byId = new Map(b.items.map((i) => [i.id, i]));
     return [...queue!.decisions.map((d) => d.id), ...queue!.later.map((l) => l.id)].map((id) => byId.get(id)).filter((i): i is Item => i !== undefined);
-  }, [b, view, focusing, queue]);
-  const isProject = view.startsWith("p:");
+  }, [b, view, focusing, queue, groups]);
+  const ids: number[] = view === "epics" ? (epicsShown ?? []).map((e) => e.id) : view === "history" ? (histShown?.rows ?? []).map((h) => h.id) : list.map((i) => i.id);
 
-  // Keep a selection: the picked item if it's still in the list, else the first.
-  const current: Pick = isProject && pick === "rules" ? "rules" : list.some((i) => i.id === pick) ? pick : isProject ? "rules" : (list[0]?.id ?? null);
+  // Keep a selection: the picked one if it's still in the list, else the first.
+  const current = pick !== null && ids.includes(pick) ? pick : (ids[0] ?? null);
 
   // Review times: from when a decision is on screen in focus mode until it leaves the queue.
   const decision = focusing && typeof current === "number" ? (queue!.decisions.find((d) => d.id === current) ?? null) : null;
@@ -186,27 +368,15 @@ function App() {
     }
   }, [queue]);
 
-  // The code viewer opens from its link, on load and whenever the hash changes.
-  useEffect(() => {
-    const onHash = () => {
-      const l = parseCodeHash(location.hash);
-      if (l !== null) {
-        setCodeLink(l);
-        setView((v) => {
-          if (v !== "code") before.current = v;
-          return "code";
-        });
-      } else setView((v) => (v === "code" ? before.current : v));
-    };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
         setEntry(true);
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setJumping(true);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -222,78 +392,79 @@ function App() {
     );
   }
 
-  /** Open the code viewer at a link: a new history entry, or in place of this one. */
-  const goCode = (l: CodeLink, replace = false) => {
-    const href = codeHref(l);
-    if (replace) history.replaceState(null, "", href);
-    else if (location.hash !== href) location.hash = href;
-    if (view !== "code") before.current = view;
-    setCodeLink(parseCodeHash(href));
-    setView("code");
-  };
-  const choose = (v: View) => {
-    if (v === "code") {
-      goCode(codeLink ?? { project: b?.projects[0]?.name ?? "" });
-      return;
-    }
-    // Leaving the code viewer: its link stays in history, so Back returns to it.
-    if (parseCodeHash(location.hash) !== null) history.pushState(null, "", location.pathname + location.search);
-    setView(v);
-    setPick(v.startsWith("p:") ? "rules" : null);
+  /** A place in the sidebar: its first page, nothing picked. The code viewer reopens where it was. */
+  const choose = (section: Section, project: string | null = null) => {
+    if (section === "code") goCode(codeLink ?? { project: project ?? b?.projects[0]?.name ?? "" });
+    else go({ section, project, pick: null, show: "active", q: "" });
     setNewProject(false);
     setPhoneOpen(false);
   };
-  const openTicket = (project: string, id: number) => {
-    setView(`p:${project}`);
+  /** Pick a row: on a phone, that opens it in place of the list. */
+  const open = (id: number) => {
     setPick(id);
-    setNewProject(false);
     setPhoneOpen(true);
   };
-  /** Pick an item: on a phone, that opens it in place of the list. */
-  const open = (p: Pick) => {
-    setPick(p);
-    setPhoneOpen(true);
-  };
-  const projectName = isProject ? view.slice(2) : null;
-  const title = projectName ?? BOARD_VIEWS.find((v) => v.id === view)?.label ?? "";
-  const n = list.length;
+  const projectName = route.project;
+  const isProject = projectName !== null && PROJECT_TABS.some((t) => t.id === view);
+  const title = isProject ? projectName : labelOf(view);
+  const n = ids.length;
+  const plural = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
   const sub =
     b === null
       ? "Loading…"
-      : isProject
-        ? `${n} open ${n === 1 ? "item" : "items"}`
-        : focusing
-          ? `${queue!.decisions.length} ${queue!.decisions.length === 1 ? "decision" : "decisions"}, about ${queue!.total_min} min in all`
-          : view === "needs_you"
-          ? `${n} ${n === 1 ? "decision" : "decisions"}, oldest at the bottom`
-          : view === "running"
-            ? `${n} of ${b.machine.sandboxes} sandboxes busy`
-            : view === "backlog"
-              ? `${n} ${n === 1 ? "item" : "items"}, highest priority first; none of them run`
-              : `${n} ${n === 1 ? "ticket" : "tickets"}, run in this order`;
-  const selected = typeof current === "number" ? (list.find((i) => i.id === current) ?? null) : null;
+      : view === "needs_you"
+        ? focusing
+          ? `${plural(queue!.decisions.length, "decision", "decisions")}, about ${queue!.total_min} min in all`
+          : `${plural(n, "decision", "decisions")}, oldest at the bottom`
+        : view === "work"
+          ? groups.map((g) => `${g.items.length} ${g.label.toLowerCase()}`).join(" · ") || "Nothing here"
+          : view === "epics"
+            ? epicsShown === null
+              ? "Loading…"
+              : `${plural(epicsShown.length, "epic", "epics")}${route.show === "active" ? " in progress" : ""}, newest first`
+            : view === "history"
+              ? histShown === null
+                ? "Loading…"
+                : `${plural(histShown.rows.length, "ticket", "tickets")}${histShown.more ? " so far" : ""}, finished most recently first`
+              : "Its repos, limits and what agents can do";
+  const selected = current !== null && (view === "needs_you" || view === "work") ? (list.find((i) => i.id === current) ?? null) : null;
+  const epic = view === "epics" && current !== null ? (epicsShown?.find((e) => e.id === current) ?? null) : null;
+  const listed = view === "needs_you" || view === "work" || view === "epics" || view === "history" || view === "rules";
+  const empty =
+    view === "needs_you"
+      ? NOTHING_NEEDS_YOU
+      : route.q.trim() !== ""
+        ? `Nothing matches “${route.q.trim()}”.`
+        : view === "work"
+          ? EMPTY_WORK[route.show]
+          : view === "epics"
+            ? route.show === "active"
+              ? "No epic is in progress. An idea Forge places in a project, or a backlog item you promote, becomes an epic."
+              : "No epics yet. An idea Forge places in a project, or a backlog item you promote, becomes an epic."
+            : "Nothing has finished yet.";
 
   // On a phone, the list or the open item fills the screen, never both.
   const showDetail =
-    phone && (view === "code" ? codeLink !== null && (codeLink.path !== undefined || codeLink.q !== undefined) : phoneOpen && (selected !== null || current === "rules"));
+    phone && (view === "code" ? codeLink !== null && (codeLink.path !== undefined || codeLink.q !== undefined) : phoneOpen && (current !== null || view === "rules"));
   return (
     <div class={phone ? "window phone" : "window"}>
       {asking !== null && <SignInAgain why={asking.why} done={asking.done} openSettings={() => (asking.done(false), choose("settings"))} />}
+      {jumping && <Jump board={b} close={() => setJumping(false)} />}
       {phone ? (
-        <PhoneNav board={b} view={view} choose={choose} />
+        <PhoneNav board={b} route={route} choose={choose} />
       ) : (
         <Sidebar
           board={b}
           reload={load}
-          view={view}
+          route={route}
           choose={choose}
           newProject={newProject}
           setNewProject={setNewProject}
           create={(name) => {
-            setView(`p:${name}`);
-            setPick("rules");
+            choose("rules", name);
             setNewProject(false);
           }}
+          jump={() => setJumping(true)}
         />
       )}
       <div class={phone ? (showDetail ? "panes detail-open" : "panes list-open") : "panes"}>
@@ -321,7 +492,7 @@ function App() {
             isOpen={(project, id) => b?.items.some((i) => i.id === id && i.project === project) ?? false}
             openTicket={openTicket}
           />
-        ) : (
+        ) : listed ? (
           <>
         <section class="list" aria-label={title}>
           <header class="list-head">
@@ -338,25 +509,89 @@ function App() {
               <Icon d={ICONS.compose} size={17} />
             </button>
           </header>
+          {isProject && (
+            <nav class="tabs" aria-label={`${projectName} pages`}>
+              {PROJECT_TABS.map((t) => (
+                <a href={toHash({ ...HOME, section: t.id, project: projectName })} aria-current={view === t.id ? "page" : undefined}>
+                  {t.label}
+                </a>
+              ))}
+            </nav>
+          )}
+          {(view === "work" || view === "epics" || view === "history") && (
+            <div class="filters">
+              {view !== "history" &&
+                SHOWS.filter((s) => view === "work" || s.id !== "backlog").map((s) => (
+                  <button type="button" class="chip" aria-pressed={route.show === s.id} onClick={() => go({ show: s.id, pick: null }, true)}>
+                    {s.label}
+                  </button>
+                ))}
+              <Search key={`${view}\n${projectName ?? ""}`} q={route.q} set={(q) => go({ q, pick: null }, true)} />
+            </div>
+          )}
           {entry && b !== null && (
             <QuickEntry
               projects={b.projects.map((p) => p.name)}
               initial={projectName}
               close={() => setEntry(false)}
-              added={(id, project) => {
+              added={(id) => {
                 setEntry(false);
                 load();
-                if (isProject && project === projectName) setPick(id);
+                if (view === "work") setPick(id);
               }}
             />
           )}
           {view === "needs_you" && <SummaryCard tick={tick} />}
-          {(view === "queued" || view === "needs_you") && b?.machine.epics_held != null && <p class="held-note">{b.machine.epics_held}</p>}
+          {(view === "work" || view === "needs_you") && b?.machine.epics_held != null && <p class="held-note">{b.machine.epics_held}</p>}
           <div class="rows">
-            {isProject && (
-              <Row on={current === "rules"} next={list[0]?.id === current} onClick={() => open("rules")} title="Rules and limits" time="" sub="Repos, limits, what agents can do" />
+            {view === "rules" && b !== null && projectName !== null && <ProjectCounts board={b} project={projectName} />}
+            {view === "work" &&
+              groups.map((g) => (
+                <>
+                  <div class="group-head">
+                    {g.label} <span class="dim">{g.items.length}</span>
+                  </div>
+                  {g.items.map((i) => (
+                    <Row
+                      key={i.id}
+                      on={i.id === current}
+                      next={false}
+                      onClick={() => open(i.id)}
+                      title={i.title}
+                      time={timeOf(i)}
+                      sub={projectName === null ? subline(i) : subline(i).replace(` in ${projectName}`, "")}
+                      {...(i.kind === "needs_you" && i.reason !== null && { preview: i.reason })}
+                      {...(i.kind === "running" && { running: true, pct: spendPct(i) })}
+                    />
+                  ))}
+                </>
+              ))}
+            {view === "epics" &&
+              (epicsShown ?? []).map((e, k, all) => (
+                <Row
+                  key={e.id}
+                  on={e.id === current}
+                  next={all[k + 1]?.id === current}
+                  onClick={() => open(e.id)}
+                  title={e.title}
+                  time={PHASE[e.phase]}
+                  sub={epicLine(e)}
+                  {...(e.children.length > 0 && { pct: Math.round((e.finished / e.children.length) * 100) })}
+                />
+              ))}
+            {view === "history" && (
+              <>
+                {(histShown?.rows ?? []).map((h, k, all) => (
+                  <Row key={h.id} on={h.id === current} next={all[k + 1]?.id === current} onClick={() => open(h.id)} title={h.title} time={ago(h.finished_at)} sub={historyLine(h)} />
+                ))}
+                {histShown?.more === true && (
+                  <button type="button" class="link-button more" onClick={moreHistory}>
+                    Show more
+                  </button>
+                )}
+              </>
             )}
-            {focusing
+            {view === "needs_you" && focusing
               ? list.map((i, k) => {
                   const d = queue!.decisions.find((x) => x.id === i.id);
                   const later = queue!.later.find((x) => x.id === i.id);
@@ -377,7 +612,8 @@ function App() {
                     </>
                   );
                 })
-              : list.map((i, k) => (
+              : view === "needs_you" &&
+                list.map((i, k) => (
                   <Row
                     key={i.id}
                     on={i.id === current}
@@ -387,10 +623,9 @@ function App() {
                     time={timeOf(i)}
                     sub={subline(i)}
                     {...(i.kind === "needs_you" && i.reason !== null && { preview: i.reason })}
-                    {...(i.kind === "running" && { running: true, pct: spendPct(i) })}
                   />
                 ))}
-            {b !== null && n === 0 && !isProject && <p class="empty">{EMPTY[view]}</p>}
+            {b !== null && n === 0 && view !== "rules" && (view === "needs_you" || view === "work" || (view === "epics" ? epicsShown !== null : histShown !== null)) && <p class="empty">{empty}</p>}
           </div>
         </section>
         <section class="detail" aria-label="Detail">
@@ -399,8 +634,12 @@ function App() {
               ‹ {title}
             </button>
           )}
-          {current === "rules" && projectName !== null ? (
+          {view === "rules" && projectName !== null ? (
             <Rules key={projectName} name={projectName} reload={load} control={b?.machine.control ?? "local"} openCode={() => goCode({ project: projectName })} />
+          ) : epic !== null ? (
+            <TicketPane key={epic.id} id={epic.id} board={b} tick={tick} reload={load} extra={<EpicProgress e={epic} />} />
+          ) : view === "history" && current !== null ? (
+            <TicketPane key={current} id={current} board={b} tick={tick} reload={load} />
           ) : selected !== null ? (
             <>
               {decision !== null && (
@@ -420,7 +659,7 @@ function App() {
           )}
         </section>
           </>
-        )}
+        ) : null}
       </div>
     </div>
   );
@@ -1190,22 +1429,27 @@ function useMedia(query: string): boolean {
  * Needs you and Running as a switch, everything else in a menu, and the
  * machine's line at the bottom. The same site, not an app to install.
  */
-function PhoneNav(p: { board: Board | null; view: View; choose: (v: View) => void }) {
+/** How much work is moving: running and queued, the count beside Work. */
+const inFlight = (b: Board | null) => b?.items.filter((i) => i.kind === "running" || i.kind === "queued").length ?? 0;
+
+function PhoneNav(p: { board: Board | null; route: Route; choose: (s: Section, project?: string | null) => void }) {
   const b = p.board;
-  const needs = b?.items.filter((i) => i.kind === "needs_you" || i.kind === "pr").length ?? 0;
-  const running = b?.machine.running ?? 0;
-  const others: [View, string][] = [
-    ["queued", "Queued"],
-    ["backlog", "Backlog"],
+  const needs = b?.items.filter(needsYou).length ?? 0;
+  const at = (s: Section, project: string | null = null) => p.route.section === s && p.route.project === project;
+  // Each option's value names a place: a section, or a project's Work as "project:<name>".
+  const others: [string, string][] = [
+    ["epics", "Epics"],
+    ["history", "History"],
     ["problems", "Problems"],
     ["usage", "Usage"],
     ["code", "Code"],
     ["schedules", "Schedules"],
     ["settings", "Settings"],
-    ...(b?.projects ?? []).map((x): [View, string] => [`p:${x.name}`, `Project: ${x.name}`]),
+    ...(b?.projects ?? []).map((x): [string, string] => [`project:${x.name}`, `Project: ${x.name}`]),
   ];
-  const seg = (v: View, label: string) => (
-    <button type="button" role="tab" aria-selected={p.view === v} class={p.view === v ? "on" : ""} onClick={() => p.choose(v)}>
+  const value = p.route.project !== null ? `project:${p.route.project}` : others.some(([v]) => v === p.route.section) ? p.route.section : "";
+  const seg = (s: Section, label: string) => (
+    <button type="button" role="tab" aria-selected={at(s)} class={at(s) ? "on" : ""} onClick={() => p.choose(s)}>
       {label}
     </button>
   );
@@ -1214,9 +1458,17 @@ function PhoneNav(p: { board: Board | null; view: View; choose: (v: View) => voi
       <nav class="phone-nav" aria-label="Forge">
         <div role="tablist" class="phone-segs">
           {seg("needs_you", `Needs you ${needs}`)}
-          {seg("running", `Running ${running}`)}
+          {seg("work", `Work ${inFlight(b)}`)}
         </div>
-        <select aria-label="More" value={others.some(([v]) => v === p.view) ? p.view : ""} onChange={(e) => p.choose((e.target as HTMLSelectElement).value as View)}>
+        <select
+          aria-label="More"
+          value={value}
+          onChange={(e) => {
+            const v = (e.target as HTMLSelectElement).value;
+            if (v.startsWith("project:")) p.choose("work", v.slice("project:".length));
+            else p.choose(v as Section);
+          }}
+        >
           <option value="" disabled>
             More…
           </option>
@@ -1237,62 +1489,43 @@ function PhoneNav(p: { board: Board | null; view: View; choose: (v: View) => voi
 function Sidebar(p: {
   board: Board | null;
   reload: () => void;
-  view: View;
-  choose: (v: View) => void;
+  route: Route;
+  choose: (s: Section, project?: string | null) => void;
   newProject: boolean;
   setNewProject: (on: boolean) => void;
   create: (name: string) => void;
+  jump: () => void;
 }) {
   const b = p.board;
-  const count = (v: View) => (b === null ? 0 : b.items.filter((i) => inView(i, v)).length);
+  const counts: Partial<Record<Section, number>> = { needs_you: b?.items.filter(needsYou).length ?? 0, work: inFlight(b), problems: b?.problems_open ?? 0 };
   const busy = b === null ? 0 : b.machine.running;
   const [allError, busyAll, all] = useAction(p.reload);
   const total = b?.machine.sandboxes ?? 0;
+  const group = (from: number, to: number) =>
+    SECTIONS.slice(from, to).map((v) => {
+      const c = counts[v.id] ?? 0;
+      return (
+        <button type="button" class="nav" aria-current={p.route.section === v.id && p.route.project === null ? "page" : undefined} onClick={() => p.choose(v.id)}>
+          <Icon d={ICONS[v.id as keyof typeof ICONS]} color={v.id === "needs_you" && c > 0 ? "var(--accent-icon)" : "#B0B0B0"} />
+          <span class="label">{v.label}</span>
+          <span class={v.id === "needs_you" ? "count strong" : "count"}>{c > 0 ? c : ""}</span>
+        </button>
+      );
+    });
   return (
     <nav class="sidebar" aria-label="Sidebar">
-      <div class="nav-group">
-        {BOARD_VIEWS.map((v) => {
-          const c = count(v.id);
-          return (
-            <button type="button" class="nav" aria-current={p.view === v.id ? "page" : undefined} onClick={() => p.choose(v.id)}>
-              <Icon d={ICONS[v.id]} color={v.id === "needs_you" && c > 0 ? "var(--accent-icon)" : "#B0B0B0"} />
-              <span class="label">{v.label}</span>
-              <span class={v.id === "needs_you" ? "count strong" : "count"}>{c > 0 ? c : ""}</span>
-            </button>
-          );
-        })}
-        <button type="button" class="nav" aria-current={p.view === "problems" ? "page" : undefined} onClick={() => p.choose("problems")}>
-          <Icon d={ICONS.problems} color="#B0B0B0" />
-          <span class="label">Problems</span>
-          <span class="count">{(b?.problems_open ?? 0) > 0 ? b!.problems_open : ""}</span>
-        </button>
-        <button type="button" class="nav" aria-current={p.view === "usage" ? "page" : undefined} onClick={() => p.choose("usage")}>
-          <Icon d={ICONS.usage} color="#B0B0B0" />
-          <span class="label">Usage</span>
-          <span class="count" />
-        </button>
-        <button type="button" class="nav" aria-current={p.view === "code" ? "page" : undefined} onClick={() => p.choose("code")}>
-          <Icon d={ICONS.code} color="#B0B0B0" />
-          <span class="label">Code</span>
-          <span class="count" />
-        </button>
-        <button type="button" class="nav" aria-current={p.view === "schedules" ? "page" : undefined} onClick={() => p.choose("schedules")}>
-          <Icon d={ICONS.schedules} color="#B0B0B0" />
-          <span class="label">Schedules</span>
-          <span class="count" />
-        </button>
-        <button type="button" class="nav" aria-current={p.view === "settings" ? "page" : undefined} onClick={() => p.choose("settings")}>
-          <Icon d={ICONS.settings} color="#B0B0B0" />
-          <span class="label">Settings</span>
-          <span class="count" />
-        </button>
-      </div>
+      <button type="button" class="nav go-to" onClick={p.jump} title="Go to a ticket, a project or a page (⌘K)">
+        <span class="label">Go to…</span>
+        <span class="count">⌘K</span>
+      </button>
+      <div class="nav-group">{group(0, 4)}</div>
+      <div class="nav-group">{group(4, SECTIONS.length)}</div>
       <div class="nav-group">
         <span class="nav-heading">Projects</span>
         {(b?.projects ?? []).map((proj) => {
-          const v: View = `p:${proj.name}`;
+          const on = p.route.project === proj.name && PROJECT_TABS.some((t) => t.id === p.route.section);
           return (
-            <button type="button" class="nav" aria-current={p.view === v ? "page" : undefined} onClick={() => p.choose(v)} title={proj.problem ?? undefined}>
+            <button type="button" class="nav" aria-current={on ? "page" : undefined} onClick={() => p.choose("work", proj.name)} title={proj.problem ?? undefined}>
               <Icon d={ICONS.folder} color="#B0B0B0" />
               <span class="label">{proj.name}</span>
               <span class="count">{proj.problem !== null ? "invalid" : proj.paused !== null ? "paused" : proj.needs_you > 0 ? proj.needs_you : ""}</span>
@@ -1385,12 +1618,227 @@ function Row(p: { on: boolean; next: boolean; onClick: () => void; title: string
       </span>
       <span class="row-dim">{p.sub}</span>
       {p.preview !== undefined && <span class="row-dim row-preview">{p.preview}</span>}
-      {p.running === true && (
+      {p.pct !== undefined && (
         <span class="row-bar">
           <span style={{ width: `${p.pct ?? 0}%` }} />
         </span>
       )}
     </button>
+  );
+}
+
+/** The list's search box. It waits for a pause in typing before it searches. */
+function Search({ q, set }: { q: string; set: (q: string) => void }) {
+  const [text, setText] = useState(q);
+  useEffect(() => {
+    if (text === q) return;
+    const t = setTimeout(() => set(text), 250);
+    return () => clearTimeout(t);
+  }, [text]);
+  return (
+    <input
+      type="search"
+      class="search"
+      aria-label="Search by number or title"
+      placeholder="#12 or words in the title"
+      value={text}
+      onInput={(e) => setText((e.target as HTMLInputElement).value)}
+      onKeyDown={(e) => e.key === "Escape" && setText("")}
+    />
+  );
+}
+
+/**
+ * ⌘K: go to a ticket by its number or title, open or finished, or to a
+ * project or a page. Arrow keys move, Enter goes, Escape closes.
+ */
+function Jump({ board, close }: { board: Board | null; close: () => void }) {
+  const [q, setQ] = useState("");
+  const [finished, setFinished] = useState<HistoryRow[]>([]);
+  const [at, setAt] = useState(0);
+  useEffect(() => {
+    setAt(0);
+    if (q.trim() === "") return setFinished([]);
+    let alive = true;
+    const t = setTimeout(() => api.history(null, q, 0).then((r) => alive && setFinished(r.rows.slice(0, 8)), () => {}), 150);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [q]);
+  const s = q.trim().toLowerCase();
+  const results: { label: string; hint: string; href: string }[] =
+    s === ""
+      ? []
+      : [
+          ...(board?.items ?? []).filter((i) => matches(i, q)).slice(0, 8).map((i) => ({ label: `#${i.id} ${i.title}`, hint: `${KIND[i.kind]}${i.project === "" ? "" : `, ${i.project}`}`, href: ticketHref(i.id) })),
+          ...finished.map((h) => ({ label: `#${h.id} ${h.title}`, hint: `${h.outcome}, ${h.project}`, href: ticketHref(h.id) })),
+          ...(board?.projects ?? []).filter((p) => p.name.includes(s)).map((p) => ({ label: p.name, hint: "project", href: toHash({ ...HOME, section: "work", project: p.name }) })),
+          ...SECTIONS.filter((x) => x.label.toLowerCase().includes(s)).map((x) => ({ label: x.label, hint: "page", href: toHash({ ...HOME, section: x.id }) })),
+        ];
+  const go = (href: string) => {
+    close();
+    location.hash = href;
+  };
+  return (
+    <div class="modal-back" role="presentation" onClick={(e) => e.target === e.currentTarget && close()}>
+      <div class="modal jump" role="dialog" aria-modal="true" aria-label="Go to">
+        <input
+          ref={(el) => el?.focus()}
+          aria-label="Go to a ticket, project or page"
+          placeholder="#12, words in a title, a project or a page"
+          value={q}
+          onInput={(e) => setQ((e.target as HTMLInputElement).value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") close();
+            else if (e.key === "ArrowDown") setAt((n) => Math.min(n + 1, results.length - 1));
+            else if (e.key === "ArrowUp") setAt((n) => Math.max(n - 1, 0));
+            else if (e.key === "Enter" && results[at] !== undefined) go(results[at]!.href);
+            else return;
+            e.preventDefault();
+          }}
+        />
+        {results.length > 0 && (
+          <ul class="jump-results">
+            {results.map((r, k) => (
+              <li>
+                <a href={r.href} class={k === at ? "on" : ""} onClick={close}>
+                  <span class="jump-label">{r.label}</span> <span class="dim">{r.hint}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+        {s !== "" && results.length === 0 && <p class="dim">Nothing matches.</p>}
+      </div>
+    </div>
+  );
+}
+
+/** A project's work at a glance, beside its rules: each count opens that part of Work. */
+function ProjectCounts({ board, project }: { board: Board; project: string }) {
+  const mine = board.items.filter((i) => i.project === project);
+  const line = (label: string, n: number, show: Show) => (
+    <li>
+      <a href={toHash({ ...HOME, section: "work", project, show })}>
+        {n} {label}
+      </a>
+    </li>
+  );
+  return (
+    <ul class="counts">
+      {line("need you", mine.filter(needsYou).length, "active")}
+      {line("running", mine.filter((i) => i.kind === "running").length, "active")}
+      {line("queued", mine.filter((i) => i.kind === "queued").length, "active")}
+      {line("in the backlog", mine.filter((i) => i.kind === "backlog").length, "backlog")}
+    </ul>
+  );
+}
+
+/** Any ticket's page: from the board while it's open, fetched once it's finished. */
+function TicketPane(p: { id: number; board: Board | null; tick: number; reload: () => void; extra?: ComponentChildren }) {
+  const onBoard = p.board?.items.find((i) => i.id === p.id) ?? null;
+  const [fetched, setFetched] = useState<Item | null>(null);
+  useEffect(() => {
+    if (onBoard !== null) return;
+    let alive = true;
+    api.ticket(p.id).then((d) => alive && setFetched(d.item), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [p.id, onBoard === null, p.tick]);
+  const item = onBoard ?? (fetched?.id === p.id ? fetched : null);
+  if (item === null) return <div class="detail-empty">Loading…</div>;
+  return <Detail key={item.id} item={item} tick={p.tick} reload={p.reload} extra={p.extra} />;
+}
+
+/** An epic's tickets wave by wave, each with where it is, and what the epic has spent. */
+function EpicProgress({ e }: { e: EpicView }) {
+  const waves = Array.from({ length: e.waves }, (_, w) => e.children.filter((c) => c.wave === w));
+  return (
+    <section class="block">
+      <h3>
+        {PHASE[e.phase]}
+        {e.children.length > 0 && `: ${e.finished} of ${e.children.length} finished`}
+        {e.wave_now !== null && e.waves > 1 && `, in wave ${e.wave_now + 1} of ${e.waves}`}
+      </h3>
+      <p class="sub">
+        Spent {money(e.spend_usd)}
+        {e.spend_limit_usd !== null && ` of its ${money(e.spend_limit_usd)} limit`}, planning and tickets together.
+        {e.parent_id !== null && (
+          <>
+            {" "}
+            Part of <a href={ticketHref(e.parent_id)}>#{e.parent_id}</a>.
+          </>
+        )}
+      </p>
+      {e.children.length > 0 && (
+        <ol class="waves">
+          {waves.map((w, i) => (
+            <li>
+              <span class="dim">{e.waves > 1 ? `Wave ${i + 1}` : "Tickets"}</span>
+              <ul>
+                {w.map((c) => (
+                  <li>
+                    <a href={ticketHref(c.id)}>#{c.id}</a> {c.title} <span class={`state ${c.kind}`}>{KIND[c.kind]}</span>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ol>
+      )}
+      {e.prs.length > 0 && (
+        <ul class="links">
+          {e.prs.map((pr) => (
+            <li>
+              <a href={pr.url} target="_blank" rel="noreferrer">
+                {pr.repo} #{pr.number}
+              </a>{" "}
+              <span class="dim">{pr.state}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** A finished ticket: how it ended, its PRs, and what it was. */
+function Finished({ item, d }: { item: Item; d: TicketDetail | null }) {
+  return (
+    <div class="stack">
+      {d?.result != null && <p class="lead">{d.result.summary}</p>}
+      {/* An approved epic's state is its progress, shown above. */}
+      {!(item.type === "epic" && item.kind === "done") && (
+        <section class="block">
+          <h3>{item.kind === "closed" ? "Closed" : "Finished"}</h3>
+          <p>
+            <Linked text={item.reason ?? (item.kind === "closed" ? "Closed." : "Done.")} />
+          </p>
+        </section>
+      )}
+      {item.prs.length > 0 && (
+        <ul class="links">
+          {item.prs.map((pr) => (
+            <li>
+              <a href={pr.url} target="_blank" rel="noreferrer">
+                {pr.repo} #{pr.number}
+              </a>{" "}
+              <span class="dim">{pr.state}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {(item.type === "idea" || item.type === "epic") && <IdeaSpec item={item} />}
+      {item.plan !== null && <Plan item={item} />}
+      {item.type !== "idea" && item.type !== "epic" && item.body.trim() !== "" && (
+        <section class="block">
+          <h3>What the agent read</h3>
+          <p class="pre">{item.body}</p>
+        </section>
+      )}
+    </div>
   );
 }
 
@@ -1409,17 +1857,26 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
   const [title = "", ...rest] = text.split("\n");
   // No project chosen: an idea, which intake places in a project and specs.
   const idea = project === IDEA;
-  // Not for now: straight into the project's backlog (or the ideas backlog).
-  const [later, setLater] = useState(false);
+  // A ticket for an agent; an epic, which the planner splits into tickets; or not for now, into the backlog.
+  const [as, setAs] = useState<"ticket" | "epic" | "backlog">("ticket");
+  const kind = idea && as === "epic" ? "ticket" : as;
+  const ticket = !idea && kind === "ticket";
+  const later = kind === "backlog";
+  const [after, setAfter] = useState("");
   const submit = () => {
     if (title.trim() === "" || busy) return;
-    if (ci !== null && ci.trim() === "") return setError("Say why it may change CI, or untick it.");
+    if (ticket && ci !== null && ci.trim() === "") return setError("Say why it may change CI, or untick it.");
+    const deps = ticketList(after);
+    if (ticket && deps === null) return setError("Starts after: ticket numbers only, like #31, #34");
     setBusy(true);
     (later
       ? api.addToBacklog(project, text)
       : idea
         ? api.addIdea(text)
-        : api.addTicket({ project, title: title.trim(), body: rest.join("\n").trim(), accept: accept.trim(), ...(ci !== null && { ci: ci.trim() }) })
+        : kind === "epic"
+          ? // Planned as a backlog item is: the planner reads its text and splits it into tickets for you to approve.
+            api.addToBacklog(project, text).then((r) => api.promote(r.ticket.id).then(() => r))
+          : api.addTicket({ project, title: title.trim(), body: rest.join("\n").trim(), accept: accept.trim(), ...(ci !== null && { ci: ci.trim() }), ...(deps !== null && deps.length > 0 && { after: deps }) })
     ).then(
       (r) => p.added(r.ticket.id, project),
       (e: unknown) => {
@@ -1453,13 +1910,15 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
         placeholder={
           idea
             ? "An idea, in a sentence or a few. Forge picks the project and writes a spec for you to look at."
-            : "What should get built? The first line is the title; anything below is the detail the agent reads."
+            : kind === "epic"
+              ? "What should get built? The first line is the title; below it, what the planner reads to split it into tickets for you to approve."
+              : "What should get built? The first line is the title; anything below is the detail the agent reads."
         }
         value={text}
         onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
         onKeyDown={keys}
       />
-      {!idea && !later && (
+      {ticket && (
         <input
           class="mono-input"
           aria-label="Acceptance command"
@@ -1469,7 +1928,16 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
           onKeyDown={keys}
         />
       )}
-      {!idea && !later && ci !== null && (
+      {ticket && (
+        <input
+          aria-label="Starts after"
+          placeholder="Starts after (optional): ticket numbers, e.g. #31, #34"
+          value={after}
+          onInput={(e) => setAfter((e.target as HTMLInputElement).value)}
+          onKeyDown={keys}
+        />
+      )}
+      {ticket && ci !== null && (
         <input
           aria-label="Why it may change CI"
           placeholder="Why it may change .github/workflows/ (its PR always waits for you)"
@@ -1486,17 +1954,19 @@ function QuickEntry(p: { projects: string[]; initial: string | null; close: () =
           ))}
           <option value={IDEA}>An idea: Forge picks the project</option>
         </select>
-        <label class="hint">
-          <input type="checkbox" checked={later} onChange={(e) => setLater((e.target as HTMLInputElement).checked)} /> Park in the backlog
-        </label>
-        {!idea && !later && (
+        <select aria-label="Add as" value={kind} onChange={(e) => setAs((e.target as HTMLSelectElement).value as typeof as)}>
+          <option value="ticket">{idea ? "Now" : "A ticket"}</option>
+          {!idea && <option value="epic">An epic: Forge plans it</option>}
+          <option value="backlog">The backlog, for later</option>
+        </select>
+        {ticket && (
           <label class="hint" title="Let this ticket change .github/workflows/; its PR always waits for you">
             <input type="checkbox" checked={ci !== null} onChange={(e) => setCi((e.target as HTMLInputElement).checked ? "" : null)} /> May change CI
           </label>
         )}
         <span class="hint">⌘↩ to add, Esc to cancel</span>
         <button type="submit" class="btn primary" disabled={title.trim() === "" || busy}>
-          {later ? "Add to backlog" : idea ? "Add idea" : "Add ticket"}
+          {later ? "Add to backlog" : idea ? "Add idea" : kind === "epic" ? "Plan it" : "Add ticket"}
         </button>
       </div>
     </form>
@@ -1567,16 +2037,19 @@ function Confirm({ what, yes, no }: { what: string; yes: () => void; no: () => v
   );
 }
 
-function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () => void }) {
+function Detail({ item, tick, reload, extra }: { item: Item; tick: number; reload: () => void; extra?: ComponentChildren }) {
   const [d, setDetail] = useState<TicketDetail | null>(null);
   // An action that can't be undone waits here for Confirm.
   const [confirming, setConfirming] = useState<{ what: string; run: () => void } | null>(null);
   const ask = (what: string, run: () => void) => setConfirming({ what, run });
   // The name for a new project's repo, while you're choosing it.
   const [naming, setNaming] = useState<string | null>(null);
+  // Editing a queued ticket, in place of what it shows.
+  const [editing, setEditing] = useState(false);
   useEffect(() => {
     setConfirming(null);
     setNaming(null);
+    setEditing(false);
   }, [item.id]);
   useEffect(() => {
     api.ticket(item.id).then(setDetail, () => {});
@@ -1748,9 +2221,14 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         Stop
       </button>
     );
-  } else {
+  } else if (item.kind === "queued") {
     actions = (
       <>
+        {item.type === "ticket" && (
+          <button type="button" class="btn" disabled={busy || editing} title="Change its title, what the agent reads, its acceptance command, or what it starts after" onClick={() => setEditing(true)}>
+            Edit
+          </button>
+        )}
         <button type="button" class="btn" disabled={busy || item.position === 1} onClick={() => act(() => api.runNext(item.id))}>
           Run next
         </button>
@@ -1803,18 +2281,31 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
   }
 
   const meta: [string, ComponentChildren][] = [
-    ["Ticket", `#${item.id}`],
+    [item.type === "epic" ? "Epic" : item.type === "idea" ? "Idea" : "Ticket", `#${item.id}`],
     ["Project", item.project === "" ? "None yet" : item.project],
   ];
+  if (item.parent_id !== null) meta.push([item.type === "epic" ? "Part of" : "Epic", <a href={ticketHref(item.parent_id)}>#{item.parent_id}</a>]);
   if (item.kind === "needs_you" || item.kind === "pr") meta.push(["Waiting", ago(item.updated_at)]);
+  // An epic is done once its plan is approved, not when its work lands: Epics says where it is.
+  if ((item.kind === "done" && item.type !== "epic") || item.kind === "closed") {
+    const when = ago(item.updated_at);
+    meta.push([item.kind === "closed" ? "Closed" : "Finished", when === "now" ? "Just now" : `${when} ago`]);
+  }
   if (item.kind === "running" && item.run !== null) meta.push(["Started", clock(item.run.started_at)]);
   if (item.kind === "queued") meta.push(["Position", item.position === 1 ? "Next" : String(item.position)]);
-  const runs = d?.runs.length ?? 0;
-  if (runs > 0 && item.kind !== "running") meta.push(["Runs", String(runs)]);
+  const others = (xs: TicketDetail["after"]) =>
+    xs.map((x, i) => (
+      <>
+        {i > 0 && ", "}
+        <a href={ticketHref(x.id)}>#{x.id}</a> <span class="dim">{x.state.replace("_", " ")}</span>
+      </>
+    ));
+  if (d !== null && d.after.length > 0) meta.push(["After", others(d.after)]);
+  if (d !== null && d.unblocks.length > 0) meta.push(["Unblocks", others(d.unblocks)]);
 
   return (
     <>
-      <Toolbar>{actions}</Toolbar>
+      {actions !== null && <Toolbar>{actions}</Toolbar>}
       <div class="detail-body">
         <h2>{item.title}</h2>
         <Meta rows={meta} />
@@ -1823,13 +2314,27 @@ function Detail({ item, tick, reload }: { item: Item; tick: number; reload: () =
         {item.kind === "pr" && gh !== null && !canApprove && <p class="error">Approve and Merge are off: {approveWhy}.</p>}
         {item.kind === "pr" && canApprove && mergeable !== null && !mergeable.ready && <p class="sub">Merge is off: {mergeable.why}.</p>}
         <div class="rule" />
+        {extra !== undefined && <div class="extra">{extra}</div>}
         {d?.brief != null && (item.kind === "needs_you" || item.kind === "pr") && <BriefBlock b={d.brief} />}
         {item.kind === "needs_you" && <NeedsYou item={item} d={d} note={note} setNote={setNote} />}
         {item.kind === "pr" && <PullRequest item={item} d={d} cm={cm} onHeads={setHeads} note={note} setNote={setNote} />}
         {item.kind === "running" && <Running item={item} />}
-        {item.kind === "queued" && <Queued item={item} />}
+        {item.kind === "queued" &&
+          (editing ? (
+            <EditQueued
+              item={item}
+              done={(saved) => {
+                setEditing(false);
+                if (saved) reload();
+              }}
+            />
+          ) : (
+            <Queued item={item} />
+          ))}
         {item.kind === "backlog" && <BacklogItem item={item} reload={reload} />}
+        {(item.kind === "done" || item.kind === "closed") && <Finished item={item} d={d} />}
         {d !== null && d.artifacts.length > 0 && <Artifacts list={d.artifacts} />}
+        {d !== null && d.runs.length > 0 && <Runs runs={d.runs} />}
         {d !== null && <History d={d} />}
       </div>
     </>
@@ -2197,10 +2702,12 @@ function IdeaSpec({ item }: { item: Item }) {
           <p class="pre">{spec.body}</p>
         </section>
       )}
-      <section class="block">
-        <h3>The idea</h3>
-        <p class="pre">{item.body}</p>
-      </section>
+      {item.body.trim() !== "" && (
+        <section class="block">
+          <h3>The idea</h3>
+          <p class="pre">{item.body}</p>
+        </section>
+      )}
     </>
   );
 }
@@ -2231,7 +2738,9 @@ function NeedsYou({ item, d, note, setNote }: { item: Item; d: TicketDetail | nu
       {body.trim() !== "" && <p class="lead">{body}</p>}
       <section class="block">
         <h3>Why it's waiting for you</h3>
-        <p>{item.reason ?? "Forge stopped on it."}</p>
+        <p>
+          <Linked text={item.reason ?? "Forge stopped on it."} />
+        </p>
       </section>
       {d?.result?.notes != null && !(item.reason ?? "").includes(d.result.notes) && (
         <section class="block">
@@ -2422,13 +2931,17 @@ function Queued({ item }: { item: Item }) {
   return (
     <div class="stack">
       <p class="lead">
-        {item.held !== null
-          ? `On hold: ${item.held.reason}. It starts once you resume ${item.held.scope === "machine" ? "Forge" : "the project"}.`
-          : waits.length > 0
-            ? `Waiting for ${waits.join(", ")}. It starts once ${waits.length === 1 ? "that is" : "those are"} done.`
-            : ahead === 0
-            ? "Starts as soon as a sandbox frees up."
-            : `Starts after ${ahead} ${ahead === 1 ? "ticket" : "tickets"} ahead of it.`}
+        <Linked
+          text={
+            item.held !== null
+              ? `On hold: ${item.held.reason}. It starts once you resume ${item.held.scope === "machine" ? "Forge" : "the project"}.`
+              : waits.length > 0
+                ? `Waiting for ${waits.join(", ")}. It starts once ${waits.length === 1 ? "that is" : "those are"} done.`
+                : ahead === 0
+                  ? "Starts as soon as a sandbox frees up."
+                  : `Starts after ${ahead} ${ahead === 1 ? "ticket" : "tickets"} ahead of it.`
+          }
+        />
       </p>
       {item.note !== null && (
         <section class="block">
@@ -2452,6 +2965,75 @@ function Queued({ item }: { item: Item }) {
   );
 }
 
+/** Each run: its stage, how it ended, how long it took, what it spent, on which model. */
+function Runs({ runs }: { runs: TicketDetail["runs"] }) {
+  const total = runs.reduce((n, r) => n + r.spend_usd, 0);
+  return (
+    <details class="history">
+      <summary>
+        Runs ({runs.length}, {money(total)} in all)
+      </summary>
+      <ul class="runs">
+        {runs.map((r) => (
+          <li>
+            <strong>{r.stage}</strong> <span class={r.state === "succeeded" ? "pass" : r.state === "failed" ? "fail" : "dim"}>{r.state}</span>
+            <span class="dim">
+              {" "}
+              · {dayAndTime(r.started_at)} · {r.ended_at === null ? "still running" : `${Math.max(1, Math.round((Date.parse(r.ended_at) - Date.parse(r.started_at)) / 60_000))} min`} · {money(r.spend_usd)}
+              {r.model !== null && ` · ${r.model}`}
+            </span>
+            {r.reason !== null && <div class="dim">{r.reason}</div>}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** A queued ticket's text, edited before an agent picks it up. */
+function EditQueued({ item, done }: { item: Item; done: (saved: boolean) => void }) {
+  const [title, setTitle] = useState(item.title);
+  const [body, setBody] = useState(item.body);
+  const [accept, setAccept] = useState(item.accept ?? "");
+  const [after, setAfter] = useState((JSON.parse(item.depends_on) as number[]).map((n) => `#${n}`).join(", "));
+  const [bad, setBad] = useState<string | null>(null);
+  const [error, busy, act] = useAction(() => done(true));
+  const save = () => {
+    const ids = ticketList(after);
+    if (ids === null) return setBad("Starts after: ticket numbers only, like #31, #34");
+    setBad(null);
+    act(() => api.editTicket(item.id, { title, body, accept: accept.trim() === "" ? null : accept, after: ids }));
+  };
+  return (
+    <form
+      class="note-box edit"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+      onKeyDown={(e) => e.key === "Escape" && done(false)}
+    >
+      <label for="edit-title">Title</label>
+      <input id="edit-title" ref={(el) => el?.focus()} value={title} onInput={(e) => setTitle((e.target as HTMLInputElement).value)} />
+      <label for="edit-body">What the agent reads</label>
+      <textarea id="edit-body" rows={8} value={body} onInput={(e) => setBody((e.target as HTMLTextAreaElement).value)} />
+      <label for="edit-accept">Acceptance command</label>
+      <input id="edit-accept" class="mono" placeholder="Optional, e.g. bun test feed" value={accept} onInput={(e) => setAccept((e.target as HTMLInputElement).value)} />
+      <label for="edit-after">Starts after</label>
+      <input id="edit-after" placeholder="Optional: ticket numbers, e.g. #31, #34" value={after} onInput={(e) => setAfter((e.target as HTMLInputElement).value)} />
+      {(bad ?? error) !== null && <span class="field-problem">{bad ?? error}</span>}
+      <div class="entry-foot">
+        <button type="button" class="btn" onClick={() => done(false)}>
+          Cancel
+        </button>
+        <button type="submit" class="btn primary" disabled={busy || title.trim() === ""}>
+          Save
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function History({ d }: { d: TicketDetail }) {
   return (
     <details class="history">
@@ -2461,7 +3043,7 @@ function History({ d }: { d: TicketDetail }) {
           <div class="log-line">
             <span class="log-time">{clock(h.at)}</span>
             <span class="log-text">
-              <span class="dim">{h.kind}</span> {h.text.map((t) => t.trim()).join("\n")}
+              <span class="dim">{h.kind}</span> <Linked text={h.text.map((t) => t.trim()).join("\n")} />
             </span>
           </div>
         ))}

@@ -164,6 +164,34 @@ egress: [api.anthropic.com, github.com, registry.npmjs.org]
   ]);
   transition(db, big, "running", undefined, ago(24));
   transition(db, big, "needs_you", "plan ready: split into 2 epics", ago(21));
+  // An approved epic part way through: one wave merged, one waiting on it; and finished work for History.
+  const building = addTicket(db, { project: "forge", title: "Readable check results" }, ago(400)).id;
+  db.run("UPDATE tickets SET type = 'epic' WHERE id = ?", [building]);
+  transition(db, building, "running", undefined, ago(399));
+  transition(db, building, "done", "approved: 3 tickets queued", ago(390));
+  const finish = (title: string, at: number, pr: number | null, opts: { parent?: number; paths?: string[]; deps?: number[] } = {}) => {
+    const id = addTicket(db, { project: "forge", title }, ago(at + 30)).id;
+    db.run("UPDATE tickets SET parent_id = ?, paths = ?, depends_on = ? WHERE id = ?", [opts.parent ?? null, JSON.stringify(opts.paths ?? []), JSON.stringify(opts.deps ?? []), id]);
+    transition(db, id, "running", undefined, ago(at + 20));
+    const run = startRun(db, id, "implement", ago(at + 20));
+    db.run("INSERT INTO spend (at, project, ticket_id, run_id, stage, model, api_cost_usd) VALUES (?, 'forge', ?, ?, 'implement', 'claude-opus-5-5', 0.84)", [ago(at).toISOString(), id, run.id]);
+    if (pr !== null) {
+      recordPr(db, { ticketId: id, runId: run.id, repo: "you/forge", number: pr, url: `https://github.com/you/forge/pull/${pr}` });
+      db.run("UPDATE prs SET state = 'merged' WHERE number = ? AND repo = 'you/forge'", [pr]);
+    }
+    endRun(db, run, "succeeded", null, ago(at));
+    transition(db, id, "done", pr === null ? "merged into its epic's branch" : `its pull request was merged on GitHub`, ago(at));
+    return id;
+  };
+  const store = finish("Store each check's result", 300, null, { parent: building, paths: ["forge/src/checks/types.ts"] });
+  const show = finish("Show checks in the detail", 280, null, { parent: building, paths: ["forge/src/app/checks.tsx"] });
+  const docs = addTicket(db, { project: "forge", title: "Document check results" }, ago(390)).id;
+  db.run("UPDATE tickets SET parent_id = ?, paths = ?, depends_on = ? WHERE id = ?", [building, JSON.stringify(["forge/docs/checks.md"]), JSON.stringify([store, show]), docs]);
+  transition(db, docs, "parked", "parked: not for now", ago(200));
+  finish("Bump the sandbox template", 900, 27);
+  const rejected = addTicket(db, { project: "site", title: "Rewrite the layout in a new framework" }, ago(1500)).id;
+  transition(db, rejected, "closed", "Rejected: not worth the churn", ago(1400));
+
   // Phase 4: what an agent published for the owner, a quiz and a report.
   for (const [name, type, title, content] of [
     ["rules-quiz", "quiz", "Forge's rules", { questions: [
