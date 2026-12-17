@@ -15,12 +15,16 @@ import type { Draft, OwnerComment } from "../core/pr-review";
 import type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, TopTicket, UsageReport, UsageSums, UsageTotals } from "../core/usage-report";
 import type { Period } from "../core/usage-time";
 import type { LimitsResponse, PlanPriceResponse, UsageResponse } from "../server/usage";
+import type { CodeBlameResponse, CodeFileResponse, CodeRepo, CodeReposResponse, CodeSearchFile, CodeSearchRepo, CodeSearchResponse, CodeTreeResponse } from "../server/code";
+import type { BlameRange, Ref, TreeEntry } from "../core/code";
+import type { NavDefinition, NavSymbol } from "./code-nav";
 
 export type { Board, DiffLine, Item, LogLine, Occurrence, OwnerStep, Pause, PlannedEpic, PlannedTicket, Problem, ProblemStatus, Spec, Ticket, TicketDetail };
 export type { Decision, DecisionKind, FocusQueue };
 export type { ArtifactRow, QuizResult, QuizView, Report };
 export type { JobView, Suggestion, Summary, TicketDiff };
 export type { LimitsResponse };
+export type { BlameRange, CodeBlameResponse, CodeFileResponse, CodeRepo, CodeReposResponse, CodeSearchFile, CodeSearchRepo, CodeSearchResponse, CodeTreeResponse, Ref, TreeEntry };
 export type { BreakdownEntry, DailyEntry, LimitGauge, LimitStatus, MonthToDate, Period, PlanPriceResponse, TopTicket, UsageReport, UsageResponse, UsageSums, UsageTotals };
 export type ProjectDetail = ProjectFile & { spent: Spent; paused: Pause | null };
 
@@ -152,7 +156,8 @@ export const drop = (id: number) => post(`/api/tickets/${id}/drop`);
 export const editBacklog = (id: number, f: { why?: string | null; size?: "S" | "M" | "L" | null; priority?: number; tags?: string[]; revisit_on?: string | null }) =>
   post<{ ticket: Ticket }>(`/api/tickets/${id}/backlog`, f);
 export const problems = () => get<{ problems: Problem[] }>("/api/problems");
-export const problem = (id: number) => get<{ problem: Problem; occurrences: Occurrence[] }>(`/api/problems/${id}`);
+/** A problem and its occurrences; `heads` is each occurrence run's head per repo, when Forge pushed it. */
+export const problem = (id: number) => get<{ problem: Problem; occurrences: (Occurrence & { heads: Record<string, string> })[] }>(`/api/problems/${id}`);
 export const noteProblem = (project: string, title: string, detail: string) => post<{ problem: Problem }>("/api/problems", { project, title, detail });
 export const problemStatus = (id: number, status: ProblemStatus, note: string | null) => post<{ problem: Problem }>(`/api/problems/${id}/status`, { status, note });
 export const addToBacklog = (project: string, text: string) => post<{ ticket: Ticket }>("/api/backlog", { project, text });
@@ -170,6 +175,48 @@ export const previewProject = (name: string, text: string) =>
 export const saveProject = (name: string, text: string, base: string) =>
   call<{ hash: string }>("PUT", `/api/projects/${encodeURIComponent(name)}`, { text, base });
 
+/** The code viewer (backlog Ticket 30). `repo` is the manifest's `owner/name`. */
+const codeRepoPath = (project: string, repo: string, what: string, q: Record<string, string | undefined>) => {
+  const qs = new URLSearchParams(Object.entries(q).filter((e): e is [string, string] => e[1] !== undefined && e[1] !== "")).toString();
+  return `/api/code/${encodeURIComponent(project)}/${encodeURIComponent(repo)}/${what}${qs === "" ? "" : `?${qs}`}`;
+};
+export const codeRepos = (project: string) => get<CodeReposResponse>(`/api/code/${encodeURIComponent(project)}`);
+export const codeRefresh = (project: string) => post<CodeReposResponse>(`/api/code/${encodeURIComponent(project)}/refresh`);
+/** One level of `dir` ("" for the root) at `rev`, the default branch when absent. */
+export const codeTree = (project: string, repo: string, rev?: string, dir?: string) => get<CodeTreeResponse>(codeRepoPath(project, repo, "tree", { rev, dir }));
+export const codeFile = (project: string, repo: string, rev: string | undefined, path: string) => get<CodeFileResponse>(codeRepoPath(project, repo, "file", { rev, path }));
+export const codeBlame = (project: string, repo: string, rev: string | undefined, path: string) => get<CodeBlameResponse>(codeRepoPath(project, repo, "blame", { rev, path }));
+export interface CodeSearchQuery {
+  q: string;
+  regex?: boolean;
+  caseSensitive?: boolean;
+  glob?: string;
+  /** The rev to search in each repo, by `owner/name`; others are searched at their default branch. */
+  revs?: Record<string, string>;
+}
+export const codeSearch = (project: string, s: CodeSearchQuery) => {
+  const qs = new URLSearchParams({ q: s.q });
+  if (s.regex === true) qs.set("regex", "1");
+  if (s.caseSensitive === true) qs.set("case", "1");
+  if (s.glob !== undefined && s.glob !== "") qs.set("glob", s.glob);
+  for (const [repo, rev] of Object.entries(s.revs ?? {})) qs.set(`rev.${repo}`, rev);
+  return get<CodeSearchResponse>(`/api/code/${encodeURIComponent(project)}/search?${qs.toString()}`);
+};
+/** Navigation (Ticket 33's routes): while the commit is still being indexed, each answers `{ indexing: true, sha }`; ask again. */
+export interface CodeIndexing {
+  indexing: true;
+  sha: string;
+}
+export type CodeSymbolsResponse = { sha: string; path: string; blob: string | null; symbols: NavSymbol[] } | CodeIndexing;
+export type CodeDefinitionResponse = { sha: string; name: string; definitions: NavDefinition[]; truncated: boolean; partial: boolean; pending: string[] } | CodeIndexing;
+export type CodeReferencesResponse = { sha: string; name: string; files: { path: string; references: NavSymbol[] }[]; truncated: boolean; partial: boolean } | CodeIndexing;
+/** A file's symbols, or only those under `line`:`col` (1-based). */
+export const codeSymbols = (project: string, repo: string, rev: string | undefined, path: string, line?: number, col?: number) =>
+  get<CodeSymbolsResponse>(codeRepoPath(project, repo, "symbols", { rev, path, line: line?.toString(), col: col?.toString() }));
+/** Definitions of `name`, best first; `path` is the file asking, which ranks its own and its imports' first. */
+export const codeDefinition = (project: string, repo: string, rev: string | undefined, name: string, path?: string) =>
+  get<CodeDefinitionResponse>(codeRepoPath(project, repo, "definition", { rev, name, path }));
+export const codeReferences = (project: string, repo: string, rev: string | undefined, name: string) => get<CodeReferencesResponse>(codeRepoPath(project, repo, "references", { rev, name }));
 export const limits = () => get<LimitsResponse>("/api/usage/limits");
 export const usage = (period: Period, project?: string) =>
   get<UsageResponse>(`/api/usage?period=${period}${project !== undefined && project !== "" ? `&project=${encodeURIComponent(project)}` : ""}`);

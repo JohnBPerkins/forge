@@ -3,55 +3,21 @@
  * one view, drawn by Forge itself.
  *
  * Forge's own renderer, not Shiki and a diff library: Shiki needs grammars and
- * a WASM engine, megabytes against an app bundle kept under 150 KB, and a few
- * rules per language are enough to review by. Highlighting marks keywords,
- * strings, comments and numbers; word-level changes come from a longest
- * common subsequence over the words of each changed pair of lines.
+ * a WASM engine, megabytes against a small app bundle, and a few rules per
+ * language are enough to review by. Highlighting (src/app/highlight.ts, shared
+ * with the code viewer) marks keywords, strings, comments and numbers;
+ * word-level changes come from a longest common subsequence over the words of
+ * each changed pair of lines.
  */
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import * as api from "./api";
+import { highlight, langOf, type Lang } from "./highlight";
+import { codeHref, diffLineLink } from "./code-link";
 
 type Diff = api.TicketDiff;
 type File = Diff["repos"][number]["files"][number];
 type Line = File["hunks"][number]["lines"][number];
-
-// --- Highlighting -------------------------------------------------------
-
-const KEYWORDS: Record<string, string> = {
-  js: "async await break case catch class const continue default delete do else export extends false finally for from function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while yield type interface enum implements private public readonly as",
-  py: "and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield self",
-  go: "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var nil true false",
-  rs: "as async await break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while",
-  sh: "if then else elif fi for while do done case esac in function return local export set unset echo exit",
-  sql: "select from where and or not insert into values update set delete create table index alter drop join left right inner outer on group by order limit as null primary key references",
-};
-const LANG: Record<string, keyof typeof KEYWORDS | "json" | "yaml" | "css" | "md" | null> = {
-  ts: "js", tsx: "js", js: "js", jsx: "js", mjs: "js", cjs: "js", java: "js", kt: "js", c: "js", h: "js", cpp: "js", cs: "js", swift: "js",
-  py: "py", go: "go", rs: "rs", sh: "sh", bash: "sh", zsh: "sh", sql: "sql", json: "json", yaml: "yaml", yml: "yaml", toml: "yaml", css: "css", md: "md",
-};
-const langOf = (path: string) => LANG[path.split(".").at(-1)?.toLowerCase() ?? ""] ?? null;
-const hashComments = new Set(["py", "sh", "yaml"]);
-
-type Tok = { cls: string | null; text: string };
-
-/** Split one line into highlighted tokens. Each line on its own: a comment that spans lines shows plain after its first. */
-function highlight(text: string, lang: ReturnType<typeof langOf>): Tok[] {
-  if (lang === null || lang === "md" || text.length > 2000) return [{ cls: null, text }];
-  const words = new Set((KEYWORDS[lang as string] ?? "").split(" "));
-  const comment = hashComments.has(lang as string) ? "#[^\\n]*" : lang === "sql" ? "--[^\\n]*" : lang === "json" ? "(?!)" : "\\/\\/[^\\n]*|\\/\\*.*?(?:\\*\\/|$)";
-  const re = new RegExp(`(${comment})|("(?:\\\\.|[^"\\\\])*"?|'(?:\\\\.|[^'\\\\])*'?|\`(?:\\\\.|[^\`\\\\])*\`?)|(\\b\\d[\\d_.xXa-fA-F]*\\b)|([A-Za-z_$][\\w$]*)`, "g");
-  const out: Tok[] = [];
-  let last = 0;
-  for (const m of text.matchAll(re)) {
-    if (m.index > last) out.push({ cls: null, text: text.slice(last, m.index) });
-    const cls = m[1] !== undefined ? "hl-com" : m[2] !== undefined ? "hl-str" : m[3] !== undefined ? "hl-num" : words.has(m[4]!) ? "hl-kw" : null;
-    out.push({ cls, text: m[0] });
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) out.push({ cls: null, text: text.slice(last) });
-  return out;
-}
 
 // --- Word-level changes -------------------------------------------------
 
@@ -119,7 +85,7 @@ function pairs(lines: Line[]): Map<Line, Line> {
 }
 
 /** A line's code: highlighted, with changed words marked. */
-function Code({ line, other, lang }: { line: Line; other: Line | undefined; lang: ReturnType<typeof langOf> }) {
+function Code({ line, other, lang }: { line: Line; other: Line | undefined; lang: Lang }) {
   const marks = other === undefined ? null : line.kind === "-" ? wordChanges(line.text, other.text)?.old : wordChanges(other.text, line.text)?.new;
   const toks = highlight(line.text, lang);
   if (marks === null || marks === undefined || marks.length === 0) return <>{toks.map((t) => (t.cls === null ? t.text : <span class={t.cls}>{t.text}</span>))}</>;
@@ -231,6 +197,8 @@ function OnGitHub({ notes, loose, label }: { notes: GhNote[]; loose: GhComment[]
 /** What each table row needs to take part in commenting. */
 interface Rows {
   picked: Picked;
+  /** Whether picking a line starts a comment, or only opens its menu. */
+  commenting: boolean;
   pick: (k: Key, extend: boolean) => void;
   /** The rows to draw under a line: its comments, and the box for a new one. */
   after: (k: Key, cols: number) => ComponentChildren;
@@ -249,7 +217,7 @@ function LineButton({ k, n, rows, first }: { k: Key; n: number | null; rows: Row
       type="button"
       class="ln-btn"
       tabIndex={first ? 0 : -1}
-      aria-label={`Comment on ${k.side === "LEFT" ? "old " : ""}line ${k.line}`}
+      aria-label={`${rows.commenting ? "Comment on" : "Open"} ${k.side === "LEFT" ? "old " : ""}line ${k.line}`}
       onClick={(e) => rows.pick(k, e.shiftKey)}
       onKeyDown={(e) => {
         if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -412,7 +380,14 @@ function Split({ f, rows: cm }: { f: File; rows: Rows }) {
   );
 }
 
-function FileView(p: { ticket: number; repo: string; label: string; f: File; split: boolean; reload: () => void; cm: Commenting | undefined; current: boolean; gh: GhComment[] }) {
+/** A line's place in the code viewer: at the PR's head on the RIGHT side, its base on the LEFT, with its hunk highlighted. */
+function viewerHref(at: { project: string; repo: string; base: string; head: string }, f: File, k: Key): string | null {
+  const hunk = f.hunks.find((h) => h.lines.some((l) => keyOf(l).side === k.side && keyOf(l).line === k.line));
+  if (hunk === undefined) return null;
+  return codeHref(diffLineLink({ ...at, path: f.path, oldPath: f.oldPath, side: k.side, line: k.line, hunk: hunk.lines }));
+}
+
+function FileView(p: { ticket: number; project: string | undefined; repo: string; base: string; head: string; label: string; f: File; split: boolean; reload: () => void; cm: Commenting | undefined; current: boolean; gh: GhComment[] }) {
   const { f } = p;
   // Folded to begin with: lockfiles and generated files, and files already viewed.
   const [open, setOpen] = useState(!f.collapsed && !f.viewed);
@@ -425,8 +400,9 @@ function FileView(p: { ticket: number; repo: string; label: string; f: File; spl
   const mine = (p.cm?.comments ?? []).filter((c) => c.repo === p.repo && c.path === f.path);
   const rows: Rows = {
     picked,
+    commenting: p.cm !== undefined,
     pick: (k, extend) => {
-      if (p.cm === undefined) return;
+      if (p.cm === undefined && p.project === undefined) return;
       // Shift-click extends a pick on the same side into a range.
       if (extend && picked !== null && picked.side === k.side) setPicked({ side: k.side, start: Math.min(picked.start, k.line), end: Math.max(picked.end, k.line) });
       else setPicked({ side: k.side, start: k.line, end: k.line });
@@ -435,6 +411,7 @@ function FileView(p: { ticket: number; repo: string; label: string; f: File; spl
       const here = mine.filter((c) => c.side === k.side && c.line === k.line);
       const threads = p.gh.filter((c) => c.reply_to === null && c.side === k.side && c.line === k.line);
       const box = picked !== null && picked.side === k.side && picked.end === k.line;
+      const href = box && p.project !== undefined ? viewerHref({ project: p.project, repo: p.repo, base: p.base, head: p.head }, f, k) : null;
       if (here.length === 0 && threads.length === 0 && !box) return null;
       const where = (s: number, e: number) => `${s === e ? `line ${e}` : `lines ${s}–${e}`}${k.side === "LEFT" ? " (old)" : ""}`;
       return (
@@ -454,6 +431,16 @@ function FileView(p: { ticket: number; repo: string; label: string; f: File; spl
               </div>
             ))}
             {box && (
+              <div class="line-menu">
+                {href !== null && <a href={href}>Open in code viewer</a>}
+                {p.cm === undefined && (
+                  <button type="button" class="link-button" onClick={() => setPicked(null)}>
+                    Close
+                  </button>
+                )}
+              </div>
+            )}
+            {box && p.cm !== undefined && (
               <Composer
                 at={where(picked.start, picked.end)}
                 cancel={() => setPicked(null)}
@@ -519,7 +506,8 @@ function looseComments(r: Diff["repos"][number]): GhComment[] {
   return r.github.comments.filter((c) => loose.has(c.id) || (c.reply_to !== null && loose.has(c.reply_to)));
 }
 
-const typing = (e: KeyboardEvent) => {
+/** Whether a key went to a text field, where single-letter shortcuts mustn't fire. */
+export const typing = (e: KeyboardEvent) => {
   const t = e.target as HTMLElement | null;
   return t !== null && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
 };
@@ -530,7 +518,7 @@ const typing = (e: KeyboardEvent) => {
  * files, v marks the current one viewed. `onHeads` hears each PR's head, so a
  * review is for what was shown.
  */
-export function DiffView({ ticket, phone, cm, onHeads }: { ticket: number; phone: boolean; cm?: Commenting; onHeads?: (heads: Record<string, string>) => void }) {
+export function DiffView({ ticket, project, phone, cm, onHeads }: { ticket: number; project?: string; phone: boolean; cm?: Commenting; onHeads?: (heads: Record<string, string>) => void }) {
   const [mode, setMode] = useState<"all" | "since">("all");
   const [d, setD] = useState<Diff | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -624,9 +612,9 @@ export function DiffView({ ticket, phone, cm, onHeads }: { ticket: number; phone
         </div>
       )}
       {shown.map(({ r, f }) => (
-        <FileView key={`${r.repo} ${f.path} ${f.blob}`} ticket={ticket} repo={r.repo} label={many ? `${r.dir}/` : ""} f={f} split={split && !phone} reload={load} cm={cm} current={!phone && files[at]?.f === f} gh={r.github.comments.filter((c) => c.path === f.path)} />
+        <FileView key={`${r.repo} ${f.path} ${f.blob}`} ticket={ticket} project={project} repo={r.repo} base={r.from} head={r.head} label={many ? `${r.dir}/` : ""} f={f} split={split && !phone} reload={load} cm={cm} current={!phone && files[at]?.f === f} gh={r.github.comments.filter((c) => c.path === f.path)} />
       ))}
-      {!phone && files.length > 1 && <p class="hint">j and k move between files; v marks one viewed. Click a line number to comment.</p>}
+      {!phone && files.length > 1 && <p class="hint">j and k move between files; v marks one viewed. Click a line number to comment or open it in the code viewer.</p>}
     </section>
   );
 }

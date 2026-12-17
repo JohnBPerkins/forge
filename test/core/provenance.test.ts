@@ -5,7 +5,7 @@ import { approveEpic } from "../../src/core/epics";
 import { recordEvent, ticketEvents } from "../../src/core/events";
 import { runTicket } from "../../src/core/flow";
 import { Loop } from "../../src/core/loop";
-import { originOf, originsOf, recordOrigins } from "../../src/core/provenance";
+import { originOf, originsOf, recordOrigins, runHeads } from "../../src/core/provenance";
 import { refreshPrs, ticketPrs } from "../../src/core/prs";
 import { startRun } from "../../src/core/runs";
 import { addIdea, addTicket, setSpec, transition } from "../../src/core/tickets";
@@ -115,6 +115,18 @@ describe("originOf", () => {
     // An epic's own merge lists its children.
     recordOrigins(db, { repo: "you/site", shas: ["e1"], ticketId: epic.id, runId: null, kind: "pr_merge" });
     expect(originOf(db, "you/site", "e1")).toMatchObject({ ticket: epic.id, run: null, kind: "pr_merge", epic: null, specTicketId: epic.id, children: [kid.id] });
+  });
+
+  test("a run's heads: its last agent commit in each repo, for problem citations", () => {
+    const { db, kid } = setup();
+    const r = startRun(db, kid.id, "implement");
+    const other = startRun(db, kid.id, "implement");
+    expect(runHeads(db, r.id)).toEqual({});
+    recordOrigins(db, { repo: "you/site", shas: ["s1", "s2", "s3"], ticketId: kid.id, runId: r.id, kind: "agent" });
+    recordOrigins(db, { repo: "you/api", shas: ["p1"], ticketId: kid.id, runId: r.id, kind: "agent" });
+    recordOrigins(db, { repo: "you/site", shas: ["m1"], ticketId: kid.id, runId: r.id, kind: "epic_merge" });
+    recordOrigins(db, { repo: "you/site", shas: ["o1"], ticketId: kid.id, runId: other.id, kind: "agent" });
+    expect(runHeads(db, r.id)).toEqual({ "you/site": "s3", "you/api": "p1" });
   });
 
   test("insert-or-ignore keeps the first origin; a sha with several kinds reads as the agent's", () => {

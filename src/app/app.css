@@ -559,6 +559,9 @@ input.narrow { width: 4em; }
 .gh-block { display: flex; flex-direction: column; gap: 8px; }
 .comment-box textarea { width: 100%; }
 .comment-actions { display: flex; gap: 6px; }
+/* A picked line's menu (Ticket 36): open it in the code viewer. Cited code under problems and missed quiz questions. */
+.line-menu { display: flex; gap: 12px; align-items: baseline; padding: 4px 0; }
+.cites a { overflow-wrap: anywhere; }
 .diff-file.current { box-shadow: 0 0 0 1px var(--accent); }
 .mono { font-family: var(--mono); letter-spacing: 0.05em; }
 .hl-kw { color: #c792ea; }
@@ -567,3 +570,72 @@ input.narrow { width: 4em; }
 /* A changed word's highlight is the contrast that matters there: its text keeps the line's colour. */
 .diff mark, .diff mark span { color: var(--text); }
 .hl-num { color: #f78c6c; }
+
+/* The code viewer (backlog Ticket 31): the tree on the left, the file or a search on the right. Rows are one fixed height (ROW in code.tsx) for windowing. */
+.list.code-side { flex: 0 1 300px; height: 100vh; position: sticky; top: 0; overflow: auto; }
+.code-pickers { display: flex; flex-direction: column; gap: 6px; padding: 0 12px 10px 16px; }
+.code-pickers select, .code-input { width: 100%; height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--group-ring); background: var(--entry); color: var(--text); }
+.code-search { margin: 0; }
+.code-pad { margin: 8px 16px; }
+.code-tree { display: flex; flex-direction: column; padding-bottom: 24px; }
+.tree-row { all: unset; display: block; box-sizing: border-box; padding: 2px 12px; font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.tree-row:hover { background: var(--hover); }
+.tree-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tree-row.on { background: var(--nav-on); color: var(--text); }
+.tree-row.dim, .tree-row.error { cursor: default; }
+.detail.code-main { height: 100vh; position: sticky; top: 0; overflow: hidden; }
+.code-file { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--log-bg); }
+.code-file-head { position: static; border-bottom: 1px solid var(--divider); }
+.code-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; font-family: var(--mono); font-size: 12px; }
+.code-scroll:focus-visible { outline-offset: -3px; }
+.code-lines { min-width: max-content; }
+.code-row { display: flex; height: 18px; line-height: 18px; white-space: pre; color: var(--text); text-decoration: none; }
+.code-row.on, .code-row.on .code-ln { background: rgba(76, 154, 255, 0.16); }
+.code-ln { flex: 0 0 auto; position: sticky; left: 0; width: var(--ln-w, 6ch); padding-right: 12px; text-align: right; color: var(--log-time); background: var(--log-bg); text-decoration: none; user-select: none; }
+.code-ln:hover { color: var(--accent-icon); }
+.code-text { padding-right: 24px; }
+.code-results { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 16px 24px 48px; display: flex; flex-direction: column; gap: 10px; }
+.code-results-head { margin: 0; font-size: 15px; }
+.code-result-repo { display: flex; flex-direction: column; gap: 8px; }
+.code-result-repo h3 { margin: 8px 0 0; font-size: 12px; color: var(--text-2); font-weight: 600; }
+.code-result-file .diff-path { color: var(--text); text-decoration: none; }
+.code-hit { font-family: var(--mono); font-size: 12px; overflow: hidden; }
+.code-hit:hover { background: var(--hover); }
+.code-hit .code-ln { --ln-w: 7ch; background: transparent; position: static; }
+/* Navigation (Ticket 34): symbols from the index, a context menu, and the definitions or references panel under the file. */
+.code-text .sym { cursor: pointer; }
+.code-text .sym:hover { text-decoration: underline dotted; text-underline-offset: 2px; }
+.code-text .sym.def { font-weight: 600; }
+.code-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; min-width: 190px; padding: 4px; border-radius: 8px; border: 1px solid var(--group-ring); background: var(--entry); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); }
+.code-menu button { all: unset; display: flex; justify-content: space-between; gap: 16px; padding: 5px 10px; border-radius: 5px; font-size: 13px; color: var(--text); cursor: pointer; }
+.code-menu button:hover, .code-menu button:focus-visible { background: var(--hover); }
+.code-menu kbd { font-family: var(--mono); font-size: 11px; color: var(--text-2); }
+.code-nav { flex: 0 1 auto; max-height: 42%; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--divider); }
+.code-nav-head { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--divider); }
+.code-nav-head h2 { margin: 0; flex: 1 1 auto; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-nav-note { font-size: 12px; white-space: nowrap; }
+.code-nav-body { min-height: 0; overflow: auto; padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 8px; }
+.code-nav-body p { margin: 0; }
+.code-picks { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.code-picks a { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 8px; border-radius: 5px; color: var(--text); text-decoration: none; font-size: 12px; }
+.code-picks a:hover, .code-picks a:focus-visible { background: var(--hover); }
+.code-pick-label { font-family: var(--mono); }
+/* Blame (Ticket 35): a gutter of commit groups left of the line numbers, and the card that says why lines are here. */
+.code-blame-toggle { margin-left: auto; }
+.blamed { --bl-w: 30ch; }
+.blamed .code-ln { left: var(--bl-w); }
+.code-blame { all: unset; flex: 0 0 auto; position: sticky; left: 0; z-index: 1; width: var(--bl-w); padding: 0 8px; overflow: hidden; text-overflow: ellipsis; color: var(--log-time); background: var(--log-bg); border-right: 1px solid var(--divider); cursor: pointer; }
+.code-blame.first { box-shadow: inset 0 1px var(--divider); color: var(--text-2); }
+.code-blame.forge.first { color: var(--accent-icon); }
+.code-blame:hover, .code-blame:focus-visible, .picked .code-blame { background: var(--hover); }
+.blame-links { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; }
+.code-nav-body .link-button { align-self: auto; }
+.link-button.on { color: var(--text); text-decoration: underline; }
+.blame-more { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.blame-more ol { margin: 0; padding-left: 20px; }
+.blame-text { margin: 0; white-space: pre-wrap; font-size: 12px; }
+.blame-log { max-height: 240px; }
+.blame-brief { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+.blame-brief dt { color: var(--text-2); }
+.blame-brief dd { margin: 0; white-space: pre-wrap; }
+.window.phone .list.code-side, .window.phone .detail.code-main { height: calc(100dvh - 92px); position: static; }

@@ -175,14 +175,15 @@ export class AgentApi implements AgentAccess {
       {
         name: "publish_artifact",
         description:
-          'Publish a quiz or a report for the owner, as data that Forge draws. A quiz: {"questions":[{"prompt","options":[2-6 texts],"answer":<index>,"explanation"}]}. A report: {"sections":[{"heading", and "text", a "table" {"columns","rows"} or a "chart" {"kind":"bar"|"line","labels","series":[{"name","values"}]}}]}. Publishing the same name again adds a version. Never include credentials, keys or tokens: a secret is refused.',
+          'Publish a quiz or a report for the owner, as data that Forge draws. A quiz: {"questions":[{"prompt","options":[2-6 texts],"answer":<index>,"explanation", optional "cites":[up to 10 {"repo":"owner/name" from the project, "path" from the repo root, optional "lines":[first,last], optional "rev"}]}]}; a missed question offers its cites to reread in the code viewer. A report: {"sections":[{"heading", and "text", a "table" {"columns","rows"} or a "chart" {"kind":"bar"|"line","labels","series":[{"name","values"}]}}]}. Publishing the same name again adds a version. Never include credentials, keys or tokens: a secret is refused.',
         inputSchema: {
           type: "object",
           properties: { name: { type: "string" }, type: { type: "string", enum: ["quiz", "report"] }, title: { type: "string" }, content: { type: "object" } },
           required: ["name", "type", "title", "content"],
         },
         call: async (args) => {
-          const a = checkArtifact(args.name, args.type, args.title, args.content);
+          // A quiz's cites must name the project's own repos.
+          const a = checkArtifact(args.name, args.type, args.title, args.content, manifest()?.repos.map((r) => r.name) ?? []);
           // Scanned before it's stored, with the same rules as commits.
           const found = await scanText(`${a.title}\n${a.json}`, this.deps.gitleaks);
           if (found !== null) throw new ProposalError(`that looks like it holds a secret (${found.join("; ")}); nothing was published`);
