@@ -19,7 +19,7 @@ The mockups show a sidebar of Needs you, Running, Queued and Backlog. Since Dece
 - **Work:** every open ticket in one list, grouped Needs you, Running, Queued and Backlog, with Active, Backlog and All filters and a search box. Its count is what's running and queued.
 - **Epics:** each epic with where it is (planning, plan ready, building, PR open, landed) and how many of its tickets are finished. An epic's page shows its tickets wave by wave.
 - **History:** finished tickets, newest first: how each ended, its PRs, its runs, time and spend.
-- Problems, Usage, Schedules, Settings, then the projects. A project opens on its Work, with tabs for Epics, History and Rules.
+- Problems, Usage, Code, Schedules, Settings, then the projects. Code keeps its own links (`#/code/<project>/…`). A project opens on its Work, with tabs for Epics, History and Rules.
 
 Every place is in the URL's hash (`#/work?project=forge&t=33`), so reloading, Back and pasted links work, and `#/t/33` opens ticket 33 wherever it is. Every `#33` in the app is such a link. The phone keeps two tabs, Needs you and Work, with the rest under More.
 
